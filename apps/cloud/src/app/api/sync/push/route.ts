@@ -1,4 +1,7 @@
 import type { OutboxEvent } from "@marketpro/shared";
+import { getStoreByToken, ingestSyncEvents } from "@/lib/domain";
+import { handleDomain, ok, readJson } from "@/lib/api";
+import { sessionFromRequest } from "@/lib/rbac-http";
 
 export interface SyncPushRequest {
   events: OutboxEvent[];
@@ -9,22 +12,29 @@ export interface SyncPushResponse {
   duplicateKeys: string[];
 }
 
+function storeIdFromRequest(request: Request): string | null {
+  const auth = request.headers.get("authorization") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7) : request.headers.get("x-store-token");
+  if (token) return getStoreByToken(token)?.id ?? null;
+  return sessionFromRequest(request)?.storeId ?? null;
+}
+
 /**
- * POST /api/sync/push (Scaffold).
+ * POST /api/sync/push
  * Accepts offline outbox batches from Windows .exe tills and deduplicates strictly
- * by OutboxEvent.idempotencyKey inside a Prisma transaction.
+ * by OutboxEvent.idempotencyKey.
  */
 export async function POST(request: Request): Promise<Response> {
-  const body = (await request.json()) as SyncPushRequest;
-  const events = Array.isArray(body?.events) ? body.events : [];
-
-  const response: SyncPushResponse = {
-    acceptedKeys: events.map((e) => e.idempotencyKey),
-    duplicateKeys: [],
-  };
-
-  return new Response(JSON.stringify(response), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  });
+  try {
+    const storeId = storeIdFromRequest(request);
+    if (!storeId) {
+      return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+    }
+    const body = await readJson<SyncPushRequest>(request);
+    const events = Array.isArray(body?.events) ? body.events : [];
+    const result = await ingestSyncEvents(storeId, events);
+    return ok(result satisfies SyncPushResponse);
+  } catch (error) {
+    return handleDomain(error);
+  }
 }

@@ -1,0 +1,39 @@
+import { getInvoiceByBillNo, markInvoicePaid } from "@/lib/domain";
+import { amountsMatch, idramConfig, verifyIdramChecksum, type IdramCallbackFields } from "@/lib/idram";
+
+async function parseFields(request: Request): Promise<IdramCallbackFields> {
+  const contentType = request.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    return (await request.json()) as IdramCallbackFields;
+  }
+  const text = await request.text();
+  const params = new URLSearchParams(text);
+  const fields: IdramCallbackFields = {};
+  for (const [key, value] of params.entries()) {
+    (fields as Record<string, string>)[key] = value;
+  }
+  return fields;
+}
+
+function plain(body: string, status = 200) {
+  return new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
+}
+
+export async function POST(request: Request) {
+  const fields = await parseFields(request);
+  const cfg = idramConfig();
+  const billNo = fields.EDP_BILL_NO ?? "";
+  const invoice = getInvoiceByBillNo(billNo);
+  if (!invoice) return plain("NO", 400);
+  if (fields.EDP_REC_ACCOUNT && fields.EDP_REC_ACCOUNT !== cfg.recAccount) return plain("NO", 400);
+  if (!fields.EDP_AMOUNT || !amountsMatch(fields.EDP_AMOUNT, invoice.amountAmd)) return plain("NO", 400);
+
+  if (fields.EDP_PRECHECK === "YES") {
+    if (invoice.status === "paid") return plain("NO", 400);
+    return plain("OK");
+  }
+
+  if (!verifyIdramChecksum(fields, cfg.secretKey, cfg.recAccount)) return plain("NO", 400);
+  await markInvoicePaid(invoice.billNo, fields.EDP_TRANS_ID ?? "");
+  return plain("OK");
+}

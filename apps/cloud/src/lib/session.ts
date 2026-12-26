@@ -1,0 +1,56 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { Role } from "@marketpro/shared";
+
+export const SESSION_COOKIE = "mp_session";
+export const LOCALE_COOKIE = "mp_locale";
+
+export interface SessionPayload {
+  userId: string;
+  organizationId: string;
+  storeId: string;
+  role: Role;
+  name: string;
+  exp: number;
+}
+
+function secret(): string {
+  return process.env.SESSION_SECRET || "marketpro-dev-session-secret";
+}
+
+function b64url(input: Buffer | string): string {
+  const buf = typeof input === "string" ? Buffer.from(input) : input;
+  return buf.toString("base64url");
+}
+
+export function signSession(payload: SessionPayload): string {
+  const body = b64url(JSON.stringify(payload));
+  const sig = createHmac("sha256", secret()).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+
+export function readSession(token: string | undefined | null): SessionPayload | null {
+  if (!token) return null;
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  const expected = createHmac("sha256", secret()).update(body).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as SessionPayload;
+    if (!payload.userId || !payload.storeId || payload.exp < Date.now()) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+export function sessionCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 14,
+  };
+}
