@@ -2,21 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
 import type { DesktopLoginResult, UserRecord } from "../shared/types";
 import { dt } from "./i18n";
+import { LanguageToggle, ThemeToggle } from "./ThemeControls";
 
 const PIN_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"] as const;
 
-export function LanguageToggle({ locale, onChange }: { locale: Locale; onChange: (locale: Locale) => void }) {
-  return (
-    <div className="lang">
-      <button className="ghost" type="button" onClick={() => onChange("hy")}>
-        {dt(locale, "lang.hy")}
-      </button>
-      <button className="ghost" type="button" onClick={() => onChange("ru")}>
-        {dt(locale, "lang.ru")}
-      </button>
-    </div>
-  );
-}
+export { LanguageToggle };
 
 export function ActivateScreen({
   locale,
@@ -83,10 +73,17 @@ export function ActivateScreen({
       <div className="auth-card">
         <div className="auth-head">
           <div>
+            <div className="auth-brand">
+              <span className="brand-mark">MP</span>
+              {dt(locale, "app.title")}
+            </div>
             <h1>{dt(locale, "auth.title")}</h1>
             <p className="muted">{dt(locale, "auth.subtitle")}</p>
           </div>
-          <LanguageToggle locale={locale} onChange={onLocale} />
+          <div className="auth-tools">
+            <LanguageToggle locale={locale} onChange={onLocale} />
+            <ThemeToggle locale={locale} />
+          </div>
         </div>
         {!choice ? (
           <form
@@ -258,10 +255,17 @@ export function PinScreen({
       <div className="auth-card">
         <div className="auth-head">
           <div>
+            <div className="auth-brand">
+              <span className="brand-mark">MP</span>
+              {dt(locale, "app.title")}
+            </div>
             <h1>{mode === "set" ? dt(locale, "pin.setTitle") : dt(locale, "pin.title")}</h1>
             <p className="muted">{mode === "set" ? dt(locale, "pin.setSubtitle") : dt(locale, "pin.subtitle")}</p>
           </div>
-          <LanguageToggle locale={locale} onChange={onLocale} />
+          <div className="auth-tools">
+            <LanguageToggle locale={locale} onChange={onLocale} />
+            <ThemeToggle locale={locale} />
+          </div>
         </div>
         {mode === "unlock" && (
           <label>

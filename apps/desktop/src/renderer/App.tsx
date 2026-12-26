@@ -36,6 +36,7 @@ import type {
 } from "../shared/types";
 import { ActivateScreen, PinScreen } from "./AuthScreens";
 import { dt } from "./i18n";
+import { LanguageToggle, ThemeToggle } from "./ThemeControls";
 
 type Tab = "pos" | "receipts" | "shift" | "products" | "hardware";
 
@@ -335,30 +336,36 @@ export function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">
-          {dt(locale, "app.title")}
-          <small>{dt(locale, "pos.salesTitle")}</small>
+        <div className="topbar-utility">
+          <div className="brand">
+            <span className="brand-mark">MP</span>
+            <div>
+              {dt(locale, "app.title")}
+              <small>{dt(locale, "pos.salesTitle")}</small>
+            </div>
+          </div>
+          <div className="status-cluster">
+            <span className="chip"><i className={`dot ${hw?.scanner === "ready" ? "ok" : ""}`} />{dt(locale, "status.scanner")}</span>
+            <span className="chip"><i className={`dot ${hw?.scales === "ready" ? "ok" : hw?.scales === "simulation" ? "sim" : ""}`} />{dt(locale, "status.scales")}</span>
+            <span className="chip"><i className={`dot ${hw?.hdm === "ready" ? "ok" : ""}`} />{dt(locale, "status.hdm")}</span>
+            <span className="chip"><i className={`dot ${hw?.printer === "ready" ? "ok" : hw?.printer === "simulation" ? "sim" : ""}`} />{dt(locale, "status.printer")}</span>
+            <span className="chip">
+              <i className={`dot ${sync?.online ? "ok" : ""}`} />
+              {sync?.online ? dt(locale, "status.online") : dt(locale, "status.offline")} · {dt(locale, "status.pending")} {sync?.pendingOutboxCount ?? 0}
+            </span>
+            <button className="ghost sync-btn" onClick={() => void api.syncNow().then(setSync)}>{dt(locale, "status.syncNow")}</button>
+          </div>
+          <div className="topbar-controls">
+            <span className="cashier-badge">
+              {user ? `${locale === "hy" ? user.nameHy : user.nameRu} · ${roleLabel(locale, user.role)}` : dt(locale, "user.login")}
+            </span>
+            <button className="ghost" onClick={() => setShowPinSwitch(true)}>{dt(locale, "user.switch")}</button>
+            <button className="ghost" onClick={() => void api.logout().then(() => applySession())}>{dt(locale, "user.logout")}</button>
+            <LanguageToggle locale={locale} onChange={setLocale} />
+            <ThemeToggle locale={locale} />
+          </div>
         </div>
-        <span className="chip"><i className={`dot ${hw?.scanner === "ready" ? "ok" : ""}`} />{dt(locale, "status.scanner")}</span>
-        <span className="chip"><i className={`dot ${hw?.scales === "ready" ? "ok" : hw?.scales === "simulation" ? "sim" : ""}`} />{dt(locale, "status.scales")}</span>
-        <span className="chip"><i className={`dot ${hw?.hdm === "ready" ? "ok" : ""}`} />{dt(locale, "status.hdm")}</span>
-        <span className="chip"><i className={`dot ${hw?.printer === "ready" ? "ok" : hw?.printer === "simulation" ? "sim" : ""}`} />{dt(locale, "status.printer")}</span>
-        <span className="chip">
-          <i className={`dot ${sync?.online ? "ok" : ""}`} />
-          {sync?.online ? dt(locale, "status.online") : dt(locale, "status.offline")} · {dt(locale, "status.pending")} {sync?.pendingOutboxCount ?? 0}
-        </span>
-        <button className="ghost" onClick={() => void api.syncNow().then(setSync)}>{dt(locale, "status.syncNow")}</button>
-        <div className="spacer" />
-        <div className="lang">
-          <button className="ghost" onClick={() => setLocale("hy")}>{dt(locale, "lang.hy")}</button>
-          <button className="ghost" onClick={() => setLocale("ru")}>{dt(locale, "lang.ru")}</button>
-        </div>
-        <button className="ghost" onClick={() => setShowPinSwitch(true)}>
-          {user ? `${locale === "hy" ? user.nameHy : user.nameRu} · ${roleLabel(locale, user.role)}` : dt(locale, "user.login")}
-        </button>
-        <button className="ghost" onClick={() => setShowPinSwitch(true)}>{dt(locale, "user.switch")}</button>
-        <button className="ghost" onClick={() => void api.logout().then(() => applySession())}>{dt(locale, "user.logout")}</button>
-        <nav className="tabs">
+        <nav className="topbar-nav">
           {([
             ["pos", "tab.pos"],
             ["receipts", "tab.receipts"],
