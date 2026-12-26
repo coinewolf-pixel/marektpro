@@ -4,8 +4,10 @@ FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/cloud/package.json apps/cloud/package.json
+COPY apps/desktop/package.json apps/desktop/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/hdm-protocol/package.json packages/hdm-protocol/package.json
+COPY apps/cloud/prisma apps/cloud/prisma
 RUN npm ci
 
 FROM node:22-alpine AS builder
