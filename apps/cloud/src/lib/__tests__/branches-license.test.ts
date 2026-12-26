@@ -11,6 +11,7 @@ import {
   registerStore,
   transferStock,
   unlinkTerminal,
+  upsertProduct,
 } from "../domain";
 import { emptyDatabase } from "../types";
 import { LICENSE_ERRORS } from "../license-errors";
@@ -104,6 +105,16 @@ describe("Multi-branch stock isolation and transfers", () => {
     });
     expect(created.branch.publicId.startsWith("MP-BR-")).toBe(true);
 
+    await upsertProduct(registered.storeId, {
+      sku: "MILK-400",
+      nameHy: "Կաթնաշոռ 400գ",
+      nameRu: "Творог 400 г",
+      adgCode: "0406",
+      dep: 1,
+      salePriceAmd: 890,
+      stockQty: 24,
+      barcodes: ["4850001000016"],
+    }, firstBranch.id);
     const milkDefault = (await listProducts(registered.storeId, firstBranch.id)).find((p) => p.sku === "MILK-400")!;
     const milkOtherBefore = (await listProducts(registered.storeId, created.branch.id)).find((p) => p.sku === "MILK-400")!;
     expect(milkDefault.stockQty).toBe(24);

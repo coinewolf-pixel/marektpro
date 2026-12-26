@@ -12,6 +12,7 @@ import {
   listStoreTerminals,
   openShift,
   registerStore,
+  upsertProduct,
 } from "../domain";
 import { adminFromRequest, listTariffPlans, upsertTariffPlan, verifySuperAdminPassword } from "../admin";
 import { lookupMasterCatalog } from "../master-catalog";
@@ -65,8 +66,16 @@ describe("Per-till isolation and owner filters", () => {
 
     await openShift(registered.storeId, registered.user.id, 1000, branch.id, till1.id);
     await openShift(registered.storeId, registered.user.id, 5000, branch.id, till2.id);
-    const products = await (await import("../domain")).listProducts(registered.storeId, branch.id);
-    const milk = products.find((p) => p.sku === "MILK-400")!;
+    const milk = await upsertProduct(registered.storeId, {
+      sku: "MILK-400",
+      nameHy: "Կաթնաշոռ 400գ",
+      nameRu: "Творог 400 г",
+      adgCode: "0406",
+      dep: 1,
+      salePriceAmd: 890,
+      stockQty: 24,
+      barcodes: ["4850001000016"],
+    }, branch.id);
     await completeSale(registered.storeId, registered.user.id, {
       lines: [{ productId: milk.id, qty: 1, discountPct: 0 }],
       cashAmd: 890,

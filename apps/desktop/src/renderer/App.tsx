@@ -6,9 +6,11 @@ import {
   calculateCashTender,
   cashDueForPayment,
   effectiveTenderedAmd,
+  filterQuickTileProducts,
   formatAmdAmount,
   hasPermission,
   parseTenderInput,
+  suggestQuickTile,
   type Locale,
   type Role,
 } from "@marketpro/shared";
@@ -425,15 +427,20 @@ export function App() {
                 </tbody>
               </table>
             </div>
-            <div className="tiles">
-              {visibleProducts.slice(0, 18).map((p) => (
-                <button key={p.id} className="tile" onClick={() => void addProduct(p, 1)}>
-                  <b>{productName(locale, p)}</b>
-                  <span>{p.salePriceAmd} ֏</span>
-                  <div className="hint">{p.adgCode}</div>
-                </button>
-              ))}
-            </div>
+            <div className="muted">{dt(locale, "pos.quickTiles")}</div>
+            {filterQuickTileProducts(products).length === 0 ? (
+              <p className="hint">{dt(locale, "pos.quickTilesEmpty")}</p>
+            ) : (
+              <div className="tiles">
+                {filterQuickTileProducts(visibleProducts).map((p) => (
+                  <button key={p.id} className="tile" onClick={() => void addProduct(p, 1)}>
+                    <b>{productName(locale, p)}</b>
+                    <span>{p.salePriceAmd} ֏</span>
+                    <div className="hint">{p.adgCode}</div>
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
 
           <section className="panel">
@@ -629,23 +636,75 @@ function ShiftView({ locale, info, canAdmin, onReload }: { locale: Locale; info:
 }
 
 function ProductsView({ locale, products, canStock, canCost, onReload }: { locale: Locale; products: ProductRecord[]; canStock: boolean; canCost: boolean; onReload: () => Promise<void> }) {
-  const [form, setForm] = useState({ sku: "", nameHy: "", nameRu: "", adgCode: "0406", salePriceAmd: 100, costPriceAmd: 50, stockQty: 0, barcodes: "", unit: "հատ" });
+  const emptyForm = { id: "", sku: "", nameHy: "", nameRu: "", adgCode: "", salePriceAmd: 100, costPriceAmd: 50, stockQty: 0, barcodes: "", unit: "հատ", dep: 1, isQuickTile: false };
+  const [form, setForm] = useState(emptyForm);
+  const [catalogHits, setCatalogHits] = useState<Array<{ barcode: string; nameHy: string; nameRu: string; unit: string; atgCode: string; defaultQuickTile: boolean }>>([]);
+  const [classifierHits, setClassifierHits] = useState<Array<{ code: string; nameHy: string; nameRu: string }>>([]);
+
+  async function lookupCatalog(value: string) {
+    if (value.trim().length < 2) {
+      setCatalogHits([]);
+      return;
+    }
+    setCatalogHits(await window.marketpro.searchMasterCatalog(value.trim()));
+  }
+
   return (
     <div className="view">
       {canStock && (
         <div className="formgrid">
           <label>{dt(locale, "products.sku")}<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></label>
-          <label>{dt(locale, "products.nameHy")}<input value={form.nameHy} onChange={(e) => setForm({ ...form, nameHy: e.target.value })} /></label>
-          <label>{dt(locale, "products.nameRu")}<input value={form.nameRu} onChange={(e) => setForm({ ...form, nameRu: e.target.value })} /></label>
-          <label>{dt(locale, "products.adg")}<input value={form.adgCode} onChange={(e) => setForm({ ...form, adgCode: e.target.value })} /></label>
+          <label>{dt(locale, "products.unit")}<input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} /></label>
+          <label>{dt(locale, "products.nameHy")}<input value={form.nameHy} onChange={(e) => { const nameHy = e.target.value; setForm({ ...form, nameHy }); void lookupCatalog(nameHy); }} /></label>
+          <label>{dt(locale, "products.nameRu")}<input value={form.nameRu} onChange={(e) => { const nameRu = e.target.value; setForm({ ...form, nameRu }); void lookupCatalog(nameRu); }} /></label>
+          <label>{dt(locale, "products.adg")}<input value={form.adgCode} onChange={(e) => {
+            const adgCode = e.target.value;
+            setForm({ ...form, adgCode });
+            void window.marketpro.searchClassifiers(adgCode).then(setClassifierHits);
+          }} /></label>
           <label>{dt(locale, "products.price")}<input type="number" value={form.salePriceAmd} onChange={(e) => setForm({ ...form, salePriceAmd: Number(e.target.value) })} /></label>
           {canCost && <label>{dt(locale, "products.cost")}<input type="number" value={form.costPriceAmd} onChange={(e) => setForm({ ...form, costPriceAmd: Number(e.target.value) })} /></label>}
-          <label>{dt(locale, "products.barcodes")}<input value={form.barcodes} onChange={(e) => setForm({ ...form, barcodes: e.target.value })} /></label>
+          <label>{dt(locale, "products.barcodes")}<input value={form.barcodes} onChange={(e) => {
+            const barcodes = e.target.value;
+            const list = barcodes.split(",").map((s) => s.trim()).filter(Boolean);
+            setForm({ ...form, barcodes, isQuickTile: form.id ? form.isQuickTile : suggestQuickTile(list) });
+            void lookupCatalog(list[0] ?? barcodes);
+          }} /></label>
+          <label>
+            <input type="checkbox" checked={form.isQuickTile} onChange={(e) => setForm({ ...form, isQuickTile: e.target.checked })} /> {dt(locale, "products.quickTile")}
+          </label>
+          <div className="muted">{dt(locale, "products.autocomplete")}</div>
+          <div>
+            {catalogHits.map((hit) => (
+              <button key={`${hit.barcode}-${hit.nameHy}`} type="button" onClick={() => {
+                const barcodes = hit.barcode ? [hit.barcode] : [];
+                setForm({
+                  ...form,
+                  nameHy: hit.nameHy,
+                  nameRu: hit.nameRu,
+                  unit: hit.unit,
+                  adgCode: hit.atgCode,
+                  sku: form.sku || hit.barcode || hit.nameHy,
+                  barcodes: hit.barcode,
+                  isQuickTile: hit.defaultQuickTile || suggestQuickTile(barcodes),
+                });
+                setCatalogHits([]);
+              }}>
+                {hit.barcode ? `${hit.barcode} · ` : ""}{locale === "hy" ? hit.nameHy : hit.nameRu} · {hit.atgCode}
+              </button>
+            ))}
+            {classifierHits.map((hit) => (
+              <button key={hit.code} type="button" onClick={() => setForm({ ...form, adgCode: hit.code })}>
+                {hit.code} · {locale === "hy" ? hit.nameHy : hit.nameRu}
+              </button>
+            ))}
+          </div>
           <button className="primary" onClick={() => void window.marketpro.saveProduct({
             ...form,
-            dep: 1,
+            id: form.id || undefined,
             barcodes: form.barcodes.split(",").map((s) => s.trim()).filter(Boolean),
-          }).then(() => onReload())}>{dt(locale, "products.save")}</button>
+          }).then(() => { setForm(emptyForm); return onReload(); })}>{dt(locale, "products.save")}</button>
+          {form.id ? <button onClick={() => setForm(emptyForm)}>{dt(locale, "products.cancel")}</button> : null}
         </div>
       )}
       <table className="data">
@@ -657,6 +716,7 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
             <th>{dt(locale, "products.price")}</th>
             {canCost && <th>{dt(locale, "products.cost")}</th>}
             <th>{dt(locale, "products.stock")}</th>
+            <th>{dt(locale, "products.quickTile")}</th>
             <th />
           </tr>
         </thead>
@@ -669,8 +729,23 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
               <td>{p.salePriceAmd}</td>
               {canCost && <td>{p.costPriceAmd}</td>}
               <td>{p.stockQty}</td>
+              <td>{p.isQuickTile ? "✓" : ""}</td>
               <td>
                 <button onClick={() => void window.marketpro.printPriceTag(p.id)}>{dt(locale, "products.printTag")}</button>
+                {canStock && <button onClick={() => setForm({
+                  id: p.id,
+                  sku: p.sku,
+                  nameHy: p.nameHy,
+                  nameRu: p.nameRu,
+                  adgCode: p.adgCode,
+                  salePriceAmd: p.salePriceAmd,
+                  costPriceAmd: p.costPriceAmd ?? 0,
+                  stockQty: p.stockQty,
+                  barcodes: p.barcodes.join(", "),
+                  unit: p.unit,
+                  dep: p.dep,
+                  isQuickTile: p.isQuickTile,
+                })}>{dt(locale, "products.edit")}</button>}
                 {canStock && <button onClick={() => void window.marketpro.receiveStock(p.id, 1).then(() => onReload())}>{dt(locale, "products.receive")}</button>}
                 {canStock && <button onClick={() => void window.marketpro.deleteProduct(p.id).then(() => onReload())}>{dt(locale, "products.delete")}</button>}
               </td>

@@ -9,6 +9,7 @@ import {
   cashDueForPayment,
   effectiveTenderedAmd,
   fiscalPaymentSplit,
+  filterQuickTileProducts,
   formatAmdAmount,
   matchProductByBarcode,
   parseTenderInput,
@@ -27,6 +28,7 @@ interface Product {
   weightPlu?: string | null;
   adgCode: string;
   dep: number;
+  isQuickTile?: boolean;
 }
 
 interface Line {
@@ -242,6 +244,7 @@ export default function PosPage() {
     setShiftOpen(true);
   }
 
+  const quickTiles = filterQuickTileProducts(products);
   const readoutLabel = tender.status === "short" ? t("pos.remaining") : t("pos.changeLive");
   const readoutAmount = tender.status === "short" ? tender.remainingAmd : tender.changeAmd;
   const readoutClass =
@@ -341,6 +344,21 @@ export default function PosPage() {
           <h3>
             {t("hero.total")}: {formatAmdAmount(total)} {t("common.amd")}
           </h3>
+          <h3>{t("pos.quickTiles")}</h3>
+          {quickTiles.length === 0 ? (
+            <p className="muted">{t("pos.quickTilesEmpty")}</p>
+          ) : (
+            <div className="quick-tiles">
+              {quickTiles.map((product) => (
+                <button key={product.id} className="quick-tile" type="button" onClick={() => addProduct(product, 1)}>
+                  <b>{locale === "hy" ? product.nameHy : product.nameRu}</b>
+                  <span>
+                    {formatAmdAmount(product.salePriceAmd)} {t("common.amd")}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="card">
           <h3>{t("pos.numpad")}</h3>

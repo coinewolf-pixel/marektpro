@@ -3,7 +3,9 @@ export type OutboxEventType =
   | "RETURN_COMPLETED"
   | "CASH_OP_RECORDED"
   | "SHIFT_OPENED"
-  | "SHIFT_CLOSED";
+  | "SHIFT_CLOSED"
+  | "PRODUCT_UPSERTED"
+  | "PRODUCT_DELETED";
 
 export type OutboxStatus = "pending" | "syncing" | "synced" | "failed";
 

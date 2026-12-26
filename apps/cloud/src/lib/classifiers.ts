@@ -77,6 +77,12 @@ export function isOfficialClassifierCode(code: string): boolean {
   return loadClassifiers().some((item) => item.code === code.trim());
 }
 
+export function isOfficialAtgGoodsCode(code: string): boolean {
+  const trimmed = code.trim();
+  if (!/^\d{4}$/.test(trimmed)) return false;
+  return loadClassifiers().some((item) => item.kind === "goods" && item.code === trimmed);
+}
+
 export function atgHeadingCount(): number {
   return loadClassifiers().filter((item) => item.kind === "goods").length;
 }

@@ -194,6 +194,7 @@ model Product {
   minStockQty  Decimal          @default(0) @db.Decimal(12, 3)
   weightPlu    String?
   isActive     Boolean          @default(true)
+  isQuickTile  Boolean          @default(false)
   updatedAt    DateTime         @updatedAt
   barcodes     ProductBarcode[]
   branchStock  BranchStock[]
@@ -390,14 +391,17 @@ model ConsentRecord {
 }
 
 model MasterCatalogItem {
-  id        String   @id @default(uuid())
-  barcode   String   @unique
-  nameHy    String
-  nameRu    String
-  unit      String
-  atgCode   String
-  category  String
-  updatedAt DateTime @updatedAt
+  id               String   @id @default(uuid())
+  barcode          String?  @unique
+  nameHy           String
+  nameRu           String
+  unit             String
+  atgCode          String
+  category         String
+  categoryHy       String   @default("")
+  categoryRu       String   @default("")
+  defaultQuickTile Boolean  @default(false)
+  updatedAt        DateTime @updatedAt
 }
 
 model TariffPlan {

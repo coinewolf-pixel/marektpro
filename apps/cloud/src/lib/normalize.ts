@@ -171,6 +171,15 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
     if (sub) fillSubscription(sub, store.id);
   }
   for (const user of db.users) fillUser(user);
+  for (const product of db.products) {
+    if (product.isQuickTile === undefined) product.isQuickTile = false;
+  }
+  for (const item of db.masterCatalog) {
+    if (!item.categoryHy) item.categoryHy = item.category || "";
+    if (!item.categoryRu) item.categoryRu = item.category || "";
+    if (item.defaultQuickTile === undefined) item.defaultQuickTile = false;
+    if (item.barcode == null) item.barcode = "";
+  }
   for (const row of db.branchStock) fillStock(row);
   for (const receipt of db.receipts) {
     if (!receipt.terminalId) {
