@@ -1,7 +1,10 @@
+import { createHash, createCipheriv, createDecipheriv } from "node:crypto";
+import net from "node:net";
 import {
   HDM_CIPHER,
   HDM_HEADER_MAGIC,
   HDM_OP,
+  HDM_REPORT_TYPE,
   buildReturnPayload,
   buildSalePayload,
   type BuildReturnPayloadInput,
@@ -10,12 +13,13 @@ import {
 } from "@marketpro/hdm-protocol";
 
 /**
- * Local LAN TCP ՀԴՄ Fiscal Printer Client Interface & Stub.
+ * Local LAN TCP ՀԴՄ Fiscal Printer Client.
  *
  * Protocol invariants:
  * - Encryption: 3DES/ECB/PKCS7 (HDM_CIPHER = 'des-ede3-ecb', NEVER AES)
  * - Magic header: D5 80 D4 B4 D5 84
  * - Op 4 = sale, Op 6 = print return, Op 9 = X/Z report, Op 10 = read-only lookup, Op 11 = cash in/out
+ * - Op 13 = connection test / date-time ping (project HDM_OP.DATE_TIME)
  * - useExtPOS comes strictly from HdmConnectionConfig.terminalConfig
  */
 export interface HdmConnectionConfig {
@@ -25,6 +29,7 @@ export interface HdmConnectionConfig {
   cashierId: number;
   cashierPin: string;
   terminalConfig: HdmTerminalConfig;
+  timeoutMs?: number;
 }
 
 export interface HdmFiscalResponse {
@@ -32,42 +37,397 @@ export interface HdmFiscalResponse {
   crn: string;
   fiscal: string;
   total: number;
+  raw?: Record<string, unknown>;
 }
 
 export interface HdmClient {
-  printSale(input: Omit<BuildSalePayloadInput, "terminalConfig">): Promise<HdmFiscalResponse>;
-  printReturn(input: BuildReturnPayloadInput): Promise<HdmFiscalResponse>;
+  printSale(input: Omit<BuildSalePayloadInput, "terminalConfig" | "seq">): Promise<HdmFiscalResponse>;
+  printReturn(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse>;
   lookupReturnableReceipt(crn: string, receiptId: string): Promise<Record<string, unknown>>;
   printReport(reportType: 1 | 2): Promise<void>;
   cashInOut(amountAmd: number, isCashIn: boolean, description: string): Promise<void>;
+  ping(): Promise<{ ok: boolean; detail: string }>;
+  login(): Promise<void>;
+  logout(): Promise<void>;
 }
 
-export class TcpHdmClientStub implements HdmClient {
+export const HDM_PROTOCOL_VERSION = 0x05;
+export const HDM_REQUEST_HEADER_SIZE = 12;
+export const HDM_RESPONSE_HEADER_SIZE = 11;
+export const HDM_SUCCESS_CODE = 200;
+
+export function derivePasswordKey(password: string): Buffer {
+  return createHash("sha256").update(password, "utf8").digest().subarray(0, 24);
+}
+
+export function decodeSessionKey(base64Key: string): Buffer {
+  const key = Buffer.from(base64Key, "base64");
+  if (key.length !== 24) {
+    throw new Error(`ՀԴՄ session key must be 24 bytes, got ${key.length}`);
+  }
+  return key;
+}
+
+export function encrypt3Des(plain: Buffer, key: Buffer): Buffer {
+  if (key.length !== 24) {
+    throw new Error("3DES key must be 24 bytes");
+  }
+  const cipher = createCipheriv(HDM_CIPHER, key, null);
+  cipher.setAutoPadding(true);
+  return Buffer.concat([cipher.update(plain), cipher.final()]);
+}
+
+export function decrypt3Des(encrypted: Buffer, key: Buffer): Buffer {
+  if (key.length !== 24) {
+    throw new Error("3DES key must be 24 bytes");
+  }
+  const decipher = createDecipheriv(HDM_CIPHER, key, null);
+  decipher.setAutoPadding(true);
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]);
+}
+
+export function buildRequestHeader(op: number, encryptedLength: number): Buffer {
+  if (encryptedLength < 0 || encryptedLength > 0xffff) {
+    throw new Error("ՀԴՄ payload length out of range");
+  }
+  const header = Buffer.alloc(HDM_REQUEST_HEADER_SIZE);
+  Buffer.from(HDM_HEADER_MAGIC).copy(header, 0);
+  header.writeUInt16BE(HDM_PROTOCOL_VERSION, 6);
+  header.writeUInt8(op, 8);
+  header.writeUInt8(0x00, 9);
+  header.writeUInt16BE(encryptedLength, 10);
+  return header;
+}
+
+export function parseRequestHeader(header: Buffer): { op: number; length: number } {
+  if (header.length < HDM_REQUEST_HEADER_SIZE) {
+    throw new Error("ՀԴՄ request header truncated");
+  }
+  if (!header.subarray(0, 6).equals(Buffer.from(HDM_HEADER_MAGIC))) {
+    throw new Error("ՀԴՄ request magic mismatch");
+  }
+  return {
+    op: header.readUInt8(8),
+    length: header.readUInt16BE(10),
+  };
+}
+
+export interface HdmResponseHeader {
+  protocolVersion: number;
+  responseCode: number;
+  length: number;
+}
+
+export function parseResponseHeader(header: Buffer): HdmResponseHeader {
+  if (header.length < HDM_RESPONSE_HEADER_SIZE) {
+    throw new Error("ՀԴՄ response header truncated");
+  }
+  return {
+    protocolVersion: header.readUInt16BE(0),
+    responseCode: header.readUInt16BE(5),
+    length: header.readUInt16BE(7),
+  };
+}
+
+export function buildResponseHeader(responseCode: number, encryptedLength: number): Buffer {
+  const header = Buffer.alloc(HDM_RESPONSE_HEADER_SIZE);
+  header.writeUInt16BE(HDM_PROTOCOL_VERSION, 0);
+  header.writeUInt16BE(responseCode, 5);
+  header.writeUInt16BE(encryptedLength, 7);
+  return header;
+}
+
+export function usesPasswordKey(op: number): boolean {
+  return op === HDM_OP.LIST || op === HDM_OP.LOGIN;
+}
+
+function encodeJson(payload: unknown): Buffer {
+  if (payload === undefined || payload === null) {
+    return Buffer.alloc(0);
+  }
+  return Buffer.from(JSON.stringify(payload), "utf8");
+}
+
+function decodeJson(buf: Buffer): Record<string, unknown> {
+  const text = buf.toString("utf8").trim();
+  if (!text) return {};
+  return JSON.parse(text) as Record<string, unknown>;
+}
+
+class SocketReader {
+  private buffer = Buffer.alloc(0);
+  private waiters: Array<{ size: number; resolve: (buf: Buffer) => void; reject: (err: Error) => void }> = [];
+  private closedError: Error | null = null;
+
+  constructor(private readonly socket: net.Socket) {
+    socket.on("data", (chunk: Buffer) => {
+      this.buffer = Buffer.concat([this.buffer, chunk]);
+      this.flush();
+    });
+    socket.on("error", (err) => this.fail(err));
+    socket.on("close", () => this.fail(new Error("ՀԴՄ TCP connection closed")));
+  }
+
+  readExact(size: number, timeoutMs: number): Promise<Buffer> {
+    if (this.buffer.length >= size) {
+      const out = this.buffer.subarray(0, size);
+      this.buffer = this.buffer.subarray(size);
+      return Promise.resolve(out);
+    }
+    if (this.closedError) return Promise.reject(this.closedError);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiters = this.waiters.filter((w) => w.resolve !== wrappedResolve);
+        reject(new Error("ՀԴՄ TCP timeout"));
+      }, timeoutMs);
+      const wrappedResolve = (buf: Buffer) => {
+        clearTimeout(timer);
+        resolve(buf);
+      };
+      const wrappedReject = (err: Error) => {
+        clearTimeout(timer);
+        reject(err);
+      };
+      this.waiters.push({ size, resolve: wrappedResolve, reject: wrappedReject });
+    });
+  }
+
+  private flush(): void {
+    while (this.waiters.length > 0) {
+      const next = this.waiters[0]!;
+      if (this.buffer.length < next.size) return;
+      this.waiters.shift();
+      const out = this.buffer.subarray(0, next.size);
+      this.buffer = this.buffer.subarray(next.size);
+      next.resolve(out);
+    }
+  }
+
+  private fail(err: Error): void {
+    this.closedError = err;
+    const pending = this.waiters.splice(0);
+    for (const waiter of pending) waiter.reject(err);
+  }
+}
+
+export class TcpHdmClient implements HdmClient {
   readonly cipher = HDM_CIPHER;
   readonly magic = HDM_HEADER_MAGIC;
+  private seq = 0;
+  private sessionKey: Buffer | null = null;
 
   constructor(private readonly config: HdmConnectionConfig) {}
 
-  async printSale(input: Omit<BuildSalePayloadInput, "terminalConfig">): Promise<HdmFiscalResponse> {
-    const cmd = buildSalePayload({ ...input, terminalConfig: this.config.terminalConfig });
-    throw new Error(`TCP ՀԴՄ Op ${cmd.op} (${this.cipher}) not yet connected to ${this.config.host}:${this.config.port}`);
+  nextSeq(): number {
+    this.seq += 1;
+    return this.seq;
   }
 
-  async printReturn(input: BuildReturnPayloadInput): Promise<HdmFiscalResponse> {
+  currentSeq(): number {
+    return this.seq;
+  }
+
+  async login(): Promise<void> {
+    const response = await this.exchange(HDM_OP.LOGIN, {
+      password: this.config.password,
+      cashier: this.config.cashierId,
+      pin: this.config.cashierPin,
+    });
+    const key = response.key;
+    if (typeof key !== "string" || !key) {
+      throw new Error("ՀԴՄ login did not return a session key");
+    }
+    this.sessionKey = decodeSessionKey(key);
+    this.seq = 0;
+  }
+
+  async logout(): Promise<void> {
+    if (!this.sessionKey) return;
+    try {
+      await this.exchange(HDM_OP.LOGOUT, { seq: this.nextSeq() });
+    } finally {
+      this.sessionKey = null;
+      this.seq = 0;
+    }
+  }
+
+  async printSale(input: Omit<BuildSalePayloadInput, "terminalConfig" | "seq">): Promise<HdmFiscalResponse> {
+    await this.ensureSession();
+    const cmd = buildSalePayload({
+      ...input,
+      seq: this.nextSeq(),
+      terminalConfig: this.config.terminalConfig,
+    });
+    if (cmd.op !== HDM_OP.SALE_RECEIPT) {
+      throw new Error("Sale must use Op 4");
+    }
+    if (cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
+      throw new Error("useExtPOS must come from terminal config");
+    }
+    const response = await this.exchange(cmd.op, cmd.payload);
+    return this.toFiscal(response);
+  }
+
+  async printReturn(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse> {
+    await this.ensureSession();
     // Always Op 6 (RETURN_RECEIPT), never Op 10
-    const cmd = buildReturnPayload(input);
-    throw new Error(`TCP ՀԴՄ Op ${cmd.op} (${this.cipher}) not yet connected to ${this.config.host}:${this.config.port}`);
+    const cmd = buildReturnPayload({ ...input, seq: this.nextSeq() });
+    if (cmd.op !== HDM_OP.RETURN_RECEIPT) {
+      throw new Error("Return print must use Op 6, never Op 10");
+    }
+    const response = await this.exchange(cmd.op, cmd.payload);
+    return this.toFiscal(response);
   }
 
   async lookupReturnableReceipt(crn: string, receiptId: string): Promise<Record<string, unknown>> {
-    throw new Error(`TCP ՀԴՄ Op ${HDM_OP.LOOKUP_RETURN} lookup (${crn}/${receiptId}) not yet connected`);
+    await this.ensureSession();
+    return this.exchange(HDM_OP.LOOKUP_RETURN, {
+      seq: this.nextSeq(),
+      crn,
+      receiptId,
+    });
   }
 
   async printReport(reportType: 1 | 2): Promise<void> {
-    throw new Error(`TCP ՀԴՄ Op ${HDM_OP.REPORT} (type=${reportType}) not yet connected`);
+    await this.ensureSession();
+    const type = reportType === 2 ? HDM_REPORT_TYPE.Z_REPORT : HDM_REPORT_TYPE.X_REPORT;
+    await this.exchange(HDM_OP.REPORT, { seq: this.nextSeq(), reportType: type });
   }
 
-  async cashInOut(amountAmd: number, isCashIn: boolean, _description: string): Promise<void> {
-    throw new Error(`TCP ՀԴՄ Op ${HDM_OP.CASH_IN_OUT} (${isCashIn ? "IN" : "OUT"} ${amountAmd} AMD) not yet connected`);
+  async cashInOut(amountAmd: number, isCashIn: boolean, description: string): Promise<void> {
+    await this.ensureSession();
+    await this.exchange(HDM_OP.CASH_IN_OUT, {
+      seq: this.nextSeq(),
+      amount: amountAmd,
+      isCashIn,
+      cashierId: this.config.cashierId,
+      description,
+    });
+  }
+
+  async ping(): Promise<{ ok: boolean; detail: string }> {
+    try {
+      await this.ensureSession();
+      const response = await this.exchange(HDM_OP.DATE_TIME, { seq: this.nextSeq() });
+      const detail = typeof response.dt === "string" ? response.dt : "ok";
+      return { ok: true, detail };
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  private async ensureSession(): Promise<void> {
+    if (!this.sessionKey) {
+      await this.login();
+    }
+  }
+
+  private toFiscal(response: Record<string, unknown>): HdmFiscalResponse {
+    return {
+      rseq: Number(response.rseq ?? 0),
+      crn: String(response.crn ?? ""),
+      fiscal: String(response.fiscal ?? ""),
+      total: Number(response.total ?? 0),
+      raw: response,
+    };
+  }
+
+  private async exchange(op: number, payload: unknown): Promise<Record<string, unknown>> {
+    const timeoutMs = this.config.timeoutMs ?? 8000;
+    const socket = await this.connect(timeoutMs);
+    const reader = new SocketReader(socket);
+    try {
+      const key = usesPasswordKey(op) ? derivePasswordKey(this.config.password) : this.requireSessionKey();
+      const encrypted = encrypt3Des(encodeJson(payload), key);
+      const header = buildRequestHeader(op, encrypted.length);
+      socket.write(Buffer.concat([header, encrypted]));
+
+      const responseHeaderBuf = await reader.readExact(HDM_RESPONSE_HEADER_SIZE, timeoutMs);
+      const responseHeader = parseResponseHeader(responseHeaderBuf);
+      const body = responseHeader.length > 0 ? await reader.readExact(responseHeader.length, timeoutMs) : Buffer.alloc(0);
+      if (responseHeader.responseCode !== HDM_SUCCESS_CODE) {
+        throw new Error(`ՀԴՄ response code ${responseHeader.responseCode}`);
+      }
+      if (body.length === 0) return {};
+      return decodeJson(decrypt3Des(body, key));
+    } finally {
+      socket.end();
+      socket.destroy();
+    }
+  }
+
+  private requireSessionKey(): Buffer {
+    if (!this.sessionKey) {
+      throw new Error("ՀԴՄ session is not established");
+    }
+    return this.sessionKey;
+  }
+
+  private connect(timeoutMs: number): Promise<net.Socket> {
+    return new Promise((resolve, reject) => {
+      const socket = net.connect({ host: this.config.host, port: this.config.port });
+      const timer = setTimeout(() => {
+        socket.destroy();
+        reject(new Error(`ՀԴՄ TCP connect timeout ${this.config.host}:${this.config.port}`));
+      }, timeoutMs);
+      socket.once("connect", () => {
+        clearTimeout(timer);
+        socket.setNoDelay(true);
+        resolve(socket);
+      });
+      socket.once("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
   }
 }
+
+export class SimulatedHdmClient implements HdmClient {
+  private rseq = 100;
+  constructor(private readonly config: HdmConnectionConfig) {}
+
+  async login(): Promise<void> {}
+  async logout(): Promise<void> {}
+
+  async printSale(input: Omit<BuildSalePayloadInput, "terminalConfig" | "seq">): Promise<HdmFiscalResponse> {
+    const cmd = buildSalePayload({
+      ...input,
+      seq: 1,
+      terminalConfig: this.config.terminalConfig,
+    });
+    if (cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
+      throw new Error("useExtPOS must come from terminal config");
+    }
+    this.rseq += 1;
+    const total = cmd.payload.paidAmount + cmd.payload.paidAmountCard;
+    return { rseq: this.rseq, crn: "31008940", fiscal: String(90000000 + this.rseq), total };
+  }
+
+  async printReturn(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse> {
+    const cmd = buildReturnPayload({ ...input, seq: 1 });
+    if (cmd.op !== 6) {
+      throw new Error("Return print must use Op 6");
+    }
+    this.rseq += 1;
+    return {
+      rseq: this.rseq,
+      crn: input.crn,
+      fiscal: String(91000000 + this.rseq),
+      total: input.cashAmountForReturn + input.cardAmountForReturn,
+    };
+  }
+
+  async lookupReturnableReceipt(crn: string, receiptId: string): Promise<Record<string, unknown>> {
+    return { crn, receiptId, op: HDM_OP.LOOKUP_RETURN, readOnly: true };
+  }
+
+  async printReport(_reportType: 1 | 2): Promise<void> {}
+  async cashInOut(_amountAmd: number, _isCashIn: boolean, _description: string): Promise<void> {}
+  async ping(): Promise<{ ok: boolean; detail: string }> {
+    return { ok: true, detail: "simulation" };
+  }
+}
+
+/** @deprecated Use TcpHdmClient. Kept so existing imports continue to typecheck. */
+export class TcpHdmClientStub extends TcpHdmClient {}

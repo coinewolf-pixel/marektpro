@@ -1,0 +1,216 @@
+import type { OutboxEvent } from "@marketpro/shared";
+import type { MarketProDb } from "./db.js";
+import type { DesktopSettings, ProductRecord, SyncStatus } from "../shared/types.js";
+
+export interface SyncPushResponse {
+  acceptedKeys: string[];
+  duplicateKeys: string[];
+}
+
+export interface SyncPullResponse {
+  products?: Array<Partial<ProductRecord> & { id: string }>;
+  serverTime?: string;
+}
+
+export interface SyncWorkerOptions {
+  db: MarketProDb;
+  getSettings: () => DesktopSettings;
+  fetchImpl?: typeof fetch;
+  intervalMs?: number;
+  now?: () => number;
+}
+
+const BASE_BACKOFF_MS = 2_000;
+const MAX_BACKOFF_MS = 60_000;
+
+export function computeBackoffMs(attempts: number): number {
+  const exp = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** Math.max(0, attempts));
+  return exp;
+}
+
+export class SyncWorker {
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private running = false;
+  private online = false;
+  private lastError: string | null = null;
+  private nextAttemptAt = 0;
+  private readonly fetchImpl: typeof fetch;
+  private readonly intervalMs: number;
+  private readonly now: () => number;
+
+  constructor(private readonly options: SyncWorkerOptions) {
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.intervalMs = options.intervalMs ?? 15_000;
+    this.now = options.now ?? Date.now;
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.options.db.resetStuckSyncing();
+    void this.tick();
+    this.timer = setInterval(() => {
+      void this.tick();
+    }, this.intervalMs);
+  }
+
+  stop(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  getStatus(): SyncStatus {
+    const settings = this.options.getSettings();
+    return {
+      online: this.online,
+      pendingOutboxCount: this.options.db.pendingOutboxCount(),
+      lastSyncAt: settings.lastSyncAt,
+      lastError: this.lastError,
+      syncing: this.running,
+    };
+  }
+
+  async syncNow(): Promise<SyncStatus> {
+    this.nextAttemptAt = 0;
+    await this.tick(true);
+    return this.getStatus();
+  }
+
+  async tick(force = false): Promise<void> {
+    if (this.running) return;
+    if (!force && this.now() < this.nextAttemptAt) return;
+    this.running = true;
+    try {
+      const settings = this.options.getSettings();
+      if (!settings.cloudUrl) {
+        this.online = false;
+        this.lastError = null;
+        return;
+      }
+      const reachable = await this.probe(settings);
+      this.online = reachable;
+      if (!reachable) {
+        this.lastError = "offline";
+        this.scheduleBackoff(1);
+        return;
+      }
+      await this.pushPending(settings);
+      await this.pullCatalog(settings);
+      this.options.db.saveSettings({ lastSyncAt: new Date(this.now()).toISOString() });
+      this.lastError = null;
+      this.nextAttemptAt = 0;
+    } catch (err) {
+      this.online = false;
+      this.lastError = err instanceof Error ? err.message : String(err);
+      this.scheduleBackoff(2);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private scheduleBackoff(attempts: number): void {
+    this.nextAttemptAt = this.now() + computeBackoffMs(attempts);
+  }
+
+  private async probe(settings: DesktopSettings): Promise<boolean> {
+    const url = `${trimSlash(settings.cloudUrl)}/api/sync/pull?probe=1`;
+    try {
+      const res = await this.fetchImpl(url, {
+        method: "GET",
+        headers: authHeaders(settings),
+        signal: AbortSignal.timeout(4000),
+      });
+      return res.ok || res.status === 404 || res.status === 405;
+    } catch {
+      try {
+        const res = await this.fetchImpl(trimSlash(settings.cloudUrl), {
+          method: "GET",
+          signal: AbortSignal.timeout(4000),
+        });
+        return res.ok || res.status < 500;
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  private async pushPending(settings: DesktopSettings): Promise<void> {
+    const pending = this.options.db.listPendingOutbox(50);
+    if (pending.length === 0) return;
+
+    const ready = pending.filter((row) => row.attempts === 0 || this.now() >= this.nextAttemptAt);
+    if (ready.length === 0) return;
+
+    this.options.db.markOutboxSyncing(ready.map((r) => r.id));
+    const events: OutboxEvent[] = ready.map((row) => {
+      const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+      return {
+        id: row.id,
+        idempotencyKey: row.idempotency_key,
+        storeId: String(payload.storeId ?? settings.storeId),
+        terminalId: String(payload.terminalId ?? settings.terminalId),
+        eventType: row.event_type,
+        payload,
+        createdAt: row.created_at,
+        status: "syncing",
+        attempts: row.attempts,
+        lastError: row.last_error,
+      };
+    });
+
+    try {
+      const res = await this.fetchImpl(`${trimSlash(settings.cloudUrl)}/api/sync/push`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...authHeaders(settings),
+        },
+        body: JSON.stringify({ events }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        throw new Error(`sync push HTTP ${res.status}`);
+      }
+      const body = (await res.json()) as SyncPushResponse;
+      const accepted = new Set([...(body.acceptedKeys ?? []), ...(body.duplicateKeys ?? [])]);
+      this.options.db.markOutboxSynced([...accepted]);
+      for (const row of ready) {
+        if (!accepted.has(row.idempotency_key)) {
+          this.options.db.markOutboxFailed(row.id, "not accepted by cloud");
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      for (const row of ready) {
+        this.options.db.markOutboxFailed(row.id, message);
+      }
+      throw err;
+    }
+  }
+
+  private async pullCatalog(settings: DesktopSettings): Promise<void> {
+    const since = settings.lastSyncAt ? `?since=${encodeURIComponent(settings.lastSyncAt)}` : "";
+    const res = await this.fetchImpl(`${trimSlash(settings.cloudUrl)}/api/sync/pull${since}`, {
+      method: "GET",
+      headers: authHeaders(settings),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 404) return;
+    if (!res.ok) {
+      throw new Error(`sync pull HTTP ${res.status}`);
+    }
+    const body = (await res.json()) as SyncPullResponse;
+    if (Array.isArray(body.products) && body.products.length > 0) {
+      this.options.db.applyCatalogPull(body.products);
+    }
+  }
+}
+
+function trimSlash(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+function authHeaders(settings: DesktopSettings): Record<string, string> {
+  return settings.apiToken ? { authorization: `Bearer ${settings.apiToken}` } : {};
+}

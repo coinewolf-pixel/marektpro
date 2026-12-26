@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
+import react from "@vitejs/plugin-react";
 
 function resolveTsFromJsExtension(): Plugin {
   return {
@@ -17,7 +18,7 @@ function resolveTsFromJsExtension(): Plugin {
 export default defineConfig({
   root: ".",
   base: "./",
-  plugins: [resolveTsFromJsExtension()],
+  plugins: [resolveTsFromJsExtension(), react()],
   resolve: {
     alias: {
       "@marketpro/hdm-protocol": path.resolve(__dirname, "../../packages/hdm-protocol/src/index.ts"),

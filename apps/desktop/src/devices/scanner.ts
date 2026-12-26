@@ -1,5 +1,7 @@
+import { parseWeightBarcode } from "@marketpro/shared";
+
 /**
- * USB/HID Barcode Scanner (Keyboard-Wedge) Driver Interface & Stub.
+ * USB/HID Barcode Scanner (Keyboard-Wedge) Driver.
  *
  * Retail UX invariant: attaches a global keydown listener in the renderer with
  * inter-keystroke timing (< maxInterKeyMs) and auto-focus recovery so the cashier
@@ -32,21 +34,45 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
   private buffer = "";
   private lastKeyAt = 0;
   private handler: BarcodeScanHandler | null = null;
+  private listening = false;
+  private focusTarget: (() => HTMLElement | null) | null = null;
 
   constructor(private readonly config: BarcodeScannerConfig = DEFAULT_SCANNER_CONFIG) {}
 
+  setFocusTarget(getter: () => HTMLElement | null): void {
+    this.focusTarget = getter;
+  }
+
   start(onScan: BarcodeScanHandler): void {
     this.handler = onScan;
-    // Renderer wires global window.addEventListener('keydown', this.handleKey)
+    if (typeof window !== "undefined" && !this.listening) {
+      window.addEventListener("keydown", this.onWindowKey, true);
+      window.addEventListener("focusin", this.onFocusIn, true);
+      this.listening = true;
+    }
   }
 
   stop(): void {
     this.handler = null;
     this.buffer = "";
+    if (typeof window !== "undefined" && this.listening) {
+      window.removeEventListener("keydown", this.onWindowKey, true);
+      window.removeEventListener("focusin", this.onFocusIn, true);
+      this.listening = false;
+    }
   }
 
   ensureFocus(): void {
-    // Renderer focuses the hidden/primary barcode input without stealing active modal edits
+    const el = this.focusTarget?.() ?? (typeof document !== "undefined" ? document.getElementById("barcode-input") : null);
+    if (el && typeof (el as HTMLElement).focus === "function") {
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      const tag = active && "tagName" in active ? String((active as HTMLElement).tagName) : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        const id = (active as HTMLElement).id;
+        if (id && id !== "barcode-input") return;
+      }
+      (el as HTMLElement).focus();
+    }
   }
 
   handleKey(key: string, nowMs: number): void {
@@ -69,4 +95,20 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
       this.buffer += key;
     }
   }
+
+  parseWeight(barcode: string) {
+    return parseWeightBarcode(barcode);
+  }
+
+  private onWindowKey = (event: KeyboardEvent): void => {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    this.handleKey(event.key, Date.now());
+    if (event.key === this.config.terminatorKey && this.buffer.length === 0) {
+      this.ensureFocus();
+    }
+  };
+
+  private onFocusIn = (): void => {
+    window.setTimeout(() => this.ensureFocus(), 0);
+  };
 }

@@ -2,36 +2,41 @@
  * Electron Preload Bridge (Context-Isolated IPC Surface).
  * Exposes only typed, RBAC-checked POS, device, and sync actions to the React renderer.
  */
-import { contextBridge } from "electron";
+import { contextBridge, ipcRenderer } from "electron";
+import type { MarketProBridge } from "../shared/bridge.js";
 
-export interface MarketProBridge {
-  scanBarcode(barcode: string): Promise<unknown>;
-  readScaleWeight(): Promise<{ weightKg: number; stable: boolean }>;
-  printFiscalSale(payload: unknown): Promise<unknown>;
-  printFiscalReturn(payload: unknown): Promise<unknown>;
-  printPriceTag(tag: unknown): Promise<void>;
-  getSyncStatus(): Promise<{ online: boolean; pendingOutboxCount: number }>;
-}
+export type { MarketProBridge };
 
 const bridge: MarketProBridge = {
-  async scanBarcode(_barcode: string): Promise<unknown> {
-    throw new Error("scanBarcode is not wired yet");
-  },
-  async readScaleWeight(): Promise<{ weightKg: number; stable: boolean }> {
-    throw new Error("readScaleWeight is not wired yet");
-  },
-  async printFiscalSale(_payload: unknown): Promise<unknown> {
-    throw new Error("printFiscalSale is not wired yet");
-  },
-  async printFiscalReturn(_payload: unknown): Promise<unknown> {
-    throw new Error("printFiscalReturn is not wired yet");
-  },
-  async printPriceTag(_tag: unknown): Promise<void> {
-    throw new Error("printPriceTag is not wired yet");
-  },
-  async getSyncStatus(): Promise<{ online: boolean; pendingOutboxCount: number }> {
-    return { online: false, pendingOutboxCount: 0 };
-  },
+  getSession: () => ipcRenderer.invoke("session:get"),
+  login: (userId, pin) => ipcRenderer.invoke("session:login", userId, pin),
+  listProducts: () => ipcRenderer.invoke("products:list"),
+  searchProducts: (query) => ipcRenderer.invoke("products:search", query),
+  scanBarcode: (barcode) => ipcRenderer.invoke("products:scan", barcode),
+  saveProduct: (input) => ipcRenderer.invoke("products:save", input),
+  deleteProduct: (id) => ipcRenderer.invoke("products:delete", id),
+  receiveStock: (id, qty) => ipcRenderer.invoke("products:receive", id, qty),
+  searchClassifiers: (query) => ipcRenderer.invoke("classifiers:search", query),
+  listQueues: () => ipcRenderer.invoke("queues:list"),
+  saveQueue: (slot, items) => ipcRenderer.invoke("queues:save", slot, items),
+  listReceipts: () => ipcRenderer.invoke("receipts:list"),
+  checkoutSale: (input) => ipcRenderer.invoke("checkout:sale", input),
+  previewReturn: (input) => ipcRenderer.invoke("returns:preview", input),
+  lookupReturn: (crn, receiptId) => ipcRenderer.invoke("returns:lookup", crn, receiptId),
+  commitReturn: (input) => ipcRenderer.invoke("returns:commit", input),
+  getShift: () => ipcRenderer.invoke("shift:get"),
+  openShift: (openingCashAmd) => ipcRenderer.invoke("shift:open", openingCashAmd),
+  closeShift: (closingCashAmd) => ipcRenderer.invoke("shift:close", closingCashAmd),
+  printXReport: () => ipcRenderer.invoke("shift:xReport"),
+  cashOp: (isCashIn, amountAmd, description) => ipcRenderer.invoke("shift:cash", isCashIn, amountAmd, description),
+  getSettings: () => ipcRenderer.invoke("settings:get"),
+  saveSettings: (patch) => ipcRenderer.invoke("settings:save", patch),
+  getHardwareStatus: () => ipcRenderer.invoke("hardware:status"),
+  readScaleWeight: () => ipcRenderer.invoke("hardware:readScale"),
+  printPriceTag: (productId) => ipcRenderer.invoke("hardware:printTag", productId),
+  testHdm: () => ipcRenderer.invoke("hardware:testHdm"),
+  getSyncStatus: () => ipcRenderer.invoke("sync:status"),
+  syncNow: () => ipcRenderer.invoke("sync:now"),
 };
 
 contextBridge.exposeInMainWorld("marketpro", bridge);

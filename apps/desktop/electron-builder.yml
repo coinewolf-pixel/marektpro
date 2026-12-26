@@ -7,6 +7,14 @@ files:
   - dist/**/*
   - db/schema.sql
   - package.json
+asarUnpack:
+  - "**/*.node"
+  - "**/better-sqlite3/**"
+  - "**/serialport/**"
+  - "**/@serialport/**"
+extraResources:
+  - from: ../../data/classifiers
+    to: classifiers
 win:
   target:
     - target: nsis
