@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase, type MarketProDb } from "../main/db";
 import { SyncWorker } from "../main/sync-worker";
 import { lineTotalAmd } from "../shared/money";
+import { seedTillFixture } from "./helpers";
 
 const schemaPath = path.resolve(__dirname, "../../db/schema.sql");
 const opened: MarketProDb[] = [];
@@ -23,6 +24,7 @@ afterEach(() => {
 describe("Sync worker", () => {
   it("pushes pending outbox events and treats duplicate idempotency keys as synced", async () => {
     const db = tempDb();
+    seedTillFixture(db);
     db.saveSettings({ cloudUrl: "https://cloud.example", apiToken: "tok" });
     const milk = db.listProducts().find((p) => p.sku === "MILK-1L")!;
     db.checkoutSale({
@@ -62,6 +64,15 @@ describe("Sync worker", () => {
           { status: 200 }
         );
       }
+      if (url.includes("/api/sync/bind")) {
+        return new Response(
+          JSON.stringify({
+            store: { id: "store-1", publicId: "MP-ST-TEST" },
+            terminal: { id: "till-1", publicId: "MP-TM-TEST", bindToken: "bind", branchId: "br-1" },
+          }),
+          { status: 200 }
+        );
+      }
       if (url.includes("/api/sync/pull")) {
         return new Response(JSON.stringify({ products: [] }), { status: 200 });
       }
@@ -77,6 +88,7 @@ describe("Sync worker", () => {
 
   it("does not throw when the cloud is unreachable so checkout can stay offline", async () => {
     const db = tempDb();
+    seedTillFixture(db);
     db.saveSettings({ cloudUrl: "https://offline.example" });
     const fetchImpl: typeof fetch = async () => {
       throw new Error("network down");

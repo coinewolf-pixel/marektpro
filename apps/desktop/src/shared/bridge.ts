@@ -3,6 +3,7 @@ import type {
   CheckoutInput,
   CheckoutResult,
   ClassifierHit,
+  DesktopLoginResult,
   DesktopSettings,
   HardwareStatus,
   HeldQueueRecord,
@@ -17,6 +18,18 @@ import type {
 export interface MarketProBridge {
   getSession(): Promise<SessionState & { users: UserRecord[] }>;
   login(userId: string, pin: string): Promise<UserRecord>;
+  unlockPin(pin: string, userId?: string): Promise<UserRecord>;
+  setPin(pin: string): Promise<UserRecord>;
+  logout(): Promise<SessionState & { users: UserRecord[] }>;
+  unbindAccount(): Promise<SessionState & { users: UserRecord[] }>;
+  activateAccount(input: {
+    loginId: string;
+    password: string;
+    cloudUrl?: string;
+    branchId?: string;
+    terminalId?: string;
+  }): Promise<SessionState & { users: UserRecord[]; login?: DesktopLoginResult; needsChoice?: boolean }>;
+  bindChoice(input: { branchId: string; terminalId?: string }): Promise<SessionState & { users: UserRecord[] }>;
   listProducts(): Promise<ProductRecord[]>;
   searchProducts(query: string): Promise<ProductRecord[]>;
   scanBarcode(barcode: string): Promise<{ product: ProductRecord; qty: number; isWeight: boolean } | null>;

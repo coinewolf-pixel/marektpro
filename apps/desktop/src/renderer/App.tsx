@@ -14,9 +14,12 @@ import {
 } from "@marketpro/shared";
 import { HidKeyboardWedgeScanner } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
+import { shouldYieldKeyboard } from "../shared/focus-guard";
+import { visiblePosTabs } from "../shared/session-state";
 import type {
   CartLine,
   CheckoutResult,
+  DesktopGate,
   DesktopSettings,
   HardwareStatus,
   HeldQueueRecord,
@@ -26,6 +29,7 @@ import type {
   SyncStatus,
   UserRecord,
 } from "../shared/types";
+import { ActivateScreen, PinScreen } from "./AuthScreens";
 import { dt } from "./i18n";
 
 type Tab = "pos" | "receipts" | "shift" | "products" | "hardware";
@@ -66,9 +70,8 @@ export function App() {
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [settings, setSettings] = useState<DesktopSettings | null>(null);
   const [shiftInfo, setShiftInfo] = useState<any>(null);
-  const [loginUser, setLoginUser] = useState<string>("cashier-1");
-  const [pin, setPin] = useState("");
-  const [showLogin, setShowLogin] = useState(false);
+  const [gate, setGate] = useState<DesktopGate>("activate");
+  const [showPinSwitch, setShowPinSwitch] = useState(false);
 
   const total = cartTotalAmd(cart);
   const tendered = parseTenderInput(tenderInput);
@@ -89,19 +92,28 @@ export function App() {
     setHw(await api.getHardwareStatus());
   }, [api]);
 
-  useEffect(() => {
-    void (async () => {
-      const session = await api.getSession();
-      setUser(session.user);
-      setUsers(session.users);
-      setLocale(session.settings.locale);
-      setSettings(session.settings);
+  const applySession = useCallback(async () => {
+    const session = await api.getSession();
+    setUser(session.user);
+    setUsers(session.users);
+    setLocale(session.settings.locale);
+    setSettings(session.settings);
+    setGate(session.gate);
+    if (session.user && session.gate === "pos") {
       await refreshCatalog();
       const q1 = (await api.listQueues()).find((q) => q.slot === 1);
       if (q1) setCart(q1.items);
-      await refreshStatus();
-    })();
+    }
+    await refreshStatus();
   }, [api, refreshCatalog, refreshStatus]);
+
+  useEffect(() => {
+    void applySession();
+  }, [applySession]);
+
+  useEffect(() => {
+    if (user && !visiblePosTabs(user.role).includes(tab)) setTab("pos");
+  }, [tab, user]);
 
   useEffect(() => {
     const id = window.setInterval(() => void refreshStatus(), 5000);
@@ -166,12 +178,22 @@ export function App() {
 
   useEffect(() => {
     scanner.setFocusTarget(() => scanRef.current);
+    scanner.setGuard(() => ({
+      gate,
+      tab,
+      modalOpen: Boolean(confirm) || showPinSwitch,
+      activeElement: document.activeElement as HTMLElement | null,
+    }));
+    if (gate !== "pos" || tab !== "pos" || confirm || showPinSwitch) {
+      scanner.stop();
+      return;
+    }
     scanner.start((code) => {
       void handleScan(code);
     });
     scanner.ensureFocus();
     return () => scanner.stop();
-  }, [handleScan, scanner]);
+  }, [confirm, gate, handleScan, scanner, showPinSwitch, tab]);
 
   const switchQueue = async (nextSlot: number) => {
     await api.saveQueue(slot, cart);
@@ -208,19 +230,28 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "F2") {
+      if (gate !== "pos") return;
+      const yielded = shouldYieldKeyboard({
+        gate,
+        tab,
+        modalOpen: Boolean(confirm) || showPinSwitch,
+        activeElement: document.activeElement as HTMLElement | null,
+        eventTarget: e.target as HTMLElement | null,
+      });
+      if (e.key === "F2" && !yielded) {
         e.preventDefault();
         scanRef.current?.focus();
-      } else if (e.key === "F4") {
+      } else if (e.key === "F4" && !yielded) {
         e.preventDefault();
         const next = slot === 9 ? 1 : slot + 1;
         void switchQueue(next);
       } else if (e.key === "Escape") {
-        if (showLogin) setShowLogin(false);
+        if (showPinSwitch) setShowPinSwitch(false);
         else if (confirm) setConfirm(null);
-        else void persistCart([]);
-      } else if (e.key === "Enter" && tab === "pos" && !confirm) {
+        else if (!yielded) void persistCart([]);
+      } else if (e.key === "Enter" && tab === "pos" && !confirm && !showPinSwitch) {
         const target = e.target as HTMLElement;
+        if (yielded) return;
         if (target?.id === "barcode-input" && query.trim()) return;
         e.preventDefault();
         void checkout();
@@ -248,6 +279,33 @@ export function App() {
   const canCost = user ? hasPermission(user.role, "cost_view") : false;
   const canShiftAdmin = user ? hasPermission(user.role, "shift_admin") : false;
 
+  if (gate === "activate") {
+    return (
+      <ActivateScreen
+        locale={locale}
+        onLocale={setLocale}
+        defaultUrl={settings?.cloudUrl || "https://marketpro.am"}
+        onActivated={applySession}
+      />
+    );
+  }
+
+  if (gate === "pin" || gate === "set-pin") {
+    return (
+      <PinScreen
+        locale={locale}
+        onLocale={setLocale}
+        users={users}
+        mode={gate === "set-pin" ? "set" : "unlock"}
+        onUnlocked={applySession}
+        onUnbind={async () => {
+          await api.unbindAccount();
+          await applySession();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="app">
       <header className="topbar">
@@ -269,9 +327,11 @@ export function App() {
           <button className="ghost" onClick={() => setLocale("hy")}>{dt(locale, "lang.hy")}</button>
           <button className="ghost" onClick={() => setLocale("ru")}>{dt(locale, "lang.ru")}</button>
         </div>
-        <button className="ghost" onClick={() => setShowLogin(true)}>
+        <button className="ghost" onClick={() => setShowPinSwitch(true)}>
           {user ? `${locale === "hy" ? user.nameHy : user.nameRu} · ${roleLabel(locale, user.role)}` : dt(locale, "user.login")}
         </button>
+        <button className="ghost" onClick={() => setShowPinSwitch(true)}>{dt(locale, "user.switch")}</button>
+        <button className="ghost" onClick={() => void api.logout().then(() => applySession())}>{dt(locale, "user.logout")}</button>
         <nav className="tabs">
           {([
             ["pos", "tab.pos"],
@@ -279,7 +339,9 @@ export function App() {
             ["shift", "tab.shift"],
             ["products", "tab.products"],
             ["hardware", "tab.hardware"],
-          ] as const).map(([id, key]) => (
+          ] as const)
+            .filter(([id]) => visiblePosTabs(user?.role).includes(id))
+            .map(([id, key]) => (
             <button key={id} className={`tab ${tab === id ? "active" : ""}`} onClick={() => {
               setTab(id);
               if (id === "receipts") void api.listReceipts().then(setReceipts);
@@ -471,19 +533,23 @@ export function App() {
         </div>
       )}
 
-      {showLogin && (
-        <div className="modal" onClick={() => setShowLogin(false)}>
-          <div className="card" onClick={(e) => e.stopPropagation()}>
-            <h3>{dt(locale, "user.switch")}</h3>
-            <select value={loginUser} onChange={(e) => setLoginUser(e.target.value)}>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>{locale === "hy" ? u.nameHy : u.nameRu} ({roleLabel(locale, u.role)})</option>
-              ))}
-            </select>
-            <input value={pin} onChange={(e) => setPin(e.target.value)} placeholder={dt(locale, "user.pin")} />
-            <button className="primary" onClick={() => void api.login(loginUser, pin).then((u) => { setUser(u); setShowLogin(false); setPin(""); })}>{dt(locale, "user.login")}</button>
-            <button className="ghost" onClick={() => setShowLogin(false)}>{dt(locale, "user.cancel")}</button>
-          </div>
+      {showPinSwitch && (
+        <div className="modal" data-focus-lock="true">
+          <PinScreen
+            locale={locale}
+            onLocale={setLocale}
+            users={users}
+            mode="unlock"
+            onUnlocked={async () => {
+              setShowPinSwitch(false);
+              await applySession();
+            }}
+            onUnbind={async () => {
+              await api.unbindAccount();
+              setShowPinSwitch(false);
+              await applySession();
+            }}
+          />
         </div>
       )}
     </div>

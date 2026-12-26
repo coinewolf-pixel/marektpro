@@ -3,10 +3,13 @@ import { assertPermission, calculateCashTender, hasPermission, type Permission, 
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
 import { assertFiscalLines, resolveScan } from "./runtime.js";
+import { CloudAuthClient } from "./cloud-auth.js";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money.js";
+import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
 import type { CartLine, CheckoutInput, DesktopSettings, ReturnInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
+let pendingLoginUserId: string | null = null;
 
 function requireUser(): UserRecord {
   if (!currentUser) throw new Error("Not authenticated");
@@ -24,31 +27,116 @@ function publicProduct<T extends { costPriceAmd: number | null }>(role: Role, pr
   return { ...product, costPriceAmd: null };
 }
 
+function sessionPayload(runtime: DesktopRuntime) {
+  const settings = runtime.db.getSettings();
+  const users = runtime.db.listUsers();
+  const bound = isTerminalBound(settings);
+  return {
+    user: currentUser,
+    users,
+    shift: runtime.db.getOpenShift(),
+    settings,
+    bound,
+    gate: resolveDesktopGate({ bound, user: currentUser, users, settings }),
+  };
+}
+
 export function registerIpc(runtime: DesktopRuntime): void {
   const { db } = runtime;
-  currentUser = db.getUser("cashier-1");
+  currentUser = null;
+  pendingLoginUserId = null;
+  const cloud = new CloudAuthClient({ db });
 
-  ipcMain.handle("session:get", async () => ({
-    user: currentUser,
-    users: db.listUsers(),
-    shift: db.getOpenShift(),
-    settings: db.getSettings(),
-  }));
+  ipcMain.handle("session:get", async () => sessionPayload(runtime));
 
   ipcMain.handle("session:login", async (_e, userId: string, pin: string) => {
     const user = db.authenticate(userId, pin);
     if (!user) throw new Error("Invalid PIN");
     currentUser = user;
+    pendingLoginUserId = user.id;
     return user;
   });
 
+  ipcMain.handle("session:unlockPin", async (_e, pin: string, userId?: string) => {
+    const user = userId ? db.authenticate(userId, pin) : db.authenticatePin(pin);
+    if (!user) throw new Error("Invalid PIN");
+    currentUser = user;
+    pendingLoginUserId = user.id;
+    return user;
+  });
+
+  ipcMain.handle("session:setPin", async (_e, pin: string) => {
+    const userId = currentUser?.id ?? pendingLoginUserId;
+    if (!userId) throw new Error("Not authenticated");
+    currentUser = db.setUserPin(userId, pin);
+    return currentUser;
+  });
+
+  ipcMain.handle("session:logout", async () => {
+    currentUser = null;
+    return sessionPayload(runtime);
+  });
+
+  ipcMain.handle("session:unbind", async () => {
+    currentUser = null;
+    pendingLoginUserId = null;
+    db.unbindAccount();
+    return sessionPayload(runtime);
+  });
+
+  ipcMain.handle(
+    "session:activate",
+    async (
+      _e,
+      input: { loginId: string; password: string; cloudUrl?: string; branchId?: string; terminalId?: string }
+    ) => {
+      const result = await cloud.activate(input);
+      pendingLoginUserId = result.login.user.id;
+      if (result.needsChoice) {
+        return { ...sessionPayload(runtime), login: result.login, needsChoice: true };
+      }
+      const staffUser = db.getUser(result.login.user.id);
+      pendingLoginUserId = result.login.user.id;
+      if (staffUser?.hasPin) {
+        currentUser = staffUser;
+      } else if (staffUser) {
+        currentUser = { ...staffUser, role: result.login.user.role };
+      } else {
+        currentUser = {
+          id: result.login.user.id,
+          nameHy: result.login.user.name,
+          nameRu: result.login.user.name,
+          role: result.login.user.role,
+          hasPin: false,
+        };
+      }
+      return { ...sessionPayload(runtime), login: result.login, needsChoice: false };
+    }
+  );
+
+  ipcMain.handle("session:bindChoice", async (_e, input: { branchId: string; terminalId?: string }) => {
+    await cloud.bindTerminal(input);
+    await cloud.bootstrap();
+    const settings = db.getSettings();
+    const userId = pendingLoginUserId;
+    const staffUser = userId ? db.getUser(userId) : null;
+    currentUser = staffUser;
+    return { ...sessionPayload(runtime), settings, needsChoice: false };
+  });
+
   ipcMain.handle("products:list", async () => {
-    const user = requirePerm("pos");
+    const user = requireUser();
+    if (!hasPermission(user.role, "pos") && !hasPermission(user.role, "stock")) {
+      throw new Error("Forbidden");
+    }
     return db.listProducts().map((p) => publicProduct(user.role, p));
   });
 
   ipcMain.handle("products:search", async (_e, query: string) => {
-    const user = requirePerm("pos");
+    const user = requireUser();
+    if (!hasPermission(user.role, "pos") && !hasPermission(user.role, "stock")) {
+      throw new Error("Forbidden");
+    }
     return db.searchProducts(query).map((p) => publicProduct(user.role, p));
   });
 

@@ -2,9 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit } from "@marketpro/hdm-protocol";
-import { generateIdempotencyKey, type OutboxEventType, type Role } from "@marketpro/shared";
+import { generateIdempotencyKey, isRole, type OutboxEventType, type Role } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundAmd } from "../shared/money.js";
+import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
+  BootstrapStaff,
   CartLine,
   ClassifierHit,
   DesktopSettings,
@@ -24,7 +26,7 @@ export interface OpenDatabaseOptions {
 
 const DEFAULT_SETTINGS: DesktopSettings = {
   locale: "hy",
-  cloudUrl: "",
+  cloudUrl: "https://marketpro.am",
   apiToken: "",
   storeId: "",
   storePublicId: "",
@@ -48,6 +50,8 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   printerPort: 9100,
   printerSimulation: true,
   lastSyncAt: null,
+  sessionToken: "",
+  boundEmail: "",
 };
 
 function nowIso(): string {
@@ -66,15 +70,6 @@ function resolveSchemaPath(explicit?: string): string {
     if (fs.existsSync(candidate)) return candidate;
   }
   throw new Error("SQLite schema.sql not found");
-}
-
-function ean13(twelve: string): string {
-  let sum = 0;
-  for (let i = 0; i < 12; i++) {
-    const digit = twelve.charCodeAt(i) - 48;
-    sum += i % 2 === 0 ? digit : digit * 3;
-  }
-  return twelve + String((10 - (sum % 10)) % 10);
 }
 
 interface ProductRow {
@@ -103,6 +98,7 @@ export class MarketProDb {
     this.sqlite.pragma("foreign_keys = ON");
     const schema = fs.readFileSync(resolveSchemaPath(options.schemaPath), "utf8");
     this.sqlite.exec(schema);
+    this.migrateSchema();
     this.seedIfNeeded();
   }
 
@@ -153,24 +149,136 @@ export class MarketProDb {
 
   listUsers(): UserRecord[] {
     const rows = this.sqlite
-      .prepare("SELECT id, name_hy, name_ru, role FROM users WHERE is_active = 1 ORDER BY role, id")
-      .all() as Array<{ id: string; name_hy: string; name_ru: string; role: Role }>;
-    return rows.map((r) => ({ id: r.id, nameHy: r.name_hy, nameRu: r.name_ru, role: r.role }));
+      .prepare("SELECT id, name_hy, name_ru, role, pin, pin_hash FROM users WHERE is_active = 1 ORDER BY role, id")
+      .all() as Array<{ id: string; name_hy: string; name_ru: string; role: Role; pin: string; pin_hash: string | null }>;
+    return rows.map((r) => this.mapUser(r));
   }
 
   authenticate(userId: string, pin: string): UserRecord | null {
     const row = this.sqlite
-      .prepare("SELECT id, name_hy, name_ru, role, pin FROM users WHERE id = ? AND is_active = 1")
-      .get(userId) as { id: string; name_hy: string; name_ru: string; role: Role; pin: string } | undefined;
-    if (!row || row.pin !== pin) return null;
-    return { id: row.id, nameHy: row.name_hy, nameRu: row.name_ru, role: row.role };
+      .prepare("SELECT id, name_hy, name_ru, role, pin, pin_hash FROM users WHERE id = ? AND is_active = 1")
+      .get(userId) as
+      | { id: string; name_hy: string; name_ru: string; role: Role; pin: string; pin_hash: string | null }
+      | undefined;
+    if (!row) return null;
+    if (row.pin_hash) {
+      if (!verifyPin(pin, row.pin_hash)) return null;
+    } else if (!row.pin || row.pin !== pin) {
+      return null;
+    }
+    return this.mapUser(row);
+  }
+
+  authenticatePin(pin: string): UserRecord | null {
+    for (const user of this.listUsers()) {
+      const match = this.authenticate(user.id, pin);
+      if (match) return match;
+    }
+    return null;
   }
 
   getUser(userId: string): UserRecord | null {
     const row = this.sqlite
-      .prepare("SELECT id, name_hy, name_ru, role FROM users WHERE id = ?")
-      .get(userId) as { id: string; name_hy: string; name_ru: string; role: Role } | undefined;
-    return row ? { id: row.id, nameHy: row.name_hy, nameRu: row.name_ru, role: row.role } : null;
+      .prepare("SELECT id, name_hy, name_ru, role, pin, pin_hash FROM users WHERE id = ?")
+      .get(userId) as
+      | { id: string; name_hy: string; name_ru: string; role: Role; pin: string; pin_hash: string | null }
+      | undefined;
+    return row ? this.mapUser(row) : null;
+  }
+
+  setUserPin(userId: string, pin: string): UserRecord {
+    if (!isValidCashierPin(pin)) throw new Error("INVALID_PIN");
+    const user = this.getUser(userId);
+    if (!user) throw new Error("USER_NOT_FOUND");
+    this.sqlite.prepare("UPDATE users SET pin_hash = ?, pin = '' WHERE id = ?").run(hashPin(pin), userId);
+    return this.getUser(userId)!;
+  }
+
+  replaceStaff(staff: BootstrapStaff[]): void {
+    const tx = this.sqlite.transaction(() => {
+      this.sqlite.prepare("UPDATE users SET is_active = 0").run();
+      const upsert = this.sqlite.prepare(
+        `INSERT INTO users (id, name_hy, name_ru, role, pin, pin_hash, is_active)
+         VALUES (?, ?, ?, ?, '', ?, 1)
+         ON CONFLICT(id) DO UPDATE SET
+           name_hy=excluded.name_hy, name_ru=excluded.name_ru, role=excluded.role,
+           pin_hash=COALESCE(excluded.pin_hash, users.pin_hash), is_active=1`
+      );
+      for (const member of staff) {
+        const role = isRole(member.role) ? member.role : "cashier";
+        upsert.run(member.id, member.nameHy, member.nameRu, role, member.pinHash);
+      }
+    });
+    tx();
+  }
+
+  isBound(): boolean {
+    const settings = this.getSettings();
+    return Boolean(settings.terminalId && settings.apiToken && settings.storeId);
+  }
+
+  applyBootstrap(payload: {
+    store?: { id?: string; publicId?: string };
+    branch?: { id?: string; publicId?: string; hdmHost?: string | null; hdmPort?: number | null; hdmCrn?: string | null; useExtPOS?: boolean };
+    terminal?: {
+      id?: string;
+      publicId?: string;
+      bindToken?: string;
+      branchId?: string;
+      hdmHost?: string | null;
+      hdmPort?: number | null;
+      hdmCrn?: string | null;
+      useExtPOS?: boolean;
+      printerHost?: string | null;
+      printerPort?: number | null;
+    };
+    products?: Array<Partial<ProductRecord> & { id: string }>;
+    staff?: BootstrapStaff[];
+    settings?: Partial<DesktopSettings>;
+  }): DesktopSettings {
+    if (payload.staff) this.replaceStaff(payload.staff);
+    if (payload.products) {
+      this.sqlite.prepare("UPDATE products SET is_active = 0").run();
+      this.applyCatalogPull(payload.products);
+    }
+    const terminal = payload.terminal;
+    const branch = payload.branch;
+    return this.saveSettings({
+      storeId: payload.store?.id ?? this.getSettings().storeId,
+      storePublicId: payload.store?.publicId ?? this.getSettings().storePublicId,
+      branchId: terminal?.branchId ?? branch?.id ?? this.getSettings().branchId,
+      terminalId: terminal?.id ?? this.getSettings().terminalId,
+      terminalPublicId: terminal?.publicId ?? this.getSettings().terminalPublicId,
+      terminalToken: terminal?.bindToken ?? this.getSettings().terminalToken,
+      hdmHost: terminal?.hdmHost ?? branch?.hdmHost ?? this.getSettings().hdmHost,
+      hdmPort: terminal?.hdmPort ?? branch?.hdmPort ?? this.getSettings().hdmPort,
+      hdmCrn: terminal?.hdmCrn ?? branch?.hdmCrn ?? this.getSettings().hdmCrn,
+      useExtPOS: terminal?.useExtPOS ?? branch?.useExtPOS ?? this.getSettings().useExtPOS,
+      printerHost: terminal?.printerHost ?? this.getSettings().printerHost,
+      printerPort: terminal?.printerPort ?? this.getSettings().printerPort,
+      lastSyncAt: new Date().toISOString(),
+      ...payload.settings,
+    });
+  }
+
+  unbindAccount(): DesktopSettings {
+    const deviceId = this.getSettings().deviceId;
+    const locale = this.getSettings().locale;
+    const cloudUrl = this.getSettings().cloudUrl || "https://marketpro.am";
+    const tx = this.sqlite.transaction(() => {
+      this.sqlite.prepare("DELETE FROM users").run();
+      this.sqlite.prepare("DELETE FROM product_barcodes").run();
+      this.sqlite.prepare("DELETE FROM products").run();
+      this.sqlite.prepare("DELETE FROM held_queues").run();
+    });
+    tx();
+    this.sqlite.prepare("DELETE FROM settings").run();
+    return this.saveSettings({
+      ...DEFAULT_SETTINGS,
+      deviceId,
+      locale,
+      cloudUrl,
+    });
   }
 
   listProducts(includeInactive = false): ProductRecord[] {
@@ -803,30 +911,57 @@ export class MarketProDb {
     };
   }
 
-  private seedIfNeeded(): void {
-    const productCount = (this.sqlite.prepare("SELECT COUNT(*) AS c FROM products").get() as { c: number }).c;
-    const userCount = (this.sqlite.prepare("SELECT COUNT(*) AS c FROM users").get() as { c: number }).c;
-    if (userCount === 0) {
-      const insert = this.sqlite.prepare("INSERT INTO users (id, name_hy, name_ru, role, pin, is_active) VALUES (?, ?, ?, ?, ?, 1)");
-      insert.run("cashier-1", "Անի Կարապետյան", "Ани Карапетян", "cashier", "1111");
-      insert.run("manager-1", "Նարեկ Սարգսյան", "Нарек Саргсян", "manager", "2222");
-      insert.run("owner-1", "Արմեն Պետրոսյան", "Армен Петросян", "owner", "3333");
+  private migrateSchema(): void {
+    const columns = this.sqlite.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>;
+    if (!columns.some((c) => c.name === "pin_hash")) {
+      this.sqlite.exec("ALTER TABLE users ADD COLUMN pin_hash TEXT");
     }
+  }
+
+  private mapUser(row: {
+    id: string;
+    name_hy: string;
+    name_ru: string;
+    role: Role;
+    pin: string;
+    pin_hash: string | null;
+  }): UserRecord {
+    return {
+      id: row.id,
+      nameHy: row.name_hy,
+      nameRu: row.name_ru,
+      role: isRole(row.role) ? row.role : "cashier",
+      hasPin: Boolean(row.pin_hash || row.pin),
+    };
+  }
+
+  private seedIfNeeded(): void {
     const settingsCount = (this.sqlite.prepare("SELECT COUNT(*) AS c FROM settings").get() as { c: number }).c;
     if (settingsCount === 0) {
       this.saveSettings(DEFAULT_SETTINGS);
     }
     this.seedClassifiers();
-    if (productCount === 0) {
-      this.seedDemoProducts();
-    }
-    if (!this.getOpenShift()) {
-      this.openShift("cashier-1", 20000);
-    }
+    this.purgeUnboundDemoSeed();
     for (let slot = 1; slot <= 9; slot++) {
       if (!this.loadHeldQueue(slot)) {
-        this.saveHeldQueue(slot, "cashier-1", []);
+        this.saveHeldQueue(slot, "unassigned", []);
       }
+    }
+  }
+
+  private purgeUnboundDemoSeed(): void {
+    if (this.isBound()) return;
+    const demo = this.sqlite
+      .prepare("SELECT id FROM users WHERE id = 'cashier-1' AND name_hy = ?")
+      .get("Անի Կարապետյան") as { id: string } | undefined;
+    if (!demo) return;
+    const receiptCount = (this.sqlite.prepare("SELECT COUNT(*) AS c FROM receipts").get() as { c: number }).c;
+    this.sqlite.prepare("DELETE FROM users WHERE id IN ('cashier-1', 'manager-1', 'owner-1')").run();
+    if (receiptCount === 0) {
+      this.sqlite.prepare("DELETE FROM product_barcodes").run();
+      this.sqlite.prepare("DELETE FROM products").run();
+      this.sqlite.prepare("DELETE FROM shifts").run();
+      this.sqlite.prepare("DELETE FROM held_queues").run();
     }
   }
 
@@ -860,51 +995,6 @@ export class MarketProDb {
     tx();
   }
 
-  private seedDemoProducts(): void {
-    const demo: Array<{
-      sku: string;
-      nameHy: string;
-      nameRu: string;
-      adg: string;
-      unit: string;
-      price: number;
-      cost: number;
-      stock: number;
-      plu?: string;
-      barcodes: string[];
-    }> = [
-      { sku: "MILK-1L", nameHy: "Կաթ 1լ", nameRu: "Молоко 1л", adg: "0401", unit: "հատ", price: 520, cost: 380, stock: 48, barcodes: [ean13("485000100001")] },
-      { sku: "COTTAGE", nameHy: "Կաթնաշոռ", nameRu: "Творог", adg: "0406", unit: "հատ", price: 890, cost: 610, stock: 24, barcodes: [ean13("485000100002"), ean13("485000100102")] },
-      { sku: "BREAD", nameHy: "Հաց", nameRu: "Хлеб", adg: "1905", unit: "հատ", price: 250, cost: 140, stock: 60, barcodes: [ean13("485000100003")] },
-      { sku: "SAUSAGE", nameHy: "Երշիկ", nameRu: "Колбаса", adg: "1601", unit: "հատ", price: 1450, cost: 980, stock: 18, barcodes: [ean13("485000100004")] },
-      { sku: "BEEF", nameHy: "Տավարի միս", nameRu: "Говядина", adg: "0201", unit: "կգ", price: 4200, cost: 3100, stock: 22, plu: "00101", barcodes: [] },
-      { sku: "POTATO", nameHy: "Կարտոֆիլ", nameRu: "Картофель", adg: "0701", unit: "կգ", price: 280, cost: 160, stock: 120, plu: "00145", barcodes: [] },
-      { sku: "BANANA", nameHy: "Բանան", nameRu: "Бананы", adg: "0803", unit: "կգ", price: 780, cost: 520, stock: 40, plu: "00110", barcodes: [] },
-      { sku: "WATER", nameHy: "Ջուր 0.5լ", nameRu: "Вода 0.5л", adg: "2201", unit: "հատ", price: 150, cost: 70, stock: 96, barcodes: [ean13("485000100008")] },
-      { sku: "COLA", nameHy: "Կոլա 0.5լ", nameRu: "Кола 0.5л", adg: "2202", unit: "հատ", price: 320, cost: 180, stock: 72, barcodes: [ean13("485000100009")] },
-      { sku: "COFFEE", nameHy: "Սուրճ 100գ", nameRu: "Кофе 100г", adg: "0901", unit: "հատ", price: 1650, cost: 1100, stock: 15, barcodes: [ean13("485000100010")] },
-      { sku: "SUGAR", nameHy: "Շաքար 1կգ", nameRu: "Сахар 1кг", adg: "1701", unit: "հատ", price: 480, cost: 320, stock: 35, barcodes: [ean13("485000100011")] },
-      { sku: "OIL", nameHy: "Ձեթ 1լ", nameRu: "Масло 1л", adg: "1512", unit: "հատ", price: 980, cost: 700, stock: 28, barcodes: [ean13("485000100012")] },
-      { sku: "SOAP", nameHy: "Օճառ", nameRu: "Мыло", adg: "3401", unit: "հատ", price: 350, cost: 190, stock: 40, barcodes: [ean13("485000100013")] },
-      { sku: "PASTE", nameHy: "Ատամի մածուկ", nameRu: "Зубная паста", adg: "3306", unit: "հատ", price: 720, cost: 430, stock: 20, barcodes: [ean13("485000100014")] },
-      { sku: "TISSUE", nameHy: "Զուգարանի թուղթ", nameRu: "Туалетная бумага", adg: "4818", unit: "հատ", price: 640, cost: 390, stock: 30, barcodes: [ean13("485000100015")] },
-    ];
-    for (const item of demo) {
-      this.upsertProduct({
-        sku: item.sku,
-        nameHy: item.nameHy,
-        nameRu: item.nameRu,
-        adgCode: item.adg,
-        dep: 1,
-        unit: item.unit,
-        salePriceAmd: item.price,
-        costPriceAmd: item.cost,
-        stockQty: item.stock,
-        weightPlu: item.plu ?? null,
-        barcodes: item.barcodes,
-      });
-    }
-  }
 }
 
 export function openDatabase(options: OpenDatabaseOptions): MarketProDb {

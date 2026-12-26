@@ -30,6 +30,7 @@ import { mutateDb, readDb } from "./persistence";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
 import { hashPassword, verifyPassword } from "./password";
+import { hashPin, isValidCashierPin } from "./pin";
 import { demoProducts } from "./seed-products";
 import type {
   Branch,
@@ -69,8 +70,21 @@ function fromChain(error: unknown): never {
 }
 
 function publicUser(user: User) {
-  const { passwordHash: _, ...rest } = user;
+  const { passwordHash: _, pinHash: __, ...rest } = user;
   return rest;
+}
+
+function desktopStaff(user: User) {
+  return {
+    id: user.id,
+    nameHy: user.name,
+    nameRu: user.name,
+    role: user.role,
+    pinHash: user.pinHash ?? null,
+    email: user.email,
+    branchId: user.branchId,
+    terminalId: user.terminalId,
+  };
 }
 
 async function productsFor(storeId: string, branchFilter: BranchFilter): Promise<Product[]> {
@@ -148,6 +162,7 @@ export async function registerStore(input: {
       name: input.ownerName.trim() || input.storeName.trim(),
       role: "owner",
       passwordHash: hashPassword(input.password),
+      pinHash: null,
       googleId: null,
       emailVerified: Boolean(email),
       createdAt,
@@ -998,7 +1013,16 @@ export async function listStaff(organizationId: string) {
 export async function addStaff(
   organizationId: string,
   storeId: string,
-  input: { name: string; phone?: string; email?: string; password: string; role: Role; branchId?: string | null; terminalId?: string | null }
+  input: {
+    name: string;
+    phone?: string;
+    email?: string;
+    password: string;
+    pin?: string;
+    role: Role;
+    branchId?: string | null;
+    terminalId?: string | null;
+  }
 ) {
   if (input.role === "owner") throw new DomainError("cannot_add_owner");
   if (input.role !== "cashier" && input.role !== "warehouse" && input.role !== "manager") {
@@ -1017,6 +1041,7 @@ export async function addStaff(
         ? db.terminals.find((t) => t.storeId === storeId && t.branchId === branch?.id)
         : undefined;
     if (input.role === "cashier" && !terminal) throw new DomainError("terminal_required");
+    if (input.pin && !isValidCashierPin(input.pin)) throw new DomainError("invalid_pin");
     const user: User = {
       id: newId(),
       organizationId,
@@ -1028,6 +1053,7 @@ export async function addStaff(
       name: input.name,
       role: input.role,
       passwordHash: hashPassword(input.password),
+      pinHash: input.pin ? hashPin(input.pin) : null,
       googleId: null,
       emailVerified: Boolean(email),
       createdAt: nowIso(),
@@ -1035,6 +1061,20 @@ export async function addStaff(
     db.users.push(user);
     return publicUser(user);
   });
+}
+
+export async function setStaffPin(organizationId: string, userId: string, pin: string) {
+  if (!isValidCashierPin(pin)) throw new DomainError("invalid_pin");
+  return mutateDb((db) => {
+    const user = db.users.find((u) => u.id === userId && u.organizationId === organizationId);
+    if (!user) throw new DomainError("not_found", 404);
+    user.pinHash = hashPin(pin);
+    return publicUser(user);
+  });
+}
+
+export async function listDesktopStaff(storeId: string) {
+  return (await readDb()).users.filter((u) => u.storeId === storeId).map(desktopStaff);
 }
 
 export async function updateSettings(
@@ -1232,7 +1272,18 @@ export async function pullCatalog(storeId: string, since?: string, meta?: { devi
     branches: listBranches(db, storeId),
     terminal: resolvedTerminal ? { ...resolvedTerminal, useExtPOS: resolvedTerminal.useExtPOS } : null,
     products,
+    staff: db.users.filter((u) => u.storeId === storeId).map(desktopStaff),
     serverTime: nowIso(),
+  };
+}
+
+export async function desktopBootstrap(storeId: string, deviceId?: string) {
+  const catalog = await pullCatalog(storeId, undefined, { deviceId });
+  const store = await getStore(storeId);
+  return {
+    ...catalog,
+    syncToken: store?.syncToken,
+    staff: await listDesktopStaff(storeId),
   };
 }
 

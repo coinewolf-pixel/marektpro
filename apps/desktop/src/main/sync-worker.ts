@@ -1,6 +1,6 @@
 import type { OutboxEvent } from "@marketpro/shared";
 import type { MarketProDb } from "./db.js";
-import type { DesktopSettings, ProductRecord, SyncStatus } from "../shared/types.js";
+import type { BootstrapStaff, DesktopSettings, ProductRecord, SyncStatus } from "../shared/types.js";
 
 export interface SyncPushResponse {
   acceptedKeys: string[];
@@ -9,6 +9,7 @@ export interface SyncPushResponse {
 
 export interface SyncPullResponse {
   products?: Array<Partial<ProductRecord> & { id: string }>;
+  staff?: BootstrapStaff[];
   serverTime?: string;
   store?: { id?: string; publicId?: string };
   branch?: { id?: string; publicId?: string };
@@ -254,6 +255,9 @@ export class SyncWorker {
     const body = (await res.json()) as SyncPullResponse;
     if (Array.isArray(body.products) && body.products.length > 0) {
       this.options.db.applyCatalogPull(body.products);
+    }
+    if (Array.isArray(body.staff) && body.staff.length > 0) {
+      this.options.db.replaceStaff(body.staff);
     }
   }
 }

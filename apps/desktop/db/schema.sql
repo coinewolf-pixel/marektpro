@@ -101,8 +101,9 @@ CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name_hy TEXT NOT NULL,
   name_ru TEXT NOT NULL,
-  role TEXT NOT NULL,               -- cashier | manager | owner
-  pin TEXT NOT NULL,
+  role TEXT NOT NULL,               -- cashier | warehouse | manager | owner
+  pin TEXT NOT NULL DEFAULT '',
+  pin_hash TEXT,
   is_active INTEGER NOT NULL DEFAULT 1
 );
 

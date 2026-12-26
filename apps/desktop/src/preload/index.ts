@@ -10,6 +10,12 @@ export type { MarketProBridge };
 const bridge: MarketProBridge = {
   getSession: () => ipcRenderer.invoke("session:get"),
   login: (userId, pin) => ipcRenderer.invoke("session:login", userId, pin),
+  unlockPin: (pin, userId) => ipcRenderer.invoke("session:unlockPin", pin, userId),
+  setPin: (pin) => ipcRenderer.invoke("session:setPin", pin),
+  logout: () => ipcRenderer.invoke("session:logout"),
+  unbindAccount: () => ipcRenderer.invoke("session:unbind"),
+  activateAccount: (input) => ipcRenderer.invoke("session:activate", input),
+  bindChoice: (input) => ipcRenderer.invoke("session:bindChoice", input),
   listProducts: () => ipcRenderer.invoke("products:list"),
   searchProducts: (query) => ipcRenderer.invoke("products:search", query),
   scanBarcode: (barcode) => ipcRenderer.invoke("products:scan", barcode),

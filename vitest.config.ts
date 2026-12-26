@@ -1,6 +1,14 @@
+import path from "node:path";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "apps/cloud/src"),
+      "@marketpro/hdm-protocol": path.resolve(__dirname, "packages/hdm-protocol/src/index.ts"),
+      "@marketpro/shared": path.resolve(__dirname, "packages/shared/src/index.ts"),
+    },
+  },
   test: {
     fileParallelism: process.env.MARKETPRO_TEST_PRISMA !== "1",
   },

@@ -1,11 +1,18 @@
 import { parseWeightBarcode } from "@marketpro/shared";
+import {
+  BARCODE_INPUT_ID,
+  readDomFocus,
+  shouldStealFocusToBarcode,
+  shouldYieldKeyboard,
+  type KeyboardYieldOptions,
+} from "../shared/focus-guard";
 
 /**
  * USB/HID Barcode Scanner (Keyboard-Wedge) Driver.
  *
  * Retail UX invariant: attaches a global keydown listener in the renderer with
- * inter-keystroke timing (< maxInterKeyMs) and auto-focus recovery so the cashier
- * never loses scanner input even when modals or buttons are clicked.
+ * inter-keystroke timing (< maxInterKeyMs). Focus recovery is allowed only on the
+ * live POS screen when no other input, modal, login, or PIN field is active.
  */
 export interface BarcodeScannerConfig {
   /** Maximum milliseconds between consecutive characters from a hardware scanner (default 50ms). */
@@ -17,6 +24,7 @@ export interface BarcodeScannerConfig {
 }
 
 export type BarcodeScanHandler = (barcode: string) => void;
+export type ScannerGuardGetter = () => KeyboardYieldOptions;
 
 export interface BarcodeScannerDriver {
   start(onScan: BarcodeScanHandler): void;
@@ -36,11 +44,16 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
   private handler: BarcodeScanHandler | null = null;
   private listening = false;
   private focusTarget: (() => HTMLElement | null) | null = null;
+  private guardGetter: ScannerGuardGetter | null = null;
 
   constructor(private readonly config: BarcodeScannerConfig = DEFAULT_SCANNER_CONFIG) {}
 
   setFocusTarget(getter: () => HTMLElement | null): void {
     this.focusTarget = getter;
+  }
+
+  setGuard(getter: ScannerGuardGetter): void {
+    this.guardGetter = getter;
   }
 
   start(onScan: BarcodeScanHandler): void {
@@ -62,15 +75,20 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
     }
   }
 
+  private currentGuard(eventTarget?: EventTarget | null): KeyboardYieldOptions {
+    const base = this.guardGetter?.() ?? {};
+    return {
+      ...base,
+      activeElement: base.activeElement ?? readDomFocus(),
+      eventTarget: (eventTarget as KeyboardYieldOptions["eventTarget"]) ?? base.eventTarget ?? null,
+      barcodeInputId: base.barcodeInputId ?? BARCODE_INPUT_ID,
+    };
+  }
+
   ensureFocus(): void {
-    const el = this.focusTarget?.() ?? (typeof document !== "undefined" ? document.getElementById("barcode-input") : null);
+    if (!shouldStealFocusToBarcode(this.currentGuard())) return;
+    const el = this.focusTarget?.() ?? (typeof document !== "undefined" ? document.getElementById(BARCODE_INPUT_ID) : null);
     if (el && typeof (el as HTMLElement).focus === "function") {
-      const active = typeof document !== "undefined" ? document.activeElement : null;
-      const tag = active && "tagName" in active ? String((active as HTMLElement).tagName) : "";
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
-        const id = (active as HTMLElement).id;
-        if (id && id !== "barcode-input") return;
-      }
       (el as HTMLElement).focus();
     }
   }
@@ -102,13 +120,21 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
 
   private onWindowKey = (event: KeyboardEvent): void => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (shouldYieldKeyboard(this.currentGuard(event.target))) {
+      this.buffer = "";
+      return;
+    }
     this.handleKey(event.key, Date.now());
     if (event.key === this.config.terminatorKey && this.buffer.length === 0) {
       this.ensureFocus();
     }
   };
 
-  private onFocusIn = (): void => {
+  private onFocusIn = (event: FocusEvent): void => {
+    if (shouldYieldKeyboard(this.currentGuard(event.target))) {
+      this.buffer = "";
+      return;
+    }
     window.setTimeout(() => this.ensureFocus(), 0);
   };
 }

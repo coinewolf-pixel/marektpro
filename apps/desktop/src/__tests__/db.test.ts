@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase, type MarketProDb } from "../main/db";
 import { lineTotalAmd } from "../shared/money";
+import { seedTillFixture } from "./helpers";
 
 const schemaPath = path.resolve(__dirname, "../../db/schema.sql");
 const classifiersDir = path.resolve(__dirname, "../../../../data/classifiers");
@@ -28,18 +29,18 @@ afterEach(() => {
 });
 
 describe("SQLite offline data layer", () => {
-  it("seeds Armenian demo products, barcodes, queues 1-9 and an open shift", () => {
+  it("does not seed demo cashiers or fake products on a fresh terminal", () => {
     const db = tempDb();
-    const products = db.listProducts();
-    expect(products.length).toBeGreaterThanOrEqual(10);
-    expect(products.every((p) => /^\d{4}$/.test(p.adgCode))).toBe(true);
-    expect(products.some((p) => p.barcodes.length > 1)).toBe(true);
+    expect(db.listProducts()).toHaveLength(0);
+    expect(db.listUsers()).toHaveLength(0);
+    expect(db.getOpenShift()).toBeNull();
     expect(db.listHeldQueues()).toHaveLength(9);
-    expect(db.getOpenShift()?.status).toBe("open");
+    expect(db.getSettings().cloudUrl).toBe("https://marketpro.am");
   });
 
   it("atomically checks out a sale, decrements stock, and writes an outbox event", () => {
     const db = tempDb();
+    seedTillFixture(db);
     const milk = db.listProducts().find((p) => p.sku === "MILK-1L")!;
     const before = milk.stockQty;
     const line = {
@@ -74,6 +75,7 @@ describe("SQLite offline data layer", () => {
 
   it("returns items proportionally, restores stock, and logs a return outbox event", () => {
     const db = tempDb();
+    seedTillFixture(db);
     const milk = db.listProducts().find((p) => p.sku === "MILK-1L")!;
     const bread = db.listProducts().find((p) => p.sku === "BREAD")!;
     const items = [milk, bread].map((p) => ({

@@ -89,6 +89,7 @@ export interface User {
   name: string;
   role: Role;
   passwordHash: string;
+  pinHash: string | null;
   googleId: string | null;
   emailVerified: boolean;
   createdAt: string;

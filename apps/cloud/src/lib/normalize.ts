@@ -117,6 +117,7 @@ function fillUser(user: User): void {
   if (user.terminalId === undefined) user.terminalId = null;
   if (user.googleId === undefined) user.googleId = null;
   if (user.emailVerified === undefined) user.emailVerified = Boolean(user.email);
+  if (user.pinHash === undefined) user.pinHash = null;
 }
 
 function fillStock(row: BranchStock): void {

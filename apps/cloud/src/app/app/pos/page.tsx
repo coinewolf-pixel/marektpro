@@ -74,7 +74,11 @@ export default function PosPage() {
 
   useEffect(() => {
     void load();
-    inputRef.current?.focus();
+    const active = document.activeElement as HTMLElement | null;
+    const tag = active?.tagName ?? "";
+    if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+      inputRef.current?.focus();
+    }
   }, [load]);
 
   const total = useMemo(() => {
@@ -160,7 +164,11 @@ export default function PosPage() {
     await persistQueue(slot, lines);
     setSlot(next);
     setLines(queues[next] ?? []);
-    inputRef.current?.focus();
+    const active = document.activeElement as HTMLElement | null;
+    const tag = active?.tagName ?? "";
+    if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+      inputRef.current?.focus();
+    }
   }
 
   async function refreshPreview(cashAmd: number, cardAmd: number, idramAmd: number) {
@@ -261,6 +269,7 @@ export default function PosPage() {
         <div className="card">
           <input
             ref={inputRef}
+            id="barcode-input"
             className="search"
             style={{ width: "100%", marginBottom: 12 }}
             placeholder={t("products.search")}
