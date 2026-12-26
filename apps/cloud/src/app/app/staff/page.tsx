@@ -100,7 +100,12 @@ export default function StaffPage() {
           </label>
           <label className="field">
             {t("auth.email")}
-            <input value={form.email} onChange={(e: any) => setForm({ ...form, email: (e.target as HTMLInputElement).value })} />
+            <input
+              type="email"
+              required
+              value={form.email}
+              onChange={(e: any) => setForm({ ...form, email: (e.target as HTMLInputElement).value })}
+            />
           </label>
           <label className="field">
             {t("auth.password")}

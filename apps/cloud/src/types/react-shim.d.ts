@@ -37,6 +37,7 @@ declare namespace React {
   }
   function useState<S>(initial: S | (() => S)): [S, (value: S | ((prev: S) => S)) => void];
   function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  function Suspense(props: { fallback?: ReactNode; children?: ReactNode }): ReactElement | null;
   function useMemo<T>(factory: () => T, deps: readonly unknown[]): T;
   function useCallback<T extends (...args: never[]) => unknown>(fn: T, deps: readonly unknown[]): T;
   function useRef<T>(initial: T): RefObject<T>;

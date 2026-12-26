@@ -99,24 +99,26 @@ export async function registerStore(input: {
   ownerName: string;
   phone?: string;
   email?: string;
-  password: string;
+  password?: string;
   taxRegime: "turnover" | "vat" | "micro";
   defaultDep: number;
   tin?: string;
   consent: boolean;
   industries?: string[];
   allIndustries?: boolean;
+  googleId?: string | null;
+  emailVerified?: boolean;
 }) {
   if (!input.consent) throw new DomainError("consent_required");
-  if (!input.phone && !input.email) throw new DomainError("login_required");
-  if (!input.password || input.password.length < 6) throw new DomainError("weak_password");
+  const email = input.email?.trim().toLowerCase() || "";
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new DomainError("invalid_email");
+  if (!input.googleId && (!input.password || input.password.length < 6)) throw new DomainError("weak_password");
   if (!input.storeName.trim()) throw new DomainError("store_required");
 
   return mutateDb((db) => {
     const phone = input.phone?.trim() || null;
-    const email = input.email?.trim().toLowerCase() || null;
     if (phone && db.users.some((u) => u.phone === phone)) throw new DomainError("phone_taken", 409);
-    if (email && db.users.some((u) => u.email === email)) throw new DomainError("email_taken", 409);
+    if (db.users.some((u) => u.email === email)) throw new DomainError("email_taken", 409);
 
     const tin = (input.tin?.trim() || `${Date.now()}`.slice(-8)).padStart(8, "0").slice(0, 8);
     if (db.organizations.some((o) => o.tin === tin)) throw new DomainError("tin_taken", 409);
@@ -165,10 +167,10 @@ export async function registerStore(input: {
       phone,
       name: input.ownerName.trim() || input.storeName.trim(),
       role: "owner",
-      passwordHash: hashPassword(input.password),
+      passwordHash: hashPassword(input.password || `google:${input.googleId}:${newId()}`),
       pinHash: null,
-      googleId: null,
-      emailVerified: Boolean(email),
+      googleId: input.googleId ?? null,
+      emailVerified: input.emailVerified ?? true,
       createdAt,
     };
     db.users.push(user);
@@ -210,9 +212,10 @@ export async function registerStore(input: {
 export async function loginUser(loginId: string, password: string) {
   const db = await readDb();
   const needle = loginId.trim().toLowerCase();
-  const user = db.users.find(
-    (u) => u.email === needle || u.phone === loginId.trim() || u.phone === needle
-  );
+  if (!needle || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(needle)) {
+    throw new DomainError("invalid_email");
+  }
+  const user = db.users.find((u) => u.email === needle);
   if (!user || !verifyPassword(password, user.passwordHash)) {
     throw new DomainError("invalid_credentials", 401);
   }
@@ -1044,9 +1047,9 @@ export async function addStaff(
   return mutateDb((db) => {
     const phone = input.phone?.trim() || null;
     const email = input.email?.trim().toLowerCase() || null;
-    if (!phone && !email) throw new DomainError("login_required");
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new DomainError("invalid_email");
     if (phone && db.users.some((u) => u.phone === phone)) throw new DomainError("phone_taken", 409);
-    if (email && db.users.some((u) => u.email === email)) throw new DomainError("email_taken", 409);
+    if (db.users.some((u) => u.email === email)) throw new DomainError("email_taken", 409);
     const branch = input.branchId ? getBranch(db, storeId, input.branchId) : defaultBranch(db, storeId);
     const terminal = input.terminalId
       ? db.terminals.find((t) => t.storeId === storeId && (t.id === input.terminalId || t.publicId === input.terminalId))

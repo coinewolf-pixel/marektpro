@@ -1,13 +1,14 @@
 import { getStore, listStoreBranches, listStoreTerminals, loginUser } from "@/lib/domain";
 import { handleDomain, ok, readJson } from "@/lib/api";
+import { isValidEmail } from "@/lib/email";
 import { signSession } from "@/lib/session";
 
 export async function POST(request: Request) {
   try {
     const body = await readJson<{ loginId?: string; email?: string; password?: string; deviceId?: string }>(request);
-    const loginId = (body.loginId || body.email || "").trim();
-    if (!loginId || !body.password) {
-      return new Response(JSON.stringify({ error: "invalid_credentials" }), {
+    const loginId = (body.email || body.loginId || "").trim();
+    if (!isValidEmail(loginId) || !body.password) {
+      return new Response(JSON.stringify({ error: isValidEmail(loginId) ? "invalid_credentials" : "invalid_email" }), {
         status: 400,
         headers: { "content-type": "application/json" },
       });

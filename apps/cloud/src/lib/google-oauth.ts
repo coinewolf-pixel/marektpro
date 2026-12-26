@@ -76,6 +76,35 @@ export async function findUserByEmail(email: string) {
   return pub;
 }
 
+export function readCookie(request: Request, name: string): string | null {
+  const raw = request.headers.get("cookie") || "";
+  for (const part of raw.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return null;
+}
+
+export function readGooglePending(request: Request): { googleId: string; email: string; name: string } | null {
+  const raw = readCookie(request, "mp_google_pending");
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as {
+      googleId?: string;
+      email?: string;
+      name?: string;
+    };
+    if (!parsed.googleId || !parsed.email) return null;
+    return {
+      googleId: parsed.googleId,
+      email: parsed.email.trim().toLowerCase(),
+      name: parsed.name || parsed.email,
+    };
+  } catch {
+    return null;
+  }
+}
+
 void loginUser;
 void hashPassword;
 void newId;

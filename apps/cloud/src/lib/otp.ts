@@ -1,10 +1,11 @@
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { DomainError } from "./domain";
+import { EmailValidationError, isSixDigitOtp, normalizeOtpCode, requireEmail } from "./email";
 import { newId, nowIso } from "./ids";
 import { sendMail } from "./mailer";
 import { OTP_EMAIL_TTL_MINUTES, renderOtpEmail } from "./otp-email";
-import { mutateDb, readDb } from "./persistence";
-import type { OtpPurpose } from "./types";
+import { mutateDb } from "./persistence";
+import type { EmailOtp, OtpPurpose } from "./types";
 
 const OTP_TTL_MS = OTP_EMAIL_TTL_MINUTES * 60 * 1000;
 let lastTestCode: { email: string; code: string; purpose: OtpPurpose } | null = null;
@@ -15,15 +16,46 @@ function hashCode(email: string, code: string): string {
     .digest("hex");
 }
 
+function hashesEqual(left: string, right: string): boolean {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function isUnexpired(row: EmailOtp, now: number): boolean {
+  const expiresAt = Date.parse(row.expiresAt);
+  return Number.isFinite(expiresAt) && expiresAt >= now;
+}
+
 export function peekLastTestOtp() {
   return lastTestCode;
 }
 
+function emailOrThrow(emailRaw: string): string {
+  try {
+    return requireEmail(emailRaw);
+  } catch (error) {
+    if (error instanceof EmailValidationError) throw new DomainError("invalid_email");
+    throw error;
+  }
+}
+
 export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promise<{ ok: true }> {
-  const email = emailRaw.trim().toLowerCase();
-  if (!email.includes("@")) throw new DomainError("invalid_email");
+  const email = emailOrThrow(emailRaw);
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   await mutateDb((db) => {
+    if (purpose === "login" && !db.users.some((user) => user.email === email)) {
+      throw new DomainError("email_not_registered", 404);
+    }
+    if (purpose === "verify_email" && db.users.some((user) => user.email === email)) {
+      throw new DomainError("email_taken", 409);
+    }
+    const consumedAt = nowIso();
+    for (const row of db.emailOtps) {
+      if (row.email === email && row.purpose === purpose && !row.consumedAt) {
+        row.consumedAt = consumedAt;
+      }
+    }
     db.emailOtps.push({
       id: newId(),
       email,
@@ -45,23 +77,27 @@ export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promi
   return { ok: true };
 }
 
-export async function verifyEmailOtp(emailRaw: string, code: string, purpose: OtpPurpose): Promise<boolean> {
-  const email = emailRaw.trim().toLowerCase();
-  const db = await readDb();
-  const now = Date.now();
-  const match = [...db.emailOtps]
-    .reverse()
-    .find((row) => row.email === email && row.purpose === purpose && !row.consumedAt && new Date(row.expiresAt).getTime() >= now);
-  if (!match) throw new DomainError("otp_invalid", 401);
-  const actual = Buffer.from(hashCode(email, code.trim()));
-  const expected = Buffer.from(match.codeHash);
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-    throw new DomainError("otp_invalid", 401);
-  }
-  await mutateDb((store) => {
-    const row = store.emailOtps.find((item) => item.id === match.id);
-    if (row) row.consumedAt = nowIso();
-    const user = store.users.find((item) => item.email === email);
+export async function verifyEmailOtp(emailRaw: string, codeRaw: string, purpose: OtpPurpose): Promise<boolean> {
+  const email = emailOrThrow(emailRaw);
+  const code = normalizeOtpCode(codeRaw);
+  if (!isSixDigitOtp(code)) throw new DomainError("otp_invalid", 401);
+
+  await mutateDb((db) => {
+    const now = Date.now();
+    const expected = hashCode(email, code);
+    const match = db.emailOtps
+      .filter((row) => row.email === email && row.purpose === purpose && !row.consumedAt && isUnexpired(row, now))
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .find((row) => hashesEqual(row.codeHash, expected));
+    if (!match) throw new DomainError("otp_invalid", 401);
+
+    const consumedAt = nowIso();
+    for (const row of db.emailOtps) {
+      if (row.email === email && row.purpose === purpose && !row.consumedAt) {
+        row.consumedAt = consumedAt;
+      }
+    }
+    const user = db.users.find((item) => item.email === email);
     if (user && purpose === "verify_email") user.emailVerified = true;
   });
   return true;

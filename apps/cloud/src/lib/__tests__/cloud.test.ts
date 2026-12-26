@@ -119,6 +119,7 @@ describe("Sync idempotency", () => {
       storeName: "Test Shop",
       ownerName: "Owner",
       phone: "099000000",
+      email: "sync-owner@shop.am",
       password: "secret1",
       taxRegime: "turnover",
       defaultDep: 1,
