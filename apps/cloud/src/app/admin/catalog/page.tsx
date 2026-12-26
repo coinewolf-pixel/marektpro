@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { RETAIL_INDUSTRIES } from "@marketpro/shared";
 import { LanguageSwitcher, useLocale } from "@/components/LocaleProvider";
 
 interface Item {
@@ -15,6 +16,7 @@ interface Item {
   category: string;
   categoryHy: string;
   categoryRu: string;
+  industry: string;
   defaultQuickTile: boolean;
 }
 
@@ -25,26 +27,34 @@ interface ImportResult {
   errors: Array<{ line: number; field: string; message: string }>;
 }
 
+const emptyForm = {
+  id: "",
+  barcode: "",
+  nameHy: "",
+  nameRu: "",
+  unit: "հատ",
+  atgCode: "",
+  categoryHy: "",
+  categoryRu: "",
+  industry: "grocery",
+  defaultQuickTile: false,
+};
+
 export default function AdminCatalogPage() {
   const { t, locale } = useLocale();
   const router = useRouter();
   const [items, setItems] = useState<Item[]>([]);
   const [q, setQ] = useState("");
-  const [form, setForm] = useState({
-    barcode: "",
-    nameHy: "",
-    nameRu: "",
-    unit: "հատ",
-    atgCode: "",
-    categoryHy: "",
-    categoryRu: "",
-    defaultQuickTile: false,
-  });
+  const [industry, setIndustry] = useState("all");
+  const [form, setForm] = useState(emptyForm);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function load(query = q) {
-    const res = await fetch(`/api/admin/catalog?q=${encodeURIComponent(query)}`);
+  async function load(query = q, nextIndustry = industry) {
+    const params = new URLSearchParams();
+    if (query) params.set("q", query);
+    if (nextIndustry && nextIndustry !== "all") params.set("industry", nextIndustry);
+    const res = await fetch(`/api/admin/catalog?${params.toString()}`);
     if (!res.ok) {
       router.replace("/admin/login");
       return;
@@ -54,7 +64,7 @@ export default function AdminCatalogPage() {
   }
 
   useEffect(() => {
-    void load("");
+    void load("", "all");
   }, []);
 
   async function onSave(event: FormEvent) {
@@ -62,8 +72,9 @@ export default function AdminCatalogPage() {
     await fetch("/api/admin/catalog", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...form, category: form.categoryHy }),
+      body: JSON.stringify({ ...form, id: form.id || undefined, category: form.categoryHy }),
     });
+    setForm(emptyForm);
     await load();
   }
 
@@ -101,6 +112,16 @@ export default function AdminCatalogPage() {
           <input placeholder={t("products.unit")} value={form.unit} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, unit: e.target.value })} />
           <input placeholder={t("admin.categoryHy")} value={form.categoryHy} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, categoryHy: e.target.value })} />
           <input placeholder={t("admin.categoryRu")} value={form.categoryRu} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, categoryRu: e.target.value })} />
+          <label className="field">
+            {t("admin.industry")}
+            <select value={form.industry} onChange={(e: { target: HTMLSelectElement }) => setForm({ ...form, industry: e.target.value })}>
+              {RETAIL_INDUSTRIES.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {locale === "hy" ? row.nameHy : row.nameRu}
+                </option>
+              ))}
+            </select>
+          </label>
           <label className="field">
             <span>
               <input
@@ -148,6 +169,31 @@ export default function AdminCatalogPage() {
           </div>
         ))}
       </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
+        <button
+          className={industry === "all" ? "btn btn-primary" : "btn btn-ghost"}
+          type="button"
+          onClick={() => {
+            setIndustry("all");
+            void load(q, "all");
+          }}
+        >
+          {t("admin.industryAll")}
+        </button>
+        {RETAIL_INDUSTRIES.map((row) => (
+          <button
+            key={row.id}
+            className={industry === row.id ? "btn btn-primary" : "btn btn-ghost"}
+            type="button"
+            onClick={() => {
+              setIndustry(row.id);
+              void load(q, row.id);
+            }}
+          >
+            {locale === "hy" ? row.nameHy : row.nameRu}
+          </button>
+        ))}
+      </div>
       <input
         className="search"
         style={{ marginTop: 16 }}
@@ -164,8 +210,10 @@ export default function AdminCatalogPage() {
             <th>{t("admin.barcode")}</th>
             <th>{t("products.nameHy")}</th>
             <th>{t("products.adg")}</th>
+            <th>{t("admin.industry")}</th>
             <th>{t("products.unit")}</th>
             <th>{t("products.quickTile")}</th>
+            <th></th>
           </tr>
         </thead>
         <tbody>
@@ -174,8 +222,38 @@ export default function AdminCatalogPage() {
               <td>{item.barcode || "—"}</td>
               <td>{locale === "hy" ? item.nameHy : item.nameRu}</td>
               <td>{item.atgCode}</td>
+              <td>{item.industry}</td>
               <td>{item.unit}</td>
               <td>{item.defaultQuickTile ? "✓" : ""}</td>
+              <td>
+                <button
+                  className="btn btn-ghost"
+                  type="button"
+                  onClick={() =>
+                    setForm({
+                      id: item.id,
+                      barcode: item.barcode,
+                      nameHy: item.nameHy,
+                      nameRu: item.nameRu,
+                      unit: item.unit,
+                      atgCode: item.atgCode,
+                      categoryHy: item.categoryHy,
+                      categoryRu: item.categoryRu,
+                      industry: item.industry || "grocery",
+                      defaultQuickTile: item.defaultQuickTile,
+                    })
+                  }
+                >
+                  {t("admin.editItem")}
+                </button>
+                <button
+                  className="btn btn-ghost"
+                  type="button"
+                  onClick={() => void fetch(`/api/admin/catalog?id=${item.id}`, { method: "DELETE" }).then(() => load())}
+                >
+                  {t("admin.deleteItem")}
+                </button>
+              </td>
             </tr>
           ))}
         </tbody>

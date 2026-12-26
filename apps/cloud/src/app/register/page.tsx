@@ -3,10 +3,11 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { RETAIL_INDUSTRIES } from "@marketpro/shared";
 import { LanguageSwitcher, useLocale } from "@/components/LocaleProvider";
 
 export default function RegisterPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const router = useRouter();
   const [error, setError] = useState("");
   const [form, setForm] = useState({
@@ -20,6 +21,8 @@ export default function RegisterPage() {
     tin: "",
     consent: false,
   });
+  const [industries, setIndustries] = useState<string[]>(["grocery"]);
+  const [allIndustries, setAllIndustries] = useState(false);
 
   function set<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -36,10 +39,14 @@ export default function RegisterPage() {
       setError(t("auth.loginRequired"));
       return;
     }
+    if (!allIndustries && industries.length === 0) {
+      setError(t("settings.industriesRequired"));
+      return;
+    }
     const res = await fetch("/api/auth/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(form),
+      body: JSON.stringify({ ...form, industries, allIndustries }),
     });
     if (!res.ok) {
       const data = (await res.json()) as { error?: string };
@@ -111,6 +118,27 @@ export default function RegisterPage() {
             onChange={(e: any) => set("defaultDep", Number((e.target as HTMLInputElement).value))}
           />
         </label>
+        <div className="field">
+          <strong>{t("settings.industries")}</strong>
+          <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <input type="checkbox" checked={allIndustries} onChange={(e: { target: HTMLInputElement }) => setAllIndustries(e.target.checked)} />
+            {t("settings.allIndustries")}
+          </label>
+          <p className="muted">{t("settings.allIndustriesHelp")}</p>
+          {RETAIL_INDUSTRIES.map((row) => (
+            <label key={row.id} className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                disabled={allIndustries}
+                checked={allIndustries || industries.includes(row.id)}
+                onChange={(e: { target: HTMLInputElement }) => {
+                  setIndustries((prev) => (e.target.checked ? [...prev, row.id] : prev.filter((id) => id !== row.id)));
+                }}
+              />
+              {locale === "hy" ? row.nameHy : row.nameRu}
+            </label>
+          ))}
+        </div>
         <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <input
             type="checkbox"

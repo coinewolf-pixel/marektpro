@@ -54,6 +54,7 @@ export default function ProductsPage() {
   const [form, setForm] = useState(empty);
   const [hits, setHits] = useState<Array<{ code: string; nameHy: string; nameRu: string }>>([]);
   const [catalogHits, setCatalogHits] = useState<CatalogHit[]>([]);
+  const [searchAllVerticals, setSearchAllVerticals] = useState(false);
   const catalogSearchSeq = useRef(0);
   const canStock = hasPermission(role, "stock");
   const canCost = hasPermission(role, "cost_view");
@@ -92,9 +93,10 @@ export default function ProductsPage() {
       return;
     }
     const barcodeLike = /^\d{8,14}$/.test(value.trim());
+    const all = searchAllVerticals ? "&all=1" : "";
     const url = barcodeLike
       ? `/api/catalog/lookup?barcode=${encodeURIComponent(value.trim())}`
-      : `/api/catalog/lookup?q=${encodeURIComponent(value.trim())}`;
+      : `/api/catalog/search?q=${encodeURIComponent(value.trim())}${all}`;
     const data = (await fetch(url).then((r) => r.json())) as { items?: CatalogHit[]; item?: CatalogHit | null };
     if (seq !== catalogSearchSeq.current) return;
     setCatalogHits(data.items ?? (data.item ? [data.item] : []));
@@ -236,6 +238,14 @@ export default function ProductsPage() {
               />
             </label>
             <p className="muted">{t("products.fillFromCatalog")}. {t("products.autocomplete")}</p>
+            <label className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+              <input
+                type="checkbox"
+                checked={searchAllVerticals}
+                onChange={(e: { target: HTMLInputElement }) => setSearchAllVerticals(e.target.checked)}
+              />
+              {t("products.searchAllVerticals")}
+            </label>
             <label className="field">
               {t("products.plu")}
               <input value={form.weightPlu} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, weightPlu: e.target.value })} />

@@ -12,7 +12,7 @@ export interface SyncPullResponse {
   masterCatalog?: import("../shared/types.js").MasterCatalogHit[];
   staff?: BootstrapStaff[];
   serverTime?: string;
-  store?: { id?: string; publicId?: string };
+  store?: { id?: string; publicId?: string; industries?: string[]; allIndustries?: boolean };
   branch?: { id?: string; publicId?: string };
   terminal?: { id?: string; publicId?: string; bindToken?: string };
 }
@@ -262,6 +262,12 @@ export class SyncWorker {
     }
     if (Array.isArray(body.staff) && body.staff.length > 0) {
       this.options.db.replaceStaff(body.staff);
+    }
+    if (body.store?.industries || body.store?.allIndustries !== undefined) {
+      this.options.db.saveSettings({
+        industries: body.store.industries?.length ? body.store.industries : this.options.getSettings().industries,
+        allIndustries: Boolean(body.store.allIndustries),
+      });
     }
   }
 }

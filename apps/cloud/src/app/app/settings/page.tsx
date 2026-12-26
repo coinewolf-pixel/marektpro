@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { hasPermission, type Role } from "@marketpro/shared";
+import { hasPermission, RETAIL_INDUSTRIES, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
 
@@ -51,12 +51,14 @@ export default function SettingsPage() {
   const admin = hasPermission(role, "shift_admin");
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
+  const [industries, setIndustries] = useState<string[]>(["grocery"]);
+  const [allIndustries, setAllIndustries] = useState(false);
 
   async function load() {
     const me = (await fetch("/api/auth/me").then((r) => r.json())) as { user: { role: Role } };
     setRole(me.user.role);
     const data = (await fetch("/api/settings").then((r) => r.json())) as {
-      store: { name: string; publicId: string; syncToken: string };
+      store: { name: string; publicId: string; syncToken: string; industries?: string[]; allIndustries?: boolean };
       terminal: TerminalRow;
       branches: BranchRow[];
       terminals: TerminalRow[];
@@ -64,6 +66,8 @@ export default function SettingsPage() {
     setStoreName(data.store?.name ?? "");
     setStorePublicId(data.store?.publicId ?? "");
     setToken(data.store?.syncToken ?? "");
+    setIndustries(data.store?.industries?.length ? data.store.industries : ["grocery"]);
+    setAllIndustries(Boolean(data.store?.allIndustries));
     setHdmHost(data.terminal?.hdmHost ?? "");
     setHdmPort(data.terminal?.hdmPort ?? 1025);
     setHdmCrn(data.terminal?.hdmCrn ?? "");
@@ -83,7 +87,7 @@ export default function SettingsPage() {
     await fetch("/api/settings", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: storeName, hdmHost, hdmPort, hdmCrn, useExtPOS, scannerEnabled, scalesEnabled }),
+      body: JSON.stringify({ name: storeName, hdmHost, hdmPort, hdmCrn, useExtPOS, scannerEnabled, scalesEnabled, industries, allIndustries }),
     });
     setSaved(true);
     await load();
@@ -137,6 +141,25 @@ export default function SettingsPage() {
           {t("settings.store")}
           <input value={storeName} onChange={(e: { target: HTMLInputElement }) => setStoreName(e.target.value)} />
         </label>
+        <h3>{t("settings.industries")}</h3>
+        <label className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={allIndustries} onChange={(e: { target: HTMLInputElement }) => setAllIndustries(e.target.checked)} />
+          {t("settings.allIndustries")}
+        </label>
+        <p className="muted">{t("settings.allIndustriesHelp")}</p>
+        {RETAIL_INDUSTRIES.map((row) => (
+          <label key={row.id} className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <input
+              type="checkbox"
+              disabled={allIndustries}
+              checked={allIndustries || industries.includes(row.id)}
+              onChange={(e: { target: HTMLInputElement }) => {
+                setIndustries((prev) => (e.target.checked ? [...new Set([...prev, row.id])] : prev.filter((id) => id !== row.id)));
+              }}
+            />
+            {locale === "hy" ? row.nameHy : row.nameRu}
+          </label>
+        ))}
         <h3>{t("settings.hdm")}</h3>
         <label className="field">
           {t("settings.host")}
@@ -150,10 +173,17 @@ export default function SettingsPage() {
           {t("settings.crn")}
           <input value={hdmCrn} onChange={(e: { target: HTMLInputElement }) => setHdmCrn(e.target.value)} />
         </label>
-        <label className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-          <input type="checkbox" checked={useExtPOS} onChange={(e: { target: HTMLInputElement }) => setUseExtPOS(e.target.checked)} />
-          {t("settings.useExtPOS")}
-        </label>
+        <fieldset className="field">
+          <legend>{t("settings.useExtPOS")}</legend>
+          <label className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <input type="radio" name="useExtPOS" checked={!useExtPOS} onChange={() => setUseExtPOS(false)} />
+            {t("settings.useExtPosBuiltin")}
+          </label>
+          <label className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <input type="radio" name="useExtPOS" checked={useExtPOS} onChange={() => setUseExtPOS(true)} />
+            {t("settings.useExtPosExternal")}
+          </label>
+        </fieldset>
         <p className="muted">{t("settings.useExtPOSHelp")}</p>
         <h3>{t("settings.hardware")}</h3>
         <label className="field" style={{ flexDirection: "row", gap: 8 }}>

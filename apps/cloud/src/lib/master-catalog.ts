@@ -1,3 +1,11 @@
+import {
+  catalogItemVisibleForStore,
+  inferIndustryFromCategory,
+  isCrowdCatalogBarcode,
+  isRetailIndustry,
+  primaryIndustryForStore,
+  type RetailIndustry,
+} from "@marketpro/shared";
 import { isOfficialAtgGoodsCode } from "./classifiers";
 import {
   catalogTemplateCsv,
@@ -9,14 +17,32 @@ import {
 import { MASTER_CATALOG_SEED } from "./master-catalog-seed";
 import { newId, nowIso } from "./ids";
 import { mutateDb, readDb } from "./persistence";
-import type { MasterCatalogItem } from "./types";
+import type { StoreIndustryProfile } from "@marketpro/shared";
+import type { DatabaseShape, MasterCatalogItem, Product, PublicMasterCatalogItem, Store } from "./types";
 
 export { MASTER_CATALOG_SEED, catalogTemplateCsv };
+
+const PRIVATE_CATALOG_KEYS = [
+  "price",
+  "salePriceAmd",
+  "costPriceAmd",
+  "stock",
+  "stockQty",
+  "storeId",
+  "storeName",
+  "branchId",
+  "organizationId",
+] as const;
 
 function catalogKey(item: { barcode?: string | null; nameHy: string; nameRu: string }): string {
   const barcode = item.barcode?.trim() ?? "";
   if (barcode) return `b:${barcode}`;
   return `n:${item.nameHy.trim().toLowerCase()}|${item.nameRu.trim().toLowerCase()}`;
+}
+
+function resolveIndustry(input: { industry?: string | null; category?: string | null; categoryHy?: string | null }): RetailIndustry {
+  if (isRetailIndustry(input.industry)) return input.industry;
+  return inferIndustryFromCategory(input.categoryHy || input.category);
 }
 
 function fillCatalogItem(
@@ -33,18 +59,44 @@ function fillCatalogItem(
     category: categoryHy,
     categoryHy,
     categoryRu,
+    industry: resolveIndustry({ industry: input.industry, category: input.category, categoryHy }),
     defaultQuickTile: Boolean(input.defaultQuickTile),
   };
+}
+
+export function toPublicCatalogItem(item: MasterCatalogItem): PublicMasterCatalogItem {
+  return {
+    id: item.id,
+    barcode: item.barcode ?? "",
+    nameHy: item.nameHy,
+    nameRu: item.nameRu,
+    unit: item.unit,
+    atgCode: item.atgCode,
+    category: item.category,
+    categoryHy: item.categoryHy,
+    categoryRu: item.categoryRu,
+    industry: item.industry || "grocery",
+    defaultQuickTile: Boolean(item.defaultQuickTile),
+  };
+}
+
+export function catalogResponseHasPrivateFields(payload: unknown): boolean {
+  const text = JSON.stringify(payload);
+  return PRIVATE_CATALOG_KEYS.some((key) => text.includes(`"${key}"`));
 }
 
 export async function ensureMasterCatalogSeeded(): Promise<void> {
   const db = await readDb();
   const existing = new Set(db.masterCatalog.map((item) => catalogKey(item)));
   const missing = MASTER_CATALOG_SEED.filter((row) => isOfficialAtgGoodsCode(row.atgCode) && !existing.has(catalogKey(row)));
-  if (missing.length === 0 && db.masterCatalog.length >= MASTER_CATALOG_SEED.length) return;
+  const needsIndustry = db.masterCatalog.some((item) => !item.industry);
+  if (missing.length === 0 && !needsIndustry && db.masterCatalog.length >= MASTER_CATALOG_SEED.length) return;
   await mutateDb((store) => {
     const stamp = nowIso();
     const keys = new Set(store.masterCatalog.map((item) => catalogKey(item)));
+    for (const item of store.masterCatalog) {
+      if (!item.industry) item.industry = resolveIndustry(item);
+    }
     for (const row of MASTER_CATALOG_SEED) {
       if (!isOfficialAtgGoodsCode(row.atgCode)) continue;
       const key = catalogKey(row);
@@ -63,14 +115,23 @@ export async function lookupMasterCatalog(barcode: string): Promise<MasterCatalo
   return db.masterCatalog.find((item) => item.barcode === needle) ?? null;
 }
 
-export async function searchMasterCatalog(query?: string, limit = 40): Promise<MasterCatalogItem[]> {
+export async function searchMasterCatalog(
+  query?: string,
+  limit = 40,
+  options?: { store?: StoreIndustryProfile | Store | null; searchAll?: boolean; industry?: string }
+): Promise<MasterCatalogItem[]> {
   await ensureMasterCatalogSeeded();
   const db = await readDb();
   const q = query?.trim().toLowerCase() ?? "";
+  const industryFilter = options?.industry && options.industry !== "all" ? options.industry : "";
   return db.masterCatalog
     .filter((item) => {
+      if (industryFilter && item.industry !== industryFilter) return false;
+      if (options?.store && !catalogItemVisibleForStore(item.industry, options.store, Boolean(options.searchAll))) {
+        return false;
+      }
       if (!q) return true;
-      return `${item.barcode} ${item.nameHy} ${item.nameRu} ${item.atgCode} ${item.category} ${item.categoryHy} ${item.categoryRu}`
+      return `${item.barcode} ${item.nameHy} ${item.nameRu} ${item.atgCode} ${item.category} ${item.categoryHy} ${item.categoryRu} ${item.industry}`
         .toLowerCase()
         .includes(q);
     })
@@ -78,8 +139,8 @@ export async function searchMasterCatalog(query?: string, limit = 40): Promise<M
     .slice(0, q ? limit : Math.max(limit, db.masterCatalog.length));
 }
 
-export async function listMasterCatalog(query?: string): Promise<MasterCatalogItem[]> {
-  return searchMasterCatalog(query, 5000);
+export async function listMasterCatalog(query?: string, industry?: string): Promise<MasterCatalogItem[]> {
+  return searchMasterCatalog(query, 5000, { industry });
 }
 
 export async function upsertMasterCatalogItem(
@@ -159,4 +220,54 @@ export async function importMasterCatalogCsv(text: string): Promise<CatalogImpor
 export async function importMasterCatalogFile(filename: string, buffer: Buffer): Promise<CatalogImportResult> {
   const parsed = parseCatalogUpload(filename, buffer);
   return importMasterCatalogRows(parsed.rows, parsed.errors);
+}
+
+function contributeIntoDb(
+  db: DatabaseShape,
+  store: Store | undefined,
+  product: Pick<Product, "nameHy" | "nameRu" | "adgCode" | "unit" | "barcodes"> & { industry?: string; category?: string }
+): number {
+  if (!isOfficialAtgGoodsCode(product.adgCode)) return 0;
+  let added = 0;
+  const stamp = nowIso();
+  const industry = isRetailIndustry(product.industry)
+    ? product.industry
+    : primaryIndustryForStore(store);
+  for (const raw of product.barcodes ?? []) {
+    const barcode = String(raw ?? "").trim();
+    if (!isCrowdCatalogBarcode(barcode)) continue;
+    if (db.masterCatalog.some((item) => item.barcode === barcode)) continue;
+    db.masterCatalog.push({
+      id: newId(),
+      barcode,
+      nameHy: product.nameHy.trim(),
+      nameRu: (product.nameRu || product.nameHy).trim(),
+      unit: product.unit || "հատ",
+      atgCode: product.adgCode,
+      category: product.category?.trim() || industry,
+      categoryHy: product.category?.trim() || industry,
+      categoryRu: product.category?.trim() || industry,
+      industry,
+      defaultQuickTile: false,
+      updatedAt: stamp,
+    });
+    added += 1;
+  }
+  return added;
+}
+
+export async function contributeAnonymousCatalogFromProduct(
+  storeId: string,
+  product: Pick<Product, "nameHy" | "nameRu" | "adgCode" | "unit" | "barcodes"> & { industry?: string; category?: string }
+): Promise<number> {
+  await ensureMasterCatalogSeeded();
+  return mutateDb((db) => contributeIntoDb(db, db.stores.find((s) => s.id === storeId), product));
+}
+
+export function contributeAnonymousCatalogInDb(
+  db: DatabaseShape,
+  storeId: string,
+  product: Pick<Product, "nameHy" | "nameRu" | "adgCode" | "unit" | "barcodes"> & { industry?: string; category?: string }
+): number {
+  return contributeIntoDb(db, db.stores.find((s) => s.id === storeId), product);
 }

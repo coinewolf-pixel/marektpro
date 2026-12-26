@@ -85,6 +85,8 @@ model Store {
   address        String?
   taxRegime      String       @default("turnover")
   defaultDep     Int          @default(1)
+  industries     String[]     @default(["grocery"])
+  allIndustries  Boolean      @default(false)
   status         StoreStatus  @default(active)
   syncToken      String       @unique
   createdAt      DateTime     @default(now())
@@ -400,8 +402,11 @@ model MasterCatalogItem {
   category         String
   categoryHy       String   @default("")
   categoryRu       String   @default("")
+  industry         String   @default("grocery")
   defaultQuickTile Boolean  @default(false)
   updatedAt        DateTime @updatedAt
+
+  @@index([industry])
 }
 
 model TariffPlan {

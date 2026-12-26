@@ -83,6 +83,8 @@ function fillStore(store: Store): void {
   if (!store.code) store.code = store.publicId;
   if (!store.taxRegime) store.taxRegime = "turnover";
   if (!store.status) store.status = "active";
+  if (!Array.isArray(store.industries) || store.industries.length === 0) store.industries = ["grocery"];
+  if (store.allIndustries === undefined) store.allIndustries = false;
 }
 
 function fillBranch(branch: Branch): void {
@@ -171,6 +173,11 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
     if (sub) fillSubscription(sub, store.id);
   }
   for (const user of db.users) fillUser(user);
+  for (const item of db.masterCatalog) {
+    if (!item.industry) item.industry = "grocery";
+    if (!item.categoryHy) item.categoryHy = item.category || "";
+    if (!item.categoryRu) item.categoryRu = item.category || "";
+  }
   for (const product of db.products) {
     if (product.isQuickTile === undefined) product.isQuickTile = false;
   }

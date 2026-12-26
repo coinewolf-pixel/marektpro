@@ -4,7 +4,7 @@ import {
   calculateRefundSplit,
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
-import { matchProductByBarcode, suggestQuickTile, type OutboxEvent, type Role } from "@marketpro/shared";
+import { defaultStoreIndustries, matchProductByBarcode, normalizeIndustries, suggestQuickTile, type OutboxEvent, type Role } from "@marketpro/shared";
 import { evaluateSubscription, planPrice } from "./billing";
 import {
   assertBranchCapacity,
@@ -26,7 +26,7 @@ import {
   assertTerminalCapacity,
 } from "./chain";
 import { isOfficialClassifierCode } from "./classifiers";
-import { listMasterCatalog } from "./master-catalog";
+import { contributeAnonymousCatalogFromProduct, contributeAnonymousCatalogInDb, listMasterCatalog } from "./master-catalog";
 import { mutateDb, readDb } from "./persistence";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
@@ -104,6 +104,8 @@ export async function registerStore(input: {
   defaultDep: number;
   tin?: string;
   consent: boolean;
+  industries?: string[];
+  allIndustries?: boolean;
 }) {
   if (!input.consent) throw new DomainError("consent_required");
   if (!input.phone && !input.email) throw new DomainError("login_required");
@@ -145,6 +147,8 @@ export async function registerStore(input: {
       address: null,
       taxRegime: input.taxRegime,
       defaultDep: input.defaultDep || 1,
+      industries: normalizeIndustries(input.industries).length ? normalizeIndustries(input.industries) : defaultStoreIndustries(),
+      allIndustries: Boolean(input.allIndustries),
       status: "active",
       syncToken: newSyncToken(),
       createdAt,
@@ -257,12 +261,12 @@ export async function getProduct(storeId: string, id: string, branchId?: string 
 
 export async function upsertProduct(
   storeId: string,
-  input: Partial<Product> & { sku: string; nameHy: string; nameRu: string; adgCode: string },
+  input: Partial<Product> & { sku: string; nameHy: string; nameRu: string; adgCode: string; industry?: string; category?: string },
   branchId?: string | null
 ) {
   if (!isOfficialClassifierCode(input.adgCode)) throw new DomainError("invalid_classifier");
   if (!Number.isInteger(input.dep ?? 1) || (input.dep ?? 1) <= 0) throw new DomainError("invalid_dep");
-  return mutateDb((db) => {
+  const product = await mutateDb((db) => {
     const existing = input.id
       ? db.products.find((p) => p.id === input.id && p.storeId === storeId)
       : db.products.find((p) => p.storeId === storeId && p.sku === input.sku);
@@ -314,6 +318,16 @@ export async function upsertProduct(
     syncCatalogStockMirror(db, product);
     return overlayProduct(db, product, targetBranch);
   });
+  await contributeAnonymousCatalogFromProduct(storeId, {
+    nameHy: product.nameHy,
+    nameRu: product.nameRu,
+    adgCode: product.adgCode,
+    unit: product.unit,
+    barcodes: product.barcodes,
+    industry: input.industry,
+    category: input.category,
+  });
+  return product;
 }
 
 export async function deleteProduct(storeId: string, id: string) {
@@ -1092,6 +1106,8 @@ export async function updateSettings(
     printerPort?: number;
     branchId?: string;
     phone?: string;
+    industries?: string[];
+    allIndustries?: boolean;
   }
 ) {
   return mutateDb((db) => {
@@ -1107,6 +1123,11 @@ export async function updateSettings(
       branch.address = input.address;
     }
     if (input.defaultDep) store.defaultDep = input.defaultDep;
+    if (input.industries !== undefined) {
+      const next = normalizeIndustries(input.industries);
+      store.industries = next.length ? next : defaultStoreIndustries();
+    }
+    if (input.allIndustries !== undefined) store.allIndustries = Boolean(input.allIndustries);
     if (input.phone !== undefined) branch.phone = input.phone;
     if (input.hdmHost !== undefined) {
       terminal.hdmHost = input.hdmHost;
@@ -1245,6 +1266,18 @@ export async function ingestSyncEvents(
         receivedAt: nowIso(),
       });
       applyProductSyncEvent(db, storeId, event, branchId);
+      if (event.eventType === "PRODUCT_UPSERTED") {
+        const payload = (event.payload ?? {}) as Record<string, unknown>;
+        contributeAnonymousCatalogInDb(db, storeId, {
+          nameHy: String(payload.nameHy ?? ""),
+          nameRu: String(payload.nameRu ?? payload.nameHy ?? ""),
+          adgCode: String(payload.adgCode ?? ""),
+          unit: String(payload.unit ?? "հատ"),
+          barcodes: Array.isArray(payload.barcodes) ? payload.barcodes.map((b) => String(b)) : [],
+          industry: payload.industry ? String(payload.industry) : undefined,
+          category: payload.category ? String(payload.category) : undefined,
+        });
+      }
       acceptedKeys.push(event.idempotencyKey);
     }
     return { acceptedKeys, duplicateKeys };
@@ -1337,7 +1370,18 @@ export async function pullCatalog(storeId: string, since?: string, meta?: { devi
     terminal: resolvedTerminal ? { ...resolvedTerminal, useExtPOS: resolvedTerminal.useExtPOS } : null,
     products,
     staff: db.users.filter((u) => u.storeId === storeId).map(desktopStaff),
-    masterCatalog: await listMasterCatalog(),
+    masterCatalog: (await listMasterCatalog()).map((item) => ({
+      id: item.id,
+      barcode: item.barcode,
+      nameHy: item.nameHy,
+      nameRu: item.nameRu,
+      unit: item.unit,
+      atgCode: item.atgCode,
+      categoryHy: item.categoryHy,
+      categoryRu: item.categoryRu,
+      industry: item.industry,
+      defaultQuickTile: item.defaultQuickTile,
+    })),
     serverTime: nowIso(),
   };
 }

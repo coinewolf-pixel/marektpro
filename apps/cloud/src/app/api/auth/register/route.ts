@@ -14,6 +14,8 @@ export async function POST(request: Request) {
       defaultDep: number;
       tin?: string;
       consent: boolean;
+      industries?: string[];
+      allIndustries?: boolean;
     }>(request);
     const result = await registerStore(body);
     const token = signSession({

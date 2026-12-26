@@ -14,8 +14,10 @@ function deny() {
 
 export async function GET(request: Request) {
   if (!adminFromRequest(request)) return deny();
-  const q = new URL(request.url).searchParams.get("q") ?? undefined;
-  return ok({ items: await listMasterCatalog(q) });
+  const url = new URL(request.url);
+  const q = url.searchParams.get("q") ?? undefined;
+  const industry = url.searchParams.get("industry") ?? undefined;
+  return ok({ items: await listMasterCatalog(q, industry) });
 }
 
 export async function POST(request: Request) {

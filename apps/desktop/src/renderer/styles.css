@@ -93,6 +93,11 @@ table.data th, table.data td { border-bottom: 1px solid var(--line); padding: 8p
 .modal .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; width: min(720px, 92vw); max-height: 86vh; overflow: auto; }
 .hint { font-size: 12px; color: var(--muted); }
 .error { color: var(--danger); }
+.success-banner { margin: 8px 0; padding: 10px 12px; border-radius: 8px; background: #163528; color: #b8f0d0; }
+.pay-fail-banner { margin: 8px 0; padding: 10px 12px; border-radius: 8px; background: #3a1d22; border: 1px solid #7a3030; }
+.pay-fail-banner .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.mode-fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.mode-fieldset label { display: flex; gap: 8px; align-items: flex-start; }
 .auth-screen {
   min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px;
   background: radial-gradient(circle at top, #1b2b3d, #0f1720 55%);

@@ -12,7 +12,10 @@ import {
 } from "../master-catalog";
 import { MASTER_CATALOG_SEED } from "../master-catalog-seed";
 import { atgHeadingCount, isOfficialAtgGoodsCode } from "../classifiers";
-import { listProducts, registerStore, upsertProduct, ingestSyncEvents } from "../domain";
+import { listProducts, registerStore, upsertProduct, ingestSyncEvents, getStore } from "../domain";
+import { isRetailIndustry } from "@marketpro/shared";
+import { catalogResponseHasPrivateFields, contributeAnonymousCatalogFromProduct, toPublicCatalogItem } from "../master-catalog";
+import { computeEan13CheckDigit } from "@marketpro/shared";
 
 describe("Master catalog seed and official ԱՏԳ ԱԱ codes", () => {
   beforeEach(async () => {
@@ -25,6 +28,7 @@ describe("Master catalog seed and official ԱՏԳ ԱԱ codes", () => {
     expect(MASTER_CATALOG_SEED.length).toBeGreaterThanOrEqual(120);
     for (const row of MASTER_CATALOG_SEED) {
       expect(isOfficialAtgGoodsCode(row.atgCode), `${row.nameHy} ${row.atgCode}`).toBe(true);
+      expect(isRetailIndustry(row.industry), `${row.nameHy} ${row.industry}`).toBe(true);
       expect(row.nameHy.trim().length).toBeGreaterThan(1);
       expect(row.nameRu.trim().length).toBeGreaterThan(1);
     }
@@ -147,5 +151,105 @@ describe("isQuickTile product sync", () => {
     expect(updated.salePriceAmd).toBe(280);
     expect(updated.nameHy).toBe("Հաց թարմ");
     expect(updated.isQuickTile).toBe(true);
+  });
+});
+
+function ean(body12: string): string {
+  return body12 + computeEan13CheckDigit(body12);
+}
+
+describe("Anonymous price-free crowd enrichment and industry isolation", () => {
+  beforeEach(async () => {
+    process.chdir(path.join(__dirname, "../../../../.."));
+    await resetFileStoreForTestsAsync(emptyDatabase());
+  });
+
+  it("auto-populates the global master catalog from a store barcode without price, stock, or storeId", async () => {
+    const registered = await registerStore({
+      storeName: "Crowd Shop",
+      ownerName: "Owner",
+      phone: "099333001",
+      password: "secret1",
+      taxRegime: "turnover",
+      defaultDep: 1,
+      consent: true,
+      industries: ["auto_parts"],
+    });
+    const barcode = ean("485000388801");
+    await upsertProduct(registered.storeId, {
+      sku: "OIL-5W30",
+      nameHy: "Շարժիչի յուղ թեստ",
+      nameRu: "Моторное масло тест",
+      adgCode: "2710",
+      unit: "հատ",
+      salePriceAmd: 12500,
+      costPriceAmd: 9000,
+      stockQty: 7,
+      barcodes: [barcode],
+      industry: "auto_parts",
+    });
+    const item = await lookupMasterCatalog(barcode);
+    expect(item?.nameHy).toBe("Շարժիչի յուղ թեստ");
+    expect(item?.industry).toBe("auto_parts");
+    expect(item?.atgCode).toBe("2710");
+    const publicItem = toPublicCatalogItem(item!);
+    expect(catalogResponseHasPrivateFields(publicItem)).toBe(false);
+    expect(JSON.stringify(publicItem)).not.toMatch(/12500|9000|Crowd Shop|storeId|salePriceAmd|costPriceAmd/);
+    const store = await getStore(registered.storeId);
+    expect(store?.industries).toEqual(["auto_parts"]);
+  });
+
+  it("does not push barcode-less products into the global master catalog", async () => {
+    const registered = await registerStore({
+      storeName: "Loose Shop",
+      ownerName: "Owner",
+      phone: "099333002",
+      password: "secret1",
+      taxRegime: "turnover",
+      defaultDep: 1,
+      consent: true,
+    });
+    await ensureMasterCatalogSeeded();
+    const before = (await listMasterCatalog()).length;
+    await upsertProduct(registered.storeId, {
+      sku: "GREENS",
+      nameHy: "Կանաչի խանութ",
+      nameRu: "Зелень магазина",
+      adgCode: "0709",
+      salePriceAmd: 400,
+      barcodes: [],
+    });
+    await contributeAnonymousCatalogFromProduct(registered.storeId, {
+      nameHy: "Կանաչի խանութ",
+      nameRu: "Зелень магазина",
+      adgCode: "0709",
+      unit: "կգ",
+      barcodes: [],
+    });
+    expect((await listMasterCatalog()).some((item) => item.nameHy === "Կանաչի խանութ")).toBe(false);
+    expect((await listMasterCatalog()).length).toBe(before);
+  });
+
+  it("keeps auto parts, building materials, and grocery catalog results separated by store industries", async () => {
+    await ensureMasterCatalogSeeded();
+    const groceryStore = { industries: ["grocery"], allIndustries: false };
+    const autoStore = { industries: ["auto_parts"], allIndustries: false };
+    const buildStore = { industries: ["building_materials"], allIndustries: false };
+    const groceryHits = await searchMasterCatalog("Կաթ", 40, { store: groceryStore });
+    const autoHits = await searchMasterCatalog("յուղ", 40, { store: autoStore });
+    const buildHits = await searchMasterCatalog("Ցեմենտ", 40, { store: buildStore });
+    expect(groceryHits.every((item) => item.industry === "grocery")).toBe(true);
+    expect(groceryHits.some((item) => item.nameHy.includes("Կաթ"))).toBe(true);
+    expect(autoHits.every((item) => item.industry === "auto_parts")).toBe(true);
+    expect(autoHits.some((item) => item.industry === "auto_parts")).toBe(true);
+    expect(buildHits.every((item) => item.industry === "building_materials")).toBe(true);
+    expect((await searchMasterCatalog("Ցեմենտ", 40, { store: groceryStore })).some((item) => item.nameHy.includes("Ցեմենտ"))).toBe(false);
+    expect((await searchMasterCatalog("Կաթ", 40, { store: autoStore })).some((item) => item.nameHy.includes("Կաթ"))).toBe(false);
+    expect((await searchMasterCatalog("Կաթ", 40, { store: { industries: ["grocery"], allIndustries: true } })).some((item) => item.nameHy.includes("Կաթ"))).toBe(true);
+    expect(
+      (await searchMasterCatalog("Ցեմենտ", 40, { store: { industries: ["grocery", "building_materials"], allIndustries: false } })).some(
+        (item) => item.nameHy.includes("Ցեմենտ")
+      )
+    ).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { parseBooleanFlag } from "@marketpro/shared";
+import { inferIndustryFromCategory, isRetailIndustry, parseBooleanFlag } from "@marketpro/shared";
 import { inflateRawSync } from "node:zlib";
 import { isOfficialAtgGoodsCode } from "./classifiers";
 
@@ -10,6 +10,7 @@ export const CATALOG_TEMPLATE_HEADER = [
   "unit",
   "categoryHy",
   "categoryRu",
+  "industry",
   "defaultQuickTile",
 ] as const;
 
@@ -21,6 +22,7 @@ export interface CatalogImportRow {
   unit: string;
   categoryHy: string;
   categoryRu: string;
+  industry: string;
   defaultQuickTile: boolean;
   line: number;
 }
@@ -45,17 +47,19 @@ const HEADER_ALIASES: Record<string, string[]> = {
   categoryHy: ["categoryhy", "category_hy", "category", "կատեգորիա"],
   categoryRu: ["categoryru", "category_ru", "категория"],
   defaultQuickTile: ["defaultquicktile", "default_quick_tile", "quicktile", "isquicktile"],
+  industry: ["industry", "ոլորտ", "сфера", "vertical"],
 };
 
 export function catalogTemplateCsv(): string {
   const example = [
-    "4850003000016",
+    "4850003000127",
     "Կաթ 1 լ",
     "Молоко 1 л",
     "0401",
     "հատ",
     "Կաթնամթերք",
     "Молочные продукты",
+    "grocery",
     "false",
   ];
   return `\uFEFF${CATALOG_TEMPLATE_HEADER.join(",")}\n${example.join(",")}\n`;
@@ -111,6 +115,7 @@ export function parseCatalogTable(table: string[][]): CatalogImportParseResult {
     unit: headerIndex(header, "unit"),
     categoryHy: headerIndex(header, "categoryHy"),
     categoryRu: headerIndex(header, "categoryRu"),
+    industry: headerIndex(header, "industry"),
     defaultQuickTile: headerIndex(header, "defaultQuickTile"),
   };
   if (idx.nameHy < 0 || idx.atgCode < 0) {
@@ -128,14 +133,17 @@ export function parseCatalogTable(table: string[][]): CatalogImportParseResult {
     const unit = cell(cols, idx.unit) || "հատ";
     const categoryHy = cell(cols, idx.categoryHy) || "Նպարեղեն";
     const categoryRu = cell(cols, idx.categoryRu) || categoryHy;
+    const industryRaw = cell(cols, idx.industry).toLowerCase().replace(/[\s-]+/g, "_");
+    const industry = isRetailIndustry(industryRaw) ? industryRaw : inferIndustryFromCategory(categoryHy);
     const defaultQuickTile = parseBooleanFlag(cell(cols, idx.defaultQuickTile), !barcode);
     if (!nameHy) errors.push({ line, field: "nameHy", message: "required" });
     if (!atgCode) errors.push({ line, field: "atgCode", message: "required" });
     else if (!isOfficialAtgGoodsCode(atgCode)) errors.push({ line, field: "atgCode", message: "invalid_atg" });
     if (barcode && !/^[0-9A-Za-z\-]+$/.test(barcode)) errors.push({ line, field: "barcode", message: "invalid_barcode" });
+    if (industryRaw && !isRetailIndustry(industryRaw)) errors.push({ line, field: "industry", message: "invalid_industry" });
     if (!unit) errors.push({ line, field: "unit", message: "required" });
     if (errors.some((e) => e.line === line)) return;
-    rows.push({ barcode, nameHy, nameRu, atgCode, unit, categoryHy, categoryRu, defaultQuickTile, line });
+    rows.push({ barcode, nameHy, nameRu, atgCode, unit, categoryHy, categoryRu, industry, defaultQuickTile, line });
   });
   return { rows, errors };
 }
