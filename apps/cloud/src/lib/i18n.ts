@@ -255,6 +255,13 @@ export const CLOUD_I18N = {
     "error.network": "Ցանցի սխալ",
     "download.title": "Windows դրամարկղ",
     "download.body": "Ներբեռնեք MarketPro POS տեղադրիչը GitHub թողարկումներից։ Տեղադրումից հետո մուտքագրեք խանութի համաժամեցման բանալին։",
+    "download.cta": "Ներբեռնել Windows (.exe)",
+    "download.loginRequired":
+      "Windows տեղադրիչը հասանելի է միայն գրանցված խանութի անձնական էջից։ Մուտք գործեք կամ գրանցեք խանութը։",
+    "download.cabinetHint":
+      "Ներբեռնեք տեղադրիչը և առաջին գործարկման ժամանակ մուտքագրեք խանութի և մասնաճյուղի ID-ները։",
+    "download.pasteHint":
+      "Առաջին գործարկման ժամանակ Windows .exe-ում տեղադրեք խանութի ID-ն (MP-ST-...) և մասնաճյուղի ID-ն (MP-BR-...)։",
     "unit.pcs": "հատ",
     "unit.kg": "կգ",
     "unit.g": "գ",
@@ -527,6 +534,13 @@ export const CLOUD_I18N = {
     "error.network": "Ошибка сети",
     "download.title": "Касса Windows",
     "download.body": "Скачайте установщик MarketPro POS со страницы релизов GitHub. После установки введите ключ синхронизации магазина.",
+    "download.cta": "Скачать для Windows (.exe)",
+    "download.loginRequired":
+      "Установщик Windows доступен только из личного кабинета зарегистрированного магазина. Войдите или зарегистрируйте магазин.",
+    "download.cabinetHint":
+      "Скачайте установщик и при первом запуске введите ID магазина и ID филиала.",
+    "download.pasteHint":
+      "При первом запуске вставьте в Windows .exe ID магазина (MP-ST-...) и ID филиала (MP-BR-...).",
     "unit.pcs": "шт",
     "unit.kg": "кг",
     "unit.g": "г",

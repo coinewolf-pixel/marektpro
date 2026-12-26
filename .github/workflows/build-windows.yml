@@ -6,6 +6,9 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -30,9 +33,47 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
+      - name: Copy installer to MarketPro-POS-Setup.exe
+        shell: bash
+        run: |
+          shopt -s nullglob
+          src=""
+          for file in apps/desktop/release/*.exe; do
+            base="$(basename "$file")"
+            if [ "$base" != "MarketPro-POS-Setup.exe" ]; then
+              src="$file"
+              break
+            fi
+          done
+          if [ -z "$src" ]; then
+            echo "No NSIS installer .exe found in apps/desktop/release"
+            ls -la apps/desktop/release || true
+            exit 1
+          fi
+          cp "$src" apps/desktop/release/MarketPro-POS-Setup.exe
+          ls -la apps/desktop/release
+
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
           name: MarketPro-Windows-NSIS
           path: apps/desktop/release/*.exe
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v0.1.0"
+          fi
+          ASSET="apps/desktop/release/MarketPro-POS-Setup.exe"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --latest
+          else
+            gh release create "$TAG" "$ASSET" --title "MarketPro POS ${TAG}" --latest --generate-notes
+          fi

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
 import { BranchFilter, branchQuery, readStoredBranch } from "@/components/BranchFilter";
+import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
 
 interface Dash {
   sales: number;
@@ -60,6 +61,11 @@ export default function DashboardPage() {
           {t("dash.idram")}
           <b>{data.idram}</b>
         </div>
+      </div>
+      <div className="card" style={{ marginTop: 16 }}>
+        <h3>{t("download.title")}</h3>
+        <p className="muted">{t("download.cabinetHint")}</p>
+        <DownloadWindowsButton />
       </div>
       <div className="grid-2" style={{ marginTop: 16 }}>
         <div className="card">
