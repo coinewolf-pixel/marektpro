@@ -67,8 +67,8 @@ export default function LandingPage() {
               <Link className="btn btn-primary" href="/register">
                 {t("hero.ctaTrial")}
               </Link>
-              <Link className="btn btn-ghost" href="/download">
-                {t("hero.ctaDownload")}
+              <Link className="btn btn-ghost" href="/login">
+                {t("nav.login")}
               </Link>
             </div>
           </div>

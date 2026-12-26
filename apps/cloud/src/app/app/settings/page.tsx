@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
+import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
 
 interface BranchRow {
   id: string;
@@ -226,6 +227,19 @@ export default function SettingsPage() {
 
       <div className="card" style={{ marginTop: 16 }}>
         <h2>{t("settings.terminals")}</h2>
+        <p className="muted">{t("download.pasteHint")}</p>
+        <p>
+          {t("ids.store")}: <span className="id-chip">{storePublicId}</span>
+        </p>
+        {branches.map((branch) => (
+          <p key={branch.id}>
+            {t("ids.branch")}: <span className="id-chip">{branch.publicId}</span>
+            {branch.name ? ` · ${branch.name}` : ""}
+          </p>
+        ))}
+        <p style={{ margin: "12px 0 16px" }}>
+          <DownloadWindowsButton />
+        </p>
         <table className="table">
           <thead>
             <tr>

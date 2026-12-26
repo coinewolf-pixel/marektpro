@@ -32,6 +32,14 @@ npm run typecheck
 npm test
 ```
 
+## Windows installer download
+
+The Owner Cabinet (`/app` Dashboard and `/app/settings`) downloads `MarketPro-POS-Setup.exe` from `GET /api/download/windows`. That route requires a logged-in session.
+
+Drop `MarketPro-POS-Setup.exe` into `apps/cloud/public/downloads/` (or set `WINDOWS_INSTALLER_PATH`) to serve the file directly from the cloud server. If the file is absent, an authenticated request is redirected to `WINDOWS_INSTALLER_URL` or the latest GitHub Release asset.
+
+Public marketing pages (`/` and the footer) keep Register / Login CTAs only. The Windows `.exe` itself does not offer a download button.
+
 ## Guardrails
 
 Before making any change, read [`CLAUDE.md`](./CLAUDE.md). All work happens on feature branches (`feat/...`, `fix/...`) and must pass `npm run typecheck` and `npm test`.

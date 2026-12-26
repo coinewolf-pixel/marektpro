@@ -14,3 +14,4 @@ coverage/
 *.db
 release/
 .DS_Store
+apps/cloud/public/downloads/*.exe
