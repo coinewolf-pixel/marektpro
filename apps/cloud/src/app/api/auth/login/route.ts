@@ -1,7 +1,8 @@
 import { loginUser } from "@/lib/domain";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { isValidEmail } from "@/lib/email";
-import { sessionCookieOptions, SESSION_COOKIE, signSession } from "@/lib/session";
+import { clientIp, rateLimit, rateLimitClear } from "@/lib/rate-limit";
+import { sessionCookieHeader, signSession } from "@/lib/session";
 
 export async function POST(request: Request) {
   try {
@@ -13,7 +14,10 @@ export async function POST(request: Request) {
         headers: { "content-type": "application/json" },
       });
     }
+    rateLimit(`login-ip:${clientIp(request)}`, 60, 10 * 60 * 1000);
+    rateLimit(`login:${email.toLowerCase()}`, 10, 10 * 60 * 1000);
     const user = await loginUser(email, body.password);
+    rateLimitClear(`login:${email.toLowerCase()}`);
     const token = signSession({
       userId: user.id,
       organizationId: user.organizationId,
@@ -25,10 +29,7 @@ export async function POST(request: Request) {
       exp: Date.now() + 14 * 86400000,
     });
     const response = ok({ user });
-    response.headers.append(
-      "set-cookie",
-      `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${sessionCookieOptions().maxAge}`
-    );
+    response.headers.append("set-cookie", sessionCookieHeader(token));
     return response;
   } catch (error) {
     return handleDomain(error);

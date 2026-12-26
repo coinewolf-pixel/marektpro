@@ -3,7 +3,8 @@ import { handleDomain, ok, readJson } from "@/lib/api";
 import { isValidEmail, normalizeOtpCode } from "@/lib/email";
 import { readGooglePending } from "@/lib/google-oauth";
 import { verifyEmailOtp } from "@/lib/otp";
-import { sessionCookieOptions, SESSION_COOKIE, signSession } from "@/lib/session";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
+import { sessionCookieHeader, signSession } from "@/lib/session";
 
 export async function POST(request: Request) {
   try {
@@ -22,6 +23,7 @@ export async function POST(request: Request) {
       code?: string;
     }>(request);
 
+    rateLimit(`register-ip:${clientIp(request)}`, 20, 60 * 60 * 1000);
     const google = readGooglePending(request);
     if (!google) {
       if (!isValidEmail(body.email)) {
@@ -52,10 +54,7 @@ export async function POST(request: Request) {
       exp: Date.now() + 14 * 86400000,
     });
     const response = ok({ user: result.user });
-    response.headers.append(
-      "set-cookie",
-      `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${sessionCookieOptions().maxAge}`
-    );
+    response.headers.append("set-cookie", sessionCookieHeader(token));
     if (google) {
       response.headers.append("set-cookie", "mp_google_pending=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
     }

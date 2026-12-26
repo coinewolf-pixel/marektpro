@@ -2,7 +2,8 @@ import { handleDomain, ok, readJson } from "@/lib/api";
 import { isValidEmail, normalizeOtpCode } from "@/lib/email";
 import { findUserByEmail } from "@/lib/google-oauth";
 import { verifyEmailOtp } from "@/lib/otp";
-import { SESSION_COOKIE, signSession } from "@/lib/session";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
+import { sessionCookieHeader, signSession } from "@/lib/session";
 import type { OtpPurpose } from "@/lib/types";
 
 export async function POST(request: Request) {
@@ -11,6 +12,7 @@ export async function POST(request: Request) {
     if (!isValidEmail(body.email) || !normalizeOtpCode(body.code)) {
       return new Response(JSON.stringify({ error: "otp_invalid" }), { status: 400 });
     }
+    rateLimit(`otp-verify-ip:${clientIp(request)}`, 40, 10 * 60 * 1000);
     const purpose = body.purpose ?? "login";
     if (purpose === "login") {
       const existing = await findUserByEmail(body.email!);
@@ -31,10 +33,7 @@ export async function POST(request: Request) {
       exp: Date.now() + 14 * 86400000,
     });
     const response = ok({ user });
-    response.headers.append(
-      "set-cookie",
-      `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${14 * 86400000}`
-    );
+    response.headers.append("set-cookie", sessionCookieHeader(token));
     return response;
   } catch (error) {
     return handleDomain(error);

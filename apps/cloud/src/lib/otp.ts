@@ -5,6 +5,8 @@ import { newId, nowIso } from "./ids";
 import { sendMail } from "./mailer";
 import { OTP_EMAIL_TTL_MINUTES, renderOtpEmail } from "./otp-email";
 import { mutateDb } from "./persistence";
+import { rateLimit, rateLimitClear, rateLimitFail, rateLimitPeek } from "./rate-limit";
+import { sessionSecret } from "./session";
 import type { EmailOtp, OtpPurpose } from "./types";
 
 const OTP_TTL_MS = OTP_EMAIL_TTL_MINUTES * 60 * 1000;
@@ -12,7 +14,7 @@ let lastTestCode: { email: string; code: string; purpose: OtpPurpose } | null = 
 
 function hashCode(email: string, code: string): string {
   return createHash("sha256")
-    .update(`${email.toLowerCase()}:${code}:${process.env.SESSION_SECRET || "marketpro-dev-session-secret"}`)
+    .update(`${email.toLowerCase()}:${code}:${sessionSecret()}`)
     .digest("hex");
 }
 
@@ -40,8 +42,13 @@ function emailOrThrow(emailRaw: string): string {
   }
 }
 
+const OTP_SEND_MAX = 3;
+const OTP_VERIFY_MAX_FAILS = 5;
+
 export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promise<{ ok: true }> {
   const email = emailOrThrow(emailRaw);
+  rateLimit(`otp-send:${email}:${purpose}`, OTP_SEND_MAX, OTP_TTL_MS);
+  rateLimitClear(`otp-verify:${email}:${purpose}`);
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   await mutateDb((db) => {
     if (purpose === "login" && !db.users.some((user) => user.email === email)) {
@@ -80,25 +87,43 @@ export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promi
 export async function verifyEmailOtp(emailRaw: string, codeRaw: string, purpose: OtpPurpose): Promise<boolean> {
   const email = emailOrThrow(emailRaw);
   const code = normalizeOtpCode(codeRaw);
-  if (!isSixDigitOtp(code)) throw new DomainError("otp_invalid", 401);
+  const failKey = `otp-verify:${email}:${purpose}`;
+  // после 5 неверных кодов текущий код считается сгоревшим: шестизначный код нельзя перебрать
+  rateLimitPeek(failKey, OTP_VERIFY_MAX_FAILS);
+  try {
+    if (!isSixDigitOtp(code)) throw new DomainError("otp_invalid", 401);
+    await mutateDb((db) => {
+      const now = Date.now();
+      const expected = hashCode(email, code);
+      const match = db.emailOtps
+        .filter((row) => row.email === email && row.purpose === purpose && !row.consumedAt && isUnexpired(row, now))
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+        .find((row) => hashesEqual(row.codeHash, expected));
+      if (!match) throw new DomainError("otp_invalid", 401);
 
-  await mutateDb((db) => {
-    const now = Date.now();
-    const expected = hashCode(email, code);
-    const match = db.emailOtps
-      .filter((row) => row.email === email && row.purpose === purpose && !row.consumedAt && isUnexpired(row, now))
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-      .find((row) => hashesEqual(row.codeHash, expected));
-    if (!match) throw new DomainError("otp_invalid", 401);
-
-    const consumedAt = nowIso();
-    for (const row of db.emailOtps) {
-      if (row.email === email && row.purpose === purpose && !row.consumedAt) {
-        row.consumedAt = consumedAt;
+      const consumedAt = nowIso();
+      for (const row of db.emailOtps) {
+        if (row.email === email && row.purpose === purpose && !row.consumedAt) {
+          row.consumedAt = consumedAt;
+        }
+      }
+      const user = db.users.find((item) => item.email === email);
+      if (user && purpose === "verify_email") user.emailVerified = true;
+    });
+  } catch (error) {
+    if (error instanceof DomainError && error.message === "otp_invalid") {
+      const fails = rateLimitFail(failKey, OTP_TTL_MS);
+      if (fails >= OTP_VERIFY_MAX_FAILS) {
+        await mutateDb((db) => {
+          const consumedAt = nowIso();
+          for (const row of db.emailOtps) {
+            if (row.email === email && row.purpose === purpose && !row.consumedAt) row.consumedAt = consumedAt;
+          }
+        });
       }
     }
-    const user = db.users.find((item) => item.email === email);
-    if (user && purpose === "verify_email") user.emailVerified = true;
-  });
+    throw error;
+  }
+  rateLimitClear(failKey);
   return true;
 }

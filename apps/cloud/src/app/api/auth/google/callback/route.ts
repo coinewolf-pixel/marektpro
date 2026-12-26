@@ -1,18 +1,26 @@
-import { exchangeGoogleCode, loginOrAttachGoogle } from "@/lib/google-oauth";
-import { SESSION_COOKIE, signSession } from "@/lib/session";
+import { redirectWithCookies } from "@/lib/api";
+import { exchangeGoogleCode, loginOrAttachGoogle, readCookie, signGooglePending } from "@/lib/google-oauth";
+import { sessionCookieHeader, signSession } from "@/lib/session";
+
+const secureFlag = () => (process.env.NODE_ENV === "production" ? "; Secure" : "");
+const clearState = () => `mp_oauth_state=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag()}`;
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
+  const fail = () => redirectWithCookies(new URL("/login?error=google", url.origin), [clearState()]);
   const code = url.searchParams.get("code");
-  if (!code) return Response.redirect(new URL("/login?error=google", url.origin), 302);
+  const state = url.searchParams.get("state");
+  const savedState = readCookie(request, "mp_oauth_state");
+  // защита от подмены входа: state из адреса должен совпасть с тем, что сервер выдал этому браузеру
+  if (!code || !state || !savedState || state !== savedState) return fail();
   try {
     const profile = await exchangeGoogleCode(code);
     const result = await loginOrAttachGoogle(profile);
     if ("pending" in result) {
-      const pending = Buffer.from(JSON.stringify(profile)).toString("base64url");
-      const response = Response.redirect(new URL("/register?google=1", url.origin), 302);
-      response.headers.append("set-cookie", `mp_google_pending=${pending}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1800`);
-      return response;
+      return redirectWithCookies(new URL("/register?google=1", url.origin), [
+        `mp_google_pending=${signGooglePending(profile)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1800${secureFlag()}`,
+        clearState(),
+      ]);
     }
     const token = signSession({
       userId: result.id,
@@ -24,13 +32,8 @@ export async function GET(request: Request) {
       terminalId: result.terminalId,
       exp: Date.now() + 14 * 86400000,
     });
-    const response = Response.redirect(new URL("/app", url.origin), 302);
-    response.headers.append(
-      "set-cookie",
-      `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${14 * 86400000}`
-    );
-    return response;
+    return redirectWithCookies(new URL("/app", url.origin), [sessionCookieHeader(token), clearState()]);
   } catch {
-    return Response.redirect(new URL("/login?error=google", url.origin), 302);
+    return fail();
   }
 }

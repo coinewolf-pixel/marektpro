@@ -44,3 +44,10 @@ export function branchParam(request: Request): string | null {
 export function terminalParam(request: Request): string | null {
   return new URL(request.url).searchParams.get("terminalId");
 }
+
+/** Редирект с cookie. Response.redirect() создаёт неизменяемые заголовки, поэтому собираем ответ вручную. */
+export function redirectWithCookies(location: URL | string, cookies: string[] = []): Response {
+  const headers = new Headers({ location: location.toString() });
+  for (const cookie of cookies) headers.append("set-cookie", cookie);
+  return new Response(null, { status: 302, headers });
+}

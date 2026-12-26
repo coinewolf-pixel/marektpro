@@ -15,8 +15,20 @@ export interface SessionPayload {
   exp: number;
 }
 
+const DEV_SECRET = "marketpro-dev-session-secret";
+
+/** Секрет подписи сессий. В production без SESSION_SECRET сервер не должен подписывать ничего известным ключом. */
+export function sessionSecret(): string {
+  const value = process.env.SESSION_SECRET;
+  if (value) return value;
+  if (process.env.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build") {
+    throw new Error("SESSION_SECRET is required when NODE_ENV=production.");
+  }
+  return DEV_SECRET;
+}
+
 function secret(): string {
-  return process.env.SESSION_SECRET || "marketpro-dev-session-secret";
+  return sessionSecret();
 }
 
 function b64url(input: Buffer | string): string {
@@ -45,6 +57,12 @@ export function readSession(token: string | undefined | null): SessionPayload | 
   } catch {
     return null;
   }
+}
+
+/** Готовый заголовок Set-Cookie для сессии: HttpOnly, Secure в production, Max-Age в секундах. */
+export function sessionCookieHeader(token: string): string {
+  const { maxAge, secure } = sessionCookieOptions();
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
 export function sessionCookieOptions() {
