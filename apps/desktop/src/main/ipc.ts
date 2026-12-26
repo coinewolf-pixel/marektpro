@@ -1,10 +1,11 @@
-import { ipcMain } from "electron";
+import { ipcMain, shell } from "electron";
 import { assertPermission, hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
 import { resolveScan } from "./runtime.js";
 import { executeFiscalSale, requireConfiguredHdm } from "./checkout.js";
 import { CloudAuthClient } from "./cloud-auth.js";
+import { cloudPageUrl } from "../shared/cloud-url.js";
 import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
 import type { CartLine, CheckoutInput, DesktopSettings, ReturnInput, UserRecord } from "../shared/types.js";
 
@@ -75,6 +76,10 @@ export function registerIpc(runtime: DesktopRuntime): void {
   ipcMain.handle("session:logout", async () => {
     currentUser = null;
     return sessionPayload(runtime);
+  });
+
+  ipcMain.handle("app:openCloudPage", async (_event, page: string, cloudUrl?: string) => {
+    await shell.openExternal(cloudPageUrl(page, cloudUrl));
   });
 
   ipcMain.handle("session:unbind", async () => {
