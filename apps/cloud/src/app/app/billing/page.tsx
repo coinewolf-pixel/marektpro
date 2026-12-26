@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
 import { PaymentLogos } from "@/components/PaymentLogos";
+import { TelegramButton } from "@/components/TelegramButton";
 import { LEGAL } from "@/lib/legal-config";
 
 interface BillingState {
@@ -85,6 +86,14 @@ export default function BillingPage() {
         {t("billing.seats")}: {activeSeats} / {seatLimit}
       </p>
       <PaymentLogos />
+      <div className="card billing-help" style={{ marginTop: 16 }}>
+        <h3>{t("billing.helpTitle")}</h3>
+        <p>{t("billing.helpBody")}</p>
+        <p>
+          {LEGAL.supportEmail} · {LEGAL.telegram}
+        </p>
+        <TelegramButton label={t("contacts.writeTelegram")} />
+      </div>
       <div className="grid-3" style={{ marginTop: 16 }}>
         {(["start", "pro", "network"] as const).map((planId) => (
           <article className="price" key={planId}>

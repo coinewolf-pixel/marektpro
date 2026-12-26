@@ -51,6 +51,27 @@ button { cursor: pointer; }
 .btn-primary:hover { background: var(--copper-dark); }
 .btn-ghost { background: white; border-color: var(--line); }
 .btn-navy { background: var(--navy); color: white; }
+.btn-telegram { background: #229ed9; color: white; }
+.btn-telegram:hover { background: #1b87bb; }
+.btn-telegram-compact { padding: 8px 14px; font-size: 14px; }
+.contacts-telegram { margin: 16px 0 0; }
+.footer-telegram { margin-top: 12px; }
+.tg-float {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #229ed9;
+  color: white;
+  border-radius: 999px;
+  padding: 12px 16px;
+  font-weight: 700;
+  box-shadow: var(--shadow);
+}
+.tg-float:hover { background: #1b87bb; color: white; }
 .hero {
   display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 36px; padding: 56px 0 32px; align-items: center;
 }
@@ -72,9 +93,9 @@ h1 { font-size: clamp(34px, 5vw, 58px); line-height: 1.05; margin: 10px 0 16px; 
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .price strong { display: block; font-size: 28px; margin: 8px 0; }
-.site-footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--ink-soft); }
+.site-footer { border-top: 1px solid var(--line); padding: 28px 0 96px; color: var(--ink-soft); }
 .footer-grid { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
-.legal { max-width: 800px; padding: 40px 0 64px; line-height: 1.65; }
+.legal { max-width: 800px; padding: 40px 0 96px; line-height: 1.65; }
 .pay-logos { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .pay-logos svg { display: block; border-radius: 6px; box-shadow: 0 1px 0 rgba(18,32,43,0.08); }
 .id-chip { font-family: ui-monospace, monospace; font-size: 13px; background: #efe4d2; padding: 2px 8px; border-radius: 999px; }
@@ -86,10 +107,16 @@ h1 { font-size: clamp(34px, 5vw, 58px); line-height: 1.05; margin: 10px 0 16px; 
   border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; background: white;
 }
 .app-shell { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
-.sidebar { background: var(--navy); color: white; padding: 22px 16px; }
+.sidebar { background: var(--navy); color: white; padding: 22px 16px 28px; display: flex; flex-direction: column; min-height: 100vh; position: sticky; top: 0; }
 .sidebar a { display: block; padding: 10px 12px; border-radius: 12px; color: #d7e3ee; }
 .sidebar a.active, .sidebar a:hover { background: rgba(255,255,255,0.1); color: white; }
-.app-main { padding: 22px; }
+.sidebar-support { margin-top: auto; display: flex !important; align-items: center; gap: 8px; }
+.app-frame { display: flex; flex-direction: column; min-height: 100vh; }
+.app-main { padding: 22px; flex: 1; }
+.app-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 14px 22px 18px; border-top: 1px solid var(--line); color: var(--ink-soft);
+}
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .stat { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
 .stat b { display: block; font-size: 26px; margin-top: 6px; }
@@ -115,9 +142,20 @@ h1 { font-size: clamp(34px, 5vw, 58px); line-height: 1.05; margin: 10px 0 16px; 
   .hero, .grid-3, .grid-2, .trust, .stats, .pos-layout, .app-shell { grid-template-columns: 1fr; }
   .nav { display: flex; flex-wrap: wrap; gap: 10px; font-size: 14px; }
   .nav a[href="#law"], .nav a[href="#pricing"], .nav a[href="#faq"], .nav a[href="#contacts"] { display: none; }
-  .sidebar { display: flex; gap: 8px; overflow: auto; }
+  .sidebar { display: flex; flex-direction: row; gap: 8px; overflow: auto; min-height: auto; position: static; padding-bottom: 16px; }
+  .sidebar-support { margin-top: 0; white-space: nowrap; }
   .site-header .bar { flex-wrap: wrap; min-height: auto; padding: 10px 0; }
   .site-header .btn { padding: 8px 12px; font-size: 13px; }
   .table { display: block; overflow-x: auto; }
   h1 { font-size: 32px; }
+  .tg-float {
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    width: 52px;
+    height: 52px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+  .tg-float-label { display: none; }
 }

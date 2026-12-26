@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { PublicFooter, PublicHeader } from "@/components/PublicChrome";
 import { useLocale } from "@/components/LocaleProvider";
-import { LEGAL } from "@/lib/legal-config";
+import { LEGAL, telegramUrl } from "@/lib/legal-config";
 import { PaymentLogos } from "@/components/PaymentLogos";
+import { TelegramButton } from "@/components/TelegramButton";
 
 function ContactsBlock() {
   const { t, locale } = useLocale();
@@ -35,7 +36,12 @@ function ContactsBlock() {
         </p>
         <p>
           <strong>{t("contacts.telegram")}:</strong>{" "}
-          <a href={`https://t.me/${LEGAL.telegram.replace("@", "")}`}>{LEGAL.telegram}</a>
+          <a href={telegramUrl()} target="_blank" rel="noopener noreferrer">
+            {LEGAL.telegram}
+          </a>
+        </p>
+        <p className="contacts-telegram">
+          <TelegramButton label={t("contacts.writeTelegram")} />
         </p>
       </article>
       <article className="card">

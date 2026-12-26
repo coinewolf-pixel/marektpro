@@ -5,6 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
 import { LanguageSwitcher, useLocale } from "./LocaleProvider";
+import { TelegramButton, TelegramIcon } from "./TelegramButton";
+import { telegramUrl } from "@/lib/legal-config";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 const LINKS: Array<{ href: string; key: CloudI18nKey; perm?: "pos" | "stock" | "shift_admin"; owner?: boolean }> = [
@@ -60,8 +62,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             {t(link.key)}
           </Link>
         ))}
+        <a className="sidebar-support" href={telegramUrl()} target="_blank" rel="noopener noreferrer">
+          <TelegramIcon size={16} />
+          {t("app.support")}
+        </a>
       </aside>
-      <div>
+      <div className="app-frame">
         <div className="app-top wrap" style={{ width: "auto", padding: "0 22px" }}>
           <div>{name}</div>
           <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
@@ -72,6 +78,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
         <div className="app-main">{children}</div>
+        <footer className="app-footer">
+          <span>{t("app.support")}</span>
+          <TelegramButton label={t("contacts.writeTelegram")} className="btn btn-telegram btn-telegram-compact" />
+        </footer>
       </div>
     </div>
   );
