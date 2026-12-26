@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
 import { BranchFilter, readStoredBranch } from "@/components/BranchFilter";
 import { TillFilter, readStoredTill, tillQuery } from "@/components/TillFilter";
+import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
 
 interface Dash {
@@ -28,11 +29,16 @@ export default function DashboardPage() {
     setTerminalId(readStoredTill());
   }, []);
 
-  useEffect(() => {
-    void fetch(`/api/dashboard${tillQuery(branchId, terminalId)}`)
+  const loadDashboard = () =>
+    fetch(`/api/dashboard${tillQuery(branchId, terminalId)}`)
       .then((r) => r.json())
       .then(setData);
+
+  useEffect(() => {
+    void loadDashboard();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [branchId, terminalId]);
+  useAutoRefresh(loadDashboard);
 
   if (!data) return <p>{t("common.loading")}</p>;
 

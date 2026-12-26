@@ -1,5 +1,6 @@
 "use client";
 
+import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { useEffect, useState } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
@@ -40,6 +41,7 @@ export default function ReceiptsPage() {
   useEffect(() => {
     void load();
   }, [branchId, terminalId]);
+  useAutoRefresh(load);
 
   async function refund(receipt: Receipt, partial: boolean) {
     const first = receipt.items[0];

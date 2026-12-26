@@ -1,5 +1,6 @@
 "use client";
 
+import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { useEffect, useState, type FormEvent } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
@@ -42,7 +43,7 @@ export default function StockPage() {
     };
     setProducts(data.products);
     setBranches(data.branches ?? []);
-    if (data.products[0]) setProductId(data.products[0].id);
+    setProductId((current) => (current && data.products.some((p) => p.id === current) ? current : (data.products[0]?.id ?? "")));
     if (data.branches?.[0] && !fromBranchId) setFromBranchId(data.branches[0].id);
     if (data.branches?.[1] && !toBranchId) setToBranchId(data.branches[1].id);
     else if (data.branches?.[0] && !toBranchId) setToBranchId(data.branches[0].id);
@@ -51,6 +52,7 @@ export default function StockPage() {
   useEffect(() => {
     void load();
   }, [branchId]);
+  useAutoRefresh(load);
 
   async function onMove(event: FormEvent) {
     event.preventDefault();
@@ -87,7 +89,16 @@ export default function StockPage() {
     const form = new FormData();
     form.set("file", file);
     if (branchId !== "all") form.set("branchId", branchId);
-    await fetch("/api/stock", { method: "POST", body: form });
+    const res = await fetch("/api/stock", { method: "POST", body: form });
+    const result = (await res.json().catch(() => null)) as { imported?: number; errorCount?: number; errors?: Array<{ line: number; reason: string }> } | null;
+    if (result && (result.errorCount ?? 0) > 0) {
+      const lines = (result.errors ?? []).slice(0, 10).map((e) => `${t("stock.importLine")} ${e.line}: ${t(`stock.importReason.${e.reason}` as "stock.import")}`);
+      setMessage(`${t("stock.importFailed")} ${result.errorCount}. ${lines.join("; ")}`);
+    } else if (result && typeof result.imported === "number") {
+      setMessage(`${t("stock.importDone")} ${result.imported}`);
+    } else {
+      setMessage(t("error.forbidden"));
+    }
     await load();
   }
 
@@ -164,12 +175,14 @@ export default function StockPage() {
       </form>
       <div className="card" style={{ marginTop: 16 }}>
         <h3>{t("stock.import")}</h3>
+        <p className="muted">{t("stock.importHint")}</p>
         <input
           type="file"
-          accept=".csv,.txt,.xlsx"
+          accept=".csv,.tsv,.txt,.xlsx"
           onChange={(e: { target: HTMLInputElement }) => {
             const file = e.target.files?.[0];
             if (file) void onImport(file);
+            e.target.value = "";
           }}
         />
       </div>
