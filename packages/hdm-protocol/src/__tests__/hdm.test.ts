@@ -31,6 +31,19 @@ describe("buildSalePayload", () => {
     unit: "հատ",
   };
 
+  it("prints goods that have no barcode (bread): only name, classifier code, unit, qty, price and dep are needed", () => {
+    const cmd = buildSalePayload({
+      seq: 5,
+      paidAmount: 250,
+      paidAmountCard: 0,
+      terminalConfig: { useExtPOS: false },
+      items: [{ dep: 1, qty: 1, price: 250, productCode: "HAC-01", productName: "Հաց", adgCode: "1905", unit: "հատ" }],
+    });
+    expect(cmd.payload.items).toHaveLength(1);
+    expect(cmd.payload.items[0]).not.toHaveProperty("barcode");
+    expect(cmd.payload.items[0]!.adgCode).toBe("1905");
+  });
+
   it("respects terminalConfig.useExtPOS = false even when paidAmountCard > 0", () => {
     const cmd = buildSalePayload({
       seq: 1,

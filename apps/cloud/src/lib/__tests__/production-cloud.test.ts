@@ -15,7 +15,7 @@ import {
   upsertProduct,
 } from "../domain";
 import { adminFromRequest, listTariffPlans, upsertTariffPlan, verifySuperAdminPassword } from "../admin";
-import { lookupMasterCatalog } from "../master-catalog";
+import { lookupMasterCatalog, searchMasterCatalog } from "../master-catalog";
 import { peekLastTestOtp, sendEmailOtp, verifyEmailOtp } from "../otp";
 import { assertProductionDatabase } from "../db-mode";
 import { hasPermission } from "@marketpro/shared";
@@ -141,7 +141,11 @@ describe("Super-Admin RBAC, tariffs, catalog, OTP", () => {
 
   it("autofills a master catalog barcode with a 4-digit ԱՏԳ ԱԱ code", async () => {
     const { MASTER_CATALOG_SEED } = await import("../master-catalog");
-    const item = await lookupMasterCatalog(MASTER_CATALOG_SEED[0]!.barcode);
+    const seed = MASTER_CATALOG_SEED[0]!;
+    // у шаблонных товаров нет выдуманных штрихкодов: их находят по названию, штрихкод добавляет магазин
+    expect(seed.barcode).toBe("");
+    const hits = await searchMasterCatalog(seed.nameHy);
+    const item = hits.find((hit) => hit.nameHy === seed.nameHy);
     expect(item?.atgCode).toMatch(/^\d{4}$/);
     expect(item?.nameHy.length).toBeGreaterThan(1);
   });

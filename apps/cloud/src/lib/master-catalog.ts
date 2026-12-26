@@ -85,9 +85,43 @@ export function catalogResponseHasPrivateFields(payload: unknown): boolean {
   return PRIVATE_CATALOG_KEYS.some((key) => text.includes(`"${key}"`));
 }
 
+/** Выдуманные штрихкоды старого шаблонного каталога: 4850003 + 5 цифр порядкового номера + контрольная цифра. */
+const LEGACY_SEED_BARCODE = /^4850003\d{6}$/;
+
+function seedNameKey(item: { nameHy: string; nameRu: string; atgCode: string }): string {
+  return `${item.nameHy}|${item.nameRu}|${item.atgCode}`;
+}
+
+const SEED_NAME_KEYS = new Set(MASTER_CATALOG_SEED.map((row) => seedNameKey(row)));
+
+function isLegacySeedRow(item: { barcode?: string | null; nameHy: string; nameRu: string; atgCode: string }): boolean {
+  return LEGACY_SEED_BARCODE.test(item.barcode?.trim() ?? "") && SEED_NAME_KEYS.has(seedNameKey(item));
+}
+
 export async function ensureMasterCatalogSeeded(): Promise<void> {
   const db = await readDb();
-  const existing = new Set(db.masterCatalog.map((item) => catalogKey(item)));
+  const hasLegacy = db.masterCatalog.some(isLegacySeedRow);
+  if (hasLegacy) {
+    // убираем у шаблонных товаров выдуманные штрихкоды; сами товары остаются (название и код ԱՏԳ ԱԱ)
+    await mutateDb((store) => {
+      const seen = new Set(store.masterCatalog.filter((item) => !isLegacySeedRow(item)).map((item) => catalogKey(item)));
+      const kept: typeof store.masterCatalog = [];
+      for (const item of store.masterCatalog) {
+        if (isLegacySeedRow(item)) {
+          const cleaned = { ...item, barcode: "" };
+          const key = catalogKey(cleaned);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          kept.push(cleaned);
+        } else {
+          kept.push(item);
+        }
+      }
+      store.masterCatalog = kept;
+    });
+  }
+  const refreshed = hasLegacy ? await readDb() : db;
+  const existing = new Set(refreshed.masterCatalog.map((item) => catalogKey(item)));
   const missing = MASTER_CATALOG_SEED.filter((row) => isOfficialAtgGoodsCode(row.atgCode) && !existing.has(catalogKey(row)));
   const needsIndustry = db.masterCatalog.some((item) => !item.industry);
   if (missing.length === 0 && !needsIndustry && db.masterCatalog.length >= MASTER_CATALOG_SEED.length) return;

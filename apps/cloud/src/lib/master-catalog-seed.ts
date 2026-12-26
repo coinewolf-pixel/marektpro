@@ -1,14 +1,16 @@
-import { computeEan13CheckDigit, type RetailIndustry } from "@marketpro/shared";
+import type { RetailIndustry } from "@marketpro/shared";
 import type { MasterCatalogItem } from "./types";
-
-function ean(body12: string): string {
-  return body12 + computeEan13CheckDigit(body12);
-}
 
 type SeedRow = Omit<MasterCatalogItem, "id" | "updatedAt">;
 
+/**
+ * Шаблон товара каталога: название, единица и код ԱՏԳ ԱԱ. Штрихкода нет намеренно:
+ * настоящий штрихкод у товара свой (его задаёт производитель), его магазин добавляет при первом сканировании.
+ * Раньше здесь считались выдуманные коды 4850003…, которых у настоящих товаров нет.
+ * Первый аргумент (порядковый номер) оставлен для совместимости со списком ниже и не используется.
+ */
 function item(
-  n: number | null,
+  _n: number | null,
   nameHy: string,
   nameRu: string,
   unit: string,
@@ -19,7 +21,7 @@ function item(
   industry: RetailIndustry = "grocery"
 ): SeedRow {
   return {
-    barcode: n == null ? "" : ean(`4850003${String(n).padStart(5, "0")}`),
+    barcode: "",
     nameHy,
     nameRu,
     unit,
