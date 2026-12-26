@@ -62,7 +62,7 @@ export async function loginOrAttachGoogle(profile: { googleId: string; email: st
       }
     });
     const refreshed = (await readDb()).users.find((u) => u.id === existing.id)!;
-    const { passwordHash: _, ...pub } = refreshed;
+    const { passwordHash: _, pinHash: __, ...pub } = refreshed;
     return pub;
   }
   return { pending: true as const, ...profile };
@@ -72,7 +72,7 @@ export async function findUserByEmail(email: string) {
   const db = await readDb();
   const user = db.users.find((u) => u.email === email.trim().toLowerCase());
   if (!user) return null;
-  const { passwordHash: _, ...pub } = user;
+  const { passwordHash: _, pinHash: __, ...pub } = user;
   return pub;
 }
 

@@ -1,0 +1,56 @@
+import { getStore, listStoreBranches, listStoreTerminals, loginUser } from "@/lib/domain";
+import { handleDomain, ok, readJson } from "@/lib/api";
+import { signSession } from "@/lib/session";
+
+export async function POST(request: Request) {
+  try {
+    const body = await readJson<{ loginId?: string; email?: string; password?: string; deviceId?: string }>(request);
+    const loginId = (body.loginId || body.email || "").trim();
+    if (!loginId || !body.password) {
+      return new Response(JSON.stringify({ error: "invalid_credentials" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    const user = await loginUser(loginId, body.password);
+    const store = await getStore(user.storeId);
+    if (!store) {
+      return new Response(JSON.stringify({ error: "store_missing" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    const token = signSession({
+      userId: user.id,
+      organizationId: user.organizationId,
+      storeId: user.storeId,
+      role: user.role,
+      name: user.name,
+      branchId: user.branchId,
+      terminalId: user.terminalId,
+      exp: Date.now() + 14 * 86400000,
+    });
+    const terminals = (await listStoreTerminals(store.id)).map((terminal) => ({
+      id: terminal.id,
+      publicId: terminal.publicId,
+      name: terminal.name,
+      branchId: terminal.branchId,
+      status: terminal.status,
+      deviceId: terminal.deviceId,
+    }));
+    return ok({
+      token,
+      user,
+      store: { id: store.id, publicId: store.publicId, name: store.name },
+      branches: (await listStoreBranches(store.id)).map((branch) => ({
+        id: branch.id,
+        publicId: branch.publicId,
+        name: branch.name,
+      })),
+      terminals,
+      deviceId: body.deviceId ?? null,
+    });
+  } catch (error) {
+    return handleDomain(error);
+  }
+}

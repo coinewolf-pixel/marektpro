@@ -38,6 +38,7 @@ export interface UserRecord {
   nameHy: string;
   nameRu: string;
   role: Role;
+  hasPin: boolean;
 }
 
 export interface ShiftRecord {
@@ -116,6 +117,8 @@ export interface DesktopSettings {
   printerPort: number;
   printerSimulation: boolean;
   lastSyncAt: string | null;
+  sessionToken: string;
+  boundEmail: string;
 }
 
 export interface SyncStatus {
@@ -160,10 +163,37 @@ export interface ReturnInput {
   preferredMethod?: "proportional" | "cash" | "card";
 }
 
+export type DesktopGate = "activate" | "pin" | "set-pin" | "pos";
+
 export interface SessionState {
-  user: UserRecord;
+  user: UserRecord | null;
   shift: ShiftRecord | null;
   settings: DesktopSettings;
+  bound: boolean;
+  gate: DesktopGate;
+}
+
+export interface DesktopLoginResult {
+  token: string;
+  user: { id: string; name: string; role: Role; email: string | null };
+  store: { id: string; publicId: string; name: string };
+  branches: Array<{ id: string; publicId: string; name: string }>;
+  terminals: Array<{
+    id: string;
+    publicId: string;
+    name: string;
+    branchId: string;
+    status: string;
+    deviceId: string | null;
+  }>;
+}
+
+export interface BootstrapStaff {
+  id: string;
+  nameHy: string;
+  nameRu: string;
+  role: Role;
+  pinHash: string | null;
 }
 
 export interface ClassifierHit {
