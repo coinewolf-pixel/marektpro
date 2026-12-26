@@ -157,6 +157,9 @@ export const DESKTOP_I18N = {
     "hotkeys.hint": "F2 որոնում · F4 նոր հերթ · Enter վճարում · Esc չեղարկել",
     "lang.hy": "ՀԱՅ",
     "lang.ru": "РУС",
+    "theme.light": "Բաց",
+    "theme.dark": "Մուգ",
+    "theme.toggle": "Փոխել էկրանի ռեժիմը",
   },
   ru: {
     "app.title": "MarketPro",
@@ -314,6 +317,9 @@ export const DESKTOP_I18N = {
     "hotkeys.hint": "F2 поиск · F4 новая очередь · Enter оплата · Esc отмена",
     "lang.hy": "ՀԱՅ",
     "lang.ru": "РУС",
+    "theme.light": "Светлая",
+    "theme.dark": "Тёмная",
+    "theme.toggle": "Сменить тему экрана",
   },
 } as const;
 
