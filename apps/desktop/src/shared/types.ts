@@ -43,6 +43,7 @@ export interface MasterCatalogHit {
   atgCode: string;
   categoryHy: string;
   categoryRu: string;
+  industry: string;
   defaultQuickTile: boolean;
 }
 
@@ -132,6 +133,8 @@ export interface DesktopSettings {
   lastSyncAt: string | null;
   sessionToken: string;
   boundEmail: string;
+  industries: string[];
+  allIndustries: boolean;
 }
 
 export interface SyncStatus {

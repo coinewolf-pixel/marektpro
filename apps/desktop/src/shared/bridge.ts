@@ -37,7 +37,7 @@ export interface MarketProBridge {
   deleteProduct(id: string): Promise<void>;
   receiveStock(id: string, qty: number): Promise<ProductRecord>;
   searchClassifiers(query: string): Promise<ClassifierHit[]>;
-  searchMasterCatalog(query: string): Promise<import("./types.js").MasterCatalogHit[]>;
+  searchMasterCatalog(query: string, searchAll?: boolean): Promise<import("./types.js").MasterCatalogHit[]>;
   listQueues(): Promise<HeldQueueRecord[]>;
   saveQueue(slot: number, items: CartLine[]): Promise<HeldQueueRecord>;
   listReceipts(): Promise<ReceiptRecord[]>;

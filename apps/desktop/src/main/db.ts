@@ -53,6 +53,8 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   lastSyncAt: null,
   sessionToken: "",
   boundEmail: "",
+  industries: ["grocery"],
+  allIndustries: false,
 };
 
 function nowIso(): string {
@@ -120,6 +122,13 @@ export class MarketProDb {
         (merged[key] as boolean) = raw === "1" || raw === "true";
       } else if (typeof current === "number") {
         (merged[key] as number) = Number(raw);
+      } else if (Array.isArray(current)) {
+        try {
+          const parsed = JSON.parse(raw) as unknown;
+          (merged[key] as string[]) = Array.isArray(parsed) ? parsed.map((v) => String(v)) : raw.split(",").filter(Boolean);
+        } catch {
+          (merged[key] as string[]) = raw.split(",").filter(Boolean);
+        }
       } else if (current === null) {
         (merged[key] as string | null) = raw === "" ? null : raw;
       } else {
@@ -142,7 +151,7 @@ export class MarketProDb {
     );
     const tx = this.sqlite.transaction(() => {
       for (const [key, value] of Object.entries(next)) {
-        stmt.run(key, value === null || value === undefined ? "" : String(value));
+        stmt.run(key, value === null || value === undefined ? "" : Array.isArray(value) ? JSON.stringify(value) : String(value));
       }
     });
     tx();
@@ -220,7 +229,7 @@ export class MarketProDb {
   }
 
   applyBootstrap(payload: {
-    store?: { id?: string; publicId?: string };
+    store?: { id?: string; publicId?: string; industries?: string[]; allIndustries?: boolean };
     branch?: { id?: string; publicId?: string; hdmHost?: string | null; hdmPort?: number | null; hdmCrn?: string | null; useExtPOS?: boolean };
     terminal?: {
       id?: string;
@@ -261,6 +270,8 @@ export class MarketProDb {
       printerHost: terminal?.printerHost ?? this.getSettings().printerHost,
       printerPort: terminal?.printerPort ?? this.getSettings().printerPort,
       lastSyncAt: new Date().toISOString(),
+      industries: payload.store?.industries?.length ? payload.store.industries : this.getSettings().industries,
+      allIndustries: payload.store?.allIndustries ?? this.getSettings().allIndustries,
       ...payload.settings,
     });
   }
@@ -437,8 +448,8 @@ export class MarketProDb {
     const tx = this.sqlite.transaction(() => {
       this.sqlite.prepare("DELETE FROM master_catalog").run();
       const insert = this.sqlite.prepare(
-        `INSERT INTO master_catalog (id, barcode, name_hy, name_ru, unit, atg_code, category_hy, category_ru, default_quick_tile, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO master_catalog (id, barcode, name_hy, name_ru, unit, atg_code, category_hy, category_ru, industry, default_quick_tile, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const item of items) {
         insert.run(
@@ -450,6 +461,7 @@ export class MarketProDb {
           item.atgCode,
           item.categoryHy ?? "",
           item.categoryRu ?? "",
+          item.industry || "grocery",
           item.defaultQuickTile ? 1 : 0,
           new Date().toISOString()
         );
@@ -458,15 +470,16 @@ export class MarketProDb {
     tx();
   }
 
-  searchMasterCatalog(query: string, limit = 20): MasterCatalogHit[] {
+  searchMasterCatalog(query: string, limit = 20, searchAll = false): MasterCatalogHit[] {
     const q = `%${query.trim()}%`;
+    const settings = this.getSettings();
     const rows = this.sqlite
       .prepare(
         `SELECT * FROM master_catalog
-         WHERE barcode LIKE ? OR name_hy LIKE ? OR name_ru LIKE ? OR atg_code LIKE ? OR category_hy LIKE ? OR category_ru LIKE ?
+         WHERE barcode LIKE ? OR name_hy LIKE ? OR name_ru LIKE ? OR atg_code LIKE ? OR category_hy LIKE ? OR category_ru LIKE ? OR industry LIKE ?
          ORDER BY name_hy LIMIT ?`
       )
-      .all(q, q, q, q, q, q, limit) as Array<{
+      .all(q, q, q, q, q, q, q, Math.max(limit * 4, 40)) as Array<{
       id: string;
       barcode: string | null;
       name_hy: string;
@@ -475,19 +488,24 @@ export class MarketProDb {
       atg_code: string;
       category_hy: string;
       category_ru: string;
+      industry: string;
       default_quick_tile: number;
     }>;
-    return rows.map((row) => ({
-      id: row.id,
-      barcode: row.barcode ?? "",
-      nameHy: row.name_hy,
-      nameRu: row.name_ru,
-      unit: row.unit,
-      atgCode: row.atg_code,
-      categoryHy: row.category_hy,
-      categoryRu: row.category_ru,
-      defaultQuickTile: row.default_quick_tile === 1,
-    }));
+    return rows
+      .filter((row) => searchAll || settings.allIndustries || settings.industries.includes(row.industry || "grocery"))
+      .slice(0, limit)
+      .map((row) => ({
+        id: row.id,
+        barcode: row.barcode ?? "",
+        nameHy: row.name_hy,
+        nameRu: row.name_ru,
+        unit: row.unit,
+        atgCode: row.atg_code,
+        categoryHy: row.category_hy,
+        categoryRu: row.category_ru,
+        industry: row.industry || "grocery",
+        defaultQuickTile: row.default_quick_tile === 1,
+      }));
   }
 
   getOpenShift(): ShiftRecord | null {
@@ -999,6 +1017,10 @@ export class MarketProDb {
     const productColumns = this.sqlite.prepare("PRAGMA table_info(products)").all() as Array<{ name: string }>;
     if (!productColumns.some((c) => c.name === "is_quick_tile")) {
       this.sqlite.exec("ALTER TABLE products ADD COLUMN is_quick_tile INTEGER NOT NULL DEFAULT 0");
+    }
+    const catalogColumns = this.sqlite.prepare("PRAGMA table_info(master_catalog)").all() as Array<{ name: string }>;
+    if (catalogColumns.length > 0 && !catalogColumns.some((c) => c.name === "industry")) {
+      this.sqlite.exec("ALTER TABLE master_catalog ADD COLUMN industry TEXT NOT NULL DEFAULT 'grocery'");
     }
   }
 

@@ -31,6 +31,8 @@ export interface Store {
   address: string | null;
   taxRegime: TaxRegime;
   defaultDep: number;
+  industries: string[];
+  allIndustries: boolean;
   status: StoreStatus;
   syncToken: string;
   createdAt: string;
@@ -289,8 +291,23 @@ export interface MasterCatalogItem {
   category: string;
   categoryHy: string;
   categoryRu: string;
+  industry: string;
   defaultQuickTile: boolean;
   updatedAt: string;
+}
+
+export interface PublicMasterCatalogItem {
+  id: string;
+  barcode: string;
+  nameHy: string;
+  nameRu: string;
+  unit: string;
+  atgCode: string;
+  category: string;
+  categoryHy: string;
+  categoryRu: string;
+  industry: string;
+  defaultQuickTile: boolean;
 }
 
 export interface TariffPlan {

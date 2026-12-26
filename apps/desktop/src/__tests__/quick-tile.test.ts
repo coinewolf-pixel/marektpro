@@ -79,6 +79,7 @@ describe("Desktop isQuickTile persistence and POS filtering", () => {
         atgCode: "0709",
         categoryHy: "Կանաչեղեն",
         categoryRu: "Зелень",
+        industry: "grocery",
         defaultQuickTile: true,
       },
     ]);

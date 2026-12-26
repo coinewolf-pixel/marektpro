@@ -20,7 +20,6 @@ import { shouldYieldKeyboard } from "../shared/focus-guard";
 import { visiblePosTabs } from "../shared/session-state";
 import type {
   CartLine,
-  CheckoutResult,
   DesktopGate,
   DesktopSettings,
   HardwareStatus,
@@ -66,7 +65,8 @@ export function App() {
   const [tenderInput, setTenderInput] = useState("");
   const [cashPart, setCashPart] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<CheckoutResult | null>(null);
+  const [payFailed, setPayFailed] = useState(false);
+  const [successNote, setSuccessNote] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [hw, setHw] = useState<HardwareStatus | null>(null);
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
@@ -183,10 +183,10 @@ export function App() {
     scanner.setGuard(() => ({
       gate,
       tab,
-      modalOpen: Boolean(confirm) || showPinSwitch,
+      modalOpen: showPinSwitch,
       activeElement: document.activeElement as HTMLElement | null,
     }));
-    if (gate !== "pos" || tab !== "pos" || confirm || showPinSwitch) {
+    if (gate !== "pos" || tab !== "pos" || showPinSwitch) {
       scanner.stop();
       return;
     }
@@ -195,7 +195,7 @@ export function App() {
     });
     scanner.ensureFocus();
     return () => scanner.stop();
-  }, [confirm, gate, handleScan, scanner, showPinSwitch, tab]);
+  }, [gate, handleScan, scanner, showPinSwitch, tab]);
 
   const switchQueue = async (nextSlot: number) => {
     await api.saveQueue(slot, cart);
@@ -205,28 +205,37 @@ export function App() {
     setQueues(await api.listQueues());
   };
 
-  const checkout = async () => {
+  const checkout = async (method: PaymentMethod = payment) => {
     setError(null);
+    setSuccessNote(null);
     try {
-      if ((payment === "cash" || payment === "mixed") && tender.status === "short") {
+      if ((method === "cash" || method === "mixed") && tender.status === "short" && method === payment) {
         setError(dt(locale, "error.payment"));
+        setPayFailed(false);
         return;
       }
-      const cashAmd = payment === "cash" ? total : payment === "mixed" ? cashDue : 0;
+      const cashAmd = method === "cash" ? total : method === "mixed" ? cashDue : 0;
       const cardAmd = total - cashAmd;
       const result = await api.checkoutSale({
         items: cart,
-        paymentMethod: payment,
+        paymentMethod: method,
         cashAmd,
         cardAmd,
-        tenderedAmd: payment === "cash" || payment === "mixed" ? effectiveTenderedAmd(tendered, cashDue) : 0,
+        tenderedAmd: method === "cash" || method === "mixed" ? effectiveTenderedAmd(tendered, cashDue) : 0,
       });
-      setConfirm(result);
       await persistCart([]);
       await refreshCatalog();
       setTenderInput("");
+      setCashPart(0);
+      setPayment("cash");
+      setPayFailed(false);
+      setSuccessNote(
+        `${dt(locale, "pay.successReady")} · ${dt(locale, "status.hdm")} ${result.fiscal.crn} · #${result.fiscal.rseq}`
+      );
+      scanRef.current?.focus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setPayFailed(true);
+      setError(`${dt(locale, "pay.failed")} ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -236,7 +245,7 @@ export function App() {
       const yielded = shouldYieldKeyboard({
         gate,
         tab,
-        modalOpen: Boolean(confirm) || showPinSwitch,
+        modalOpen: showPinSwitch,
         activeElement: document.activeElement as HTMLElement | null,
         eventTarget: e.target as HTMLElement | null,
       });
@@ -249,16 +258,13 @@ export function App() {
         void switchQueue(next);
       } else if (e.key === "Escape") {
         if (showPinSwitch) setShowPinSwitch(false);
-        else if (confirm) setConfirm(null);
         else if (!yielded) void persistCart([]);
-      } else if (e.key === "Enter" && tab === "pos" && !confirm && !showPinSwitch) {
+      } else if (e.key === "Enter" && tab === "pos" && !showPinSwitch) {
         const target = e.target as HTMLElement;
         if (yielded) return;
         if (target?.id === "barcode-input" && query.trim()) return;
         e.preventDefault();
         void checkout();
-      } else if (e.key === "Enter" && confirm) {
-        setConfirm(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -495,7 +501,27 @@ export function App() {
                 }}>{k}</button>
               ))}
             </div>
-            {error && <div className="error">{error}</div>}
+            {successNote && <div className="success-banner">{successNote}</div>}
+            {error && (
+              <div className="pay-fail-banner">
+                <div className="error">{error}</div>
+                {payFailed && cart.length > 0 ? (
+                  <div className="row">
+                    <button className="primary" onClick={() => void checkout()}>{dt(locale, "pay.retry")}</button>
+                    <button
+                      onClick={() => {
+                        setPayment("cash");
+                        setPayFailed(false);
+                        setError(null);
+                        tenderRef.current?.focus();
+                      }}
+                    >
+                      {dt(locale, "pay.switchCash")}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            )}
             <button className="primary" onClick={() => void checkout()}>{dt(locale, "pay.printHdm")}</button>
           </section>
         </div>
@@ -515,29 +541,6 @@ export function App() {
       )}
       {tab === "hardware" && !canShiftAdmin && (
         <div className="view error">{dt(locale, "error.forbidden")}</div>
-      )}
-
-      {confirm && (
-        <div className="modal">
-          <div className="card">
-            <h2>{dt(locale, "pay.confirmTitle")}</h2>
-            <p>{dt(locale, "status.hdm")} {confirm.fiscal.crn} · #{confirm.fiscal.rseq} · {confirm.fiscal.fiscal}</p>
-            <table className="data">
-              <tbody>
-                {confirm.receipt.items.map((item) => (
-                  <tr key={item.id}>
-                    <td>{item.productName}</td>
-                    <td>{item.adgCode}</td>
-                    <td>{item.qty} {item.unit}</td>
-                    <td>{item.lineTotalAmd} ֏</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p>{dt(locale, "pay.total")}: {formatAmdAmount(confirm.receipt.totalAmd)} ֏ · {dt(locale, "pay.tendered")}: {formatAmdAmount(confirm.tenderedAmd)} ֏ · {dt(locale, "pay.changeLive")}: {formatAmdAmount(confirm.changeAmd)} ֏</p>
-            <button className="primary" onClick={() => setConfirm(null)}>{dt(locale, "pay.close")}</button>
-          </div>
-        </div>
       )}
 
       {showPinSwitch && (
@@ -640,13 +643,14 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
   const [form, setForm] = useState(emptyForm);
   const [catalogHits, setCatalogHits] = useState<Array<{ barcode: string; nameHy: string; nameRu: string; unit: string; atgCode: string; defaultQuickTile: boolean }>>([]);
   const [classifierHits, setClassifierHits] = useState<Array<{ code: string; nameHy: string; nameRu: string }>>([]);
+  const [searchAllVerticals, setSearchAllVerticals] = useState(false);
 
-  async function lookupCatalog(value: string) {
+  async function lookupCatalog(value: string, searchAll = searchAllVerticals) {
     if (value.trim().length < 2) {
       setCatalogHits([]);
       return;
     }
-    setCatalogHits(await window.marketpro.searchMasterCatalog(value.trim()));
+    setCatalogHits(await window.marketpro.searchMasterCatalog(value.trim(), searchAll));
   }
 
   return (
@@ -674,6 +678,17 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
             <input type="checkbox" checked={form.isQuickTile} onChange={(e) => setForm({ ...form, isQuickTile: e.target.checked })} /> {dt(locale, "products.quickTile")}
           </label>
           <div className="muted">{dt(locale, "products.autocomplete")}</div>
+          <label>
+            <input
+              type="checkbox"
+              checked={searchAllVerticals}
+              onChange={(e) => {
+                setSearchAllVerticals(e.target.checked);
+                void lookupCatalog(form.nameHy || form.barcodes, e.target.checked);
+              }}
+            />{" "}
+            {dt(locale, "products.searchAllVerticals")}
+          </label>
           <div>
             {catalogHits.map((hit) => (
               <button key={`${hit.barcode}-${hit.nameHy}`} type="button" onClick={() => {
@@ -777,7 +792,18 @@ function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings:
         <label>{dt(locale, "hw.terminalPublicId")}<input readOnly value={form.terminalPublicId} /></label>
         <label>{dt(locale, "hw.scalesPort")}<input value={form.scalesComPort} onChange={(e) => setForm({ ...form, scalesComPort: e.target.value })} /></label>
         <label>{dt(locale, "hw.printerHost")}<input value={form.printerHost} onChange={(e) => setForm({ ...form, printerHost: e.target.value })} /></label>
-        <label><input type="checkbox" checked={form.useExtPOS} onChange={(e) => setForm({ ...form, useExtPOS: e.target.checked })} /> {dt(locale, "hw.useExtPos")}</label>
+        <fieldset className="mode-fieldset">
+          <legend>{dt(locale, "hw.useExtPos")}</legend>
+          <label>
+            <input type="radio" name="useExtPOS" checked={!form.useExtPOS} onChange={() => setForm({ ...form, useExtPOS: false })} />
+            {dt(locale, "hw.useExtPosBuiltin")}
+          </label>
+          <label>
+            <input type="radio" name="useExtPOS" checked={form.useExtPOS} onChange={() => setForm({ ...form, useExtPOS: true })} />
+            {dt(locale, "hw.useExtPosExternal")}
+          </label>
+          <p className="hint">{dt(locale, "hw.useExtPosHelp")}</p>
+        </fieldset>
         <label><input type="checkbox" checked={form.hdmSimulation} onChange={(e) => setForm({ ...form, hdmSimulation: e.target.checked })} /> {dt(locale, "hw.simulation")} ՀԴՄ</label>
         <label><input type="checkbox" checked={form.scalesSimulation} onChange={(e) => setForm({ ...form, scalesSimulation: e.target.checked })} /> {dt(locale, "hw.simulation")} {dt(locale, "status.scales")}</label>
         <label><input type="checkbox" checked={form.printerSimulation} onChange={(e) => setForm({ ...form, printerSimulation: e.target.checked })} /> {dt(locale, "hw.simulation")} {dt(locale, "status.printer")}</label>

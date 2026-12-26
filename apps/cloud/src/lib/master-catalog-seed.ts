@@ -1,4 +1,4 @@
-import { computeEan13CheckDigit } from "@marketpro/shared";
+import { computeEan13CheckDigit, type RetailIndustry } from "@marketpro/shared";
 import type { MasterCatalogItem } from "./types";
 
 function ean(body12: string): string {
@@ -15,7 +15,8 @@ function item(
   atgCode: string,
   categoryHy: string,
   categoryRu: string,
-  defaultQuickTile = false
+  defaultQuickTile = false,
+  industry: RetailIndustry = "grocery"
 ): SeedRow {
   return {
     barcode: n == null ? "" : ean(`4850003${String(n).padStart(5, "0")}`),
@@ -26,6 +27,7 @@ function item(
     category: categoryHy,
     categoryHy,
     categoryRu,
+    industry,
     defaultQuickTile,
   };
 }
@@ -54,6 +56,24 @@ const HOME_HY = "Կենցաղ և մաքրում";
 const HOME_RU = "Быт и уборка";
 const PACK_HY = "Տոպրակներ և փաթեթավորում";
 const PACK_RU = "Пакеты и упаковка";
+const HYGIENE_HY = "Հիգիենա";
+const HYGIENE_RU = "Гигиена";
+const COSMETICS_HY = "Կոսմետիկա";
+const COSMETICS_RU = "Косметика";
+const AUTO_HY = "Ավտոպահեստամասեր";
+const AUTO_RU = "Автозапчасти";
+const BUILD_HY = "Շինանյութ";
+const BUILD_RU = "Стройматериалы";
+const ELEC_HY = "Էլեկտրոնիկա";
+const ELEC_RU = "Электроника";
+const PET_HY = "Կենդանիների ապրանքներ";
+const PET_RU = "Зоотовары";
+const PHARM_HY = "Դեղատուն";
+const PHARM_RU = "Аптека";
+const CLOTH_HY = "Հագուստ և կոշիկ";
+const CLOTH_RU = "Одежда и обувь";
+const STAT_HY = "Գրենական պիտույքներ";
+const STAT_RU = "Канцтовары";
 
 /** Shared MarketPro master catalog — templates only, never copied into a store inventory. */
 export const MASTER_CATALOG_SEED: SeedRow[] = [
@@ -184,20 +204,145 @@ export const MASTER_CATALOG_SEED: SeedRow[] = [
   item(115, "Չրեր", "Сухофрукты", "կգ", "0813", SNACK_HY, SNACK_RU),
   item(116, "Ընկույզ", "Грецкий орех", "կգ", "0802", SNACK_HY, SNACK_RU),
 
-  item(117, "Զուգարանի թուղթ", "Туалетная бумага", "հատ", "4818", HOME_HY, HOME_RU),
-  item(118, "Անձեռոցիկ", "Салфетки", "հատ", "4818", HOME_HY, HOME_RU),
-  item(119, "Լվացքի փոշի", "Стиральный порошок", "հատ", "3402", HOME_HY, HOME_RU),
-  item(120, "Սպասք լվանալու միջոց", "Средство для мытья посуды", "հատ", "3402", HOME_HY, HOME_RU),
-  item(121, "Օճառ", "Мыло", "հատ", "3401", HOME_HY, HOME_RU),
-  item(122, "Շամպուն", "Шампунь", "հատ", "3305", HOME_HY, HOME_RU),
-  item(123, "Ատամի մածուկ", "Зубная паста", "հատ", "3306", HOME_HY, HOME_RU),
-  item(124, "Ավել", "Веник", "հատ", "9603", HOME_HY, HOME_RU),
-  item(125, "Սպունգ", "Губка", "հատ", "3924", HOME_HY, HOME_RU),
-  item(126, "Մաքրող միջոց", "Чистящее средство", "հատ", "3402", HOME_HY, HOME_RU),
+  item(117, "Զուգարանի թուղթ", "Туалетная бумага", "հատ", "4818", HOME_HY, HOME_RU, false, "household"),
+  item(118, "Անձեռոցիկ", "Салфетки", "հատ", "4818", HOME_HY, HOME_RU, false, "household"),
+  item(119, "Լվացքի փոշի", "Стиральный порошок", "հատ", "3402", HOME_HY, HOME_RU, false, "household"),
+  item(120, "Սպասք լվանալու միջոց", "Средство для мытья посуды", "հատ", "3402", HOME_HY, HOME_RU, false, "household"),
+  item(121, "Օճառ", "Мыло", "հատ", "3401", HYGIENE_HY, HYGIENE_RU, false, "cosmetics"),
+  item(122, "Շամպուն", "Шампунь", "հատ", "3305", HYGIENE_HY, HYGIENE_RU, false, "cosmetics"),
+  item(123, "Ատամի մածուկ", "Зубная паста", "հատ", "3306", HYGIENE_HY, HYGIENE_RU, false, "cosmetics"),
+  item(124, "Ավել", "Веник", "հատ", "9603", HOME_HY, HOME_RU, false, "household"),
+  item(125, "Սպունգ", "Губка", "հատ", "3924", HOME_HY, HOME_RU, false, "household"),
+  item(126, "Մաքրող միջոց", "Чистящее средство", "հատ", "3402", HOME_HY, HOME_RU, false, "household"),
 
-  item(null, "Տոպրակ", "Пакет", "հատ", "3923", PACK_HY, PACK_RU, true),
-  item(127, "Ցելոֆանե տոպրակ", "Пакет полиэтиленовый", "հատ", "3923", PACK_HY, PACK_RU, true),
-  item(128, "Թղթե տոպրակ", "Пакет бумажный", "հատ", "4819", PACK_HY, PACK_RU),
-  item(129, "Աղբի տոպրակ", "Мусорный пакет", "հատ", "3923", PACK_HY, PACK_RU),
-  item(130, "Սննդի թաղանթ", "Пищевая пленка", "հատ", "3920", PACK_HY, PACK_RU),
+  item(null, "Տոպրակ", "Пакет", "հատ", "3923", PACK_HY, PACK_RU, true, "household"),
+  item(127, "Ցելոֆանե տոպրակ", "Пакет полиэтиленовый", "հատ", "3923", PACK_HY, PACK_RU, true, "household"),
+  item(128, "Թղթե տոպրակ", "Пакет бумажный", "հատ", "4819", PACK_HY, PACK_RU, false, "household"),
+  item(129, "Աղբի տոպրակ", "Мусорный пакет", "հատ", "3923", PACK_HY, PACK_RU, false, "household"),
+  item(130, "Սննդի թաղանթ", "Пищевая пленка", "հատ", "3920", PACK_HY, PACK_RU, false, "household"),
+
+  // Household & home goods
+  item(131, "Հատակի մաքրիչ", "Швабра", "հատ", "9603", HOME_HY, HOME_RU, false, "household"),
+  item(132, "Դույլ", "Ведро", "հատ", "3924", HOME_HY, HOME_RU, false, "household"),
+  item(133, "Ալյումինե փայլաթիթեղ", "Фольга алюминиевая", "հատ", "7607", HOME_HY, HOME_RU, false, "household"),
+  item(134, "Էլեկտրական լամպ LED", "Лампа LED", "հատ", "8539", HOME_HY, HOME_RU, false, "household"),
+  item(135, "Մարտկոց AA", "Батарейка AA", "հատ", "8506", HOME_HY, HOME_RU, false, "household"),
+  item(136, "Մարտկոց AAA", "Батарейка AAA", "հատ", "8506", HOME_HY, HOME_RU, false, "household"),
+  item(137, "Խոհանոցային դանակ", "Нож кухонный", "հատ", "8211", HOME_HY, HOME_RU, false, "household"),
+  item(138, "Կաթսա", "Кастрюля", "հատ", "7323", HOME_HY, HOME_RU, false, "household"),
+  item(139, "Թավա", "Сковорода", "հատ", "7323", HOME_HY, HOME_RU, false, "household"),
+  item(140, "Ափսե", "Тарелка", "հատ", "6911", HOME_HY, HOME_RU, false, "household"),
+  item(141, "Բաժակ", "Стакан", "հատ", "7013", HOME_HY, HOME_RU, false, "household"),
+  item(142, "Լվացքի գել", "Гель для стирки", "հատ", "3402", HOME_HY, HOME_RU, false, "household"),
+  item(143, "Ապակի մաքրող միջոց", "Средство для стекол", "հատ", "3402", HOME_HY, HOME_RU, false, "household"),
+  item(144, "Զուգարանի մաքրիչ", "Средство для унитаза", "հատ", "3402", HOME_HY, HOME_RU, false, "household"),
+  item(145, "Խոհանոցային սրբիչ", "Полотенце кухонное", "հատ", "6302", HOME_HY, HOME_RU, false, "household"),
+
+  // Cosmetics & hygiene
+  item(146, "Դեմքի կրեմ", "Крем для лица", "հատ", "3304", COSMETICS_HY, COSMETICS_RU, false, "cosmetics"),
+  item(147, "Ձեռքի կրեմ", "Крем для рук", "հատ", "3304", COSMETICS_HY, COSMETICS_RU, false, "cosmetics"),
+  item(148, "Օծանելիք", "Духи", "հատ", "3303", COSMETICS_HY, COSMETICS_RU, false, "cosmetics"),
+  item(149, "Դեզոդորանտ", "Дезодорант", "հատ", "3307", COSMETICS_HY, COSMETICS_RU, false, "cosmetics"),
+  item(150, "Սափրվելու փրփուր", "Пена для бритья", "հատ", "3307", COSMETICS_HY, COSMETICS_RU, false, "cosmetics"),
+  item(151, "Բամբակյա սկավառակ", "Ватные диски", "հատ", "5601", HYGIENE_HY, HYGIENE_RU, false, "cosmetics"),
+  item(152, "Խոնավ անձեռոցիկ", "Влажные салфетки", "հատ", "3401", HYGIENE_HY, HYGIENE_RU, false, "cosmetics"),
+  item(153, "Մազի ներկ", "Краска для волос", "հատ", "3305", COSMETICS_HY, COSMETICS_RU, false, "cosmetics"),
+  item(154, "Շրթներկ", "Помада", "հատ", "3304", COSMETICS_HY, COSMETICS_RU, false, "cosmetics"),
+  item(155, "Ատամի խոզանակ", "Зубная щетка", "հատ", "9603", HYGIENE_HY, HYGIENE_RU, false, "cosmetics"),
+
+  // Auto parts
+  item(156, "Շարժիչի յուղ 5W-30 4լ", "Моторное масло 5W-30 4 л", "հատ", "2710", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(157, "Շարժիչի յուղ 10W-40 4լ", "Моторное масло 10W-40 4 л", "հատ", "2710", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(158, "Յուղի ֆիլտր", "Масляный фильтр", "հատ", "8421", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(159, "Օդի ֆիլտր", "Воздушный фильтр", "հատ", "8421", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(160, "Սրահի ֆիլտր", "Салонный фильтр", "հատ", "8421", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(161, "Արգելակման կոճղակներ", "Тормозные колодки", "հատ", "8708", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(162, "Կայծային մոմ", "Свеча зажигания", "հատ", "8511", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(163, "Ապակեմաքրիչի խոզանակ", "Щетка стеклоочистителя", "հատ", "8512", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(164, "Հակասառիչ", "Антифриз", "հատ", "3820", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(165, "Ապակելվացման հեղուկ", "Жидкость стеклоомывателя", "հատ", "3402", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(166, "Ավտոմարտկոց 60Ա/ժ", "Автомобильный аккумулятор 60 А·ч", "հատ", "8507", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(167, "Ավտոդող 195/65 R15", "Автошина 195/65 R15", "հատ", "4011", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(168, "Արգելակման հեղուկ", "Тормозная жидкость", "հատ", "3819", AUTO_HY, AUTO_RU, false, "auto_parts"),
+  item(169, "Շարժիչի գոտի", "Ремень двигателя", "հատ", "4010", AUTO_HY, AUTO_RU, false, "auto_parts"),
+
+  // Building materials
+  item(170, "Ցեմենտ M400 50 կգ", "Цемент M400 50 кг", "հատ", "2523", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(171, "Գիպս", "Гипс", "կգ", "2520", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(172, "Ծեփամածիկ", "Шпаклевка", "հատ", "3214", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(173, "Կերամիկական սալիկ", "Плитка керамическая", "մ", "6907", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(174, "Սալիկի սոսինձ", "Клей для плитки", "հատ", "3214", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(175, "Ներքին ներկ սպիտակ", "Краска интерьерная белая", "հատ", "3209", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(176, "Արտաքին ներկ", "Краска фасадная", "հատ", "3209", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(177, "Նախաներկ", "Грунтовка", "հատ", "3208", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(178, "Պտուտակ 4x40", "Саморез 4x40", "հատ", "7318", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(179, "Մեխ", "Гвозди", "կգ", "7317", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(180, "Պլաստիկ խողովակ 20 մմ", "Труба пластиковая 20 мм", "մ", "3917", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(181, "Էլեկտրական մալուխ 3x2.5", "Кабель электрический 3x2.5", "մ", "8544", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(182, "Անջատիչ", "Выключатель", "հատ", "8536", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(183, "Վարդակ", "Розетка", "հատ", "8536", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(184, "Սիլիկոնե հերմետիկ", "Герметик силиконовый", "հատ", "3214", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(185, "Մուրճ", "Молоток", "հատ", "8205", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(186, "Պտուտակահան", "Отвертка", "հատ", "8205", BUILD_HY, BUILD_RU, false, "building_materials"),
+  item(187, "Շինարարական փրփուր", "Пена монтажная", "հատ", "3214", BUILD_HY, BUILD_RU, false, "building_materials"),
+
+  // Electronics
+  item(188, "USB-C մալուխ", "Кабель USB-C", "հատ", "8544", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(189, "Lightning մալուխ", "Кабель Lightning", "հատ", "8544", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(190, "Հեռախոսի լիցքավորիչ", "Зарядное устройство", "հատ", "8504", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(191, "Power Bank 10000 mAh", "Power Bank 10000 mAh", "հատ", "8507", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(192, "Ականջակալ", "Наушники", "հատ", "8518", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(193, "Ֆլեշ կրիչ 32 ԳԲ", "Флеш-накопитель 32 ГБ", "հատ", "8523", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(194, "Ստեղնաշար", "Клавиатура", "հատ", "8471", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(195, "Մկնիկ", "Мышь компьютерная", "հատ", "8471", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(196, "HDMI մալուխ", "Кабель HDMI", "հատ", "8544", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(197, "Երկարացման լար", "Удлинитель", "հատ", "8544", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(198, "Wi-Fi երթուղիչ", "Wi-Fi роутер", "հատ", "8517", ELEC_HY, ELEC_RU, false, "electronics"),
+  item(199, "Հիշողության քարտ 64 ԳԲ", "Карта памяти 64 ГБ", "հատ", "8523", ELEC_HY, ELEC_RU, false, "electronics"),
+
+  // Pet shop
+  item(200, "Շան չոր կեր", "Сухой корм для собак", "հատ", "2309", PET_HY, PET_RU, false, "pet_shop"),
+  item(201, "Շան խոնավ կեր", "Влажный корм для собак", "հատ", "2309", PET_HY, PET_RU, false, "pet_shop"),
+  item(202, "Կատվի չոր կեր", "Сухой корм для кошек", "հատ", "2309", PET_HY, PET_RU, false, "pet_shop"),
+  item(203, "Կատվի խոնավ կեր", "Влажный корм для кошек", "հատ", "2309", PET_HY, PET_RU, false, "pet_shop"),
+  item(204, "Կատվի լցանյութ", "Наполнитель для кошачьего туалета", "հատ", "2508", PET_HY, PET_RU, false, "pet_shop"),
+  item(205, "Շան հյուրասիրություն", "Лакомство для собак", "հատ", "2309", PET_HY, PET_RU, false, "pet_shop"),
+  item(206, "Կենդանու աման", "Миска для животных", "հատ", "3924", PET_HY, PET_RU, false, "pet_shop"),
+  item(207, "Վզկապ", "Ошейник", "հատ", "4201", PET_HY, PET_RU, false, "pet_shop"),
+  item(208, "Կապիչ", "Поводок", "հատ", "4201", PET_HY, PET_RU, false, "pet_shop"),
+  item(209, "Կենդանու շամպուն", "Шампунь для животных", "հատ", "3307", PET_HY, PET_RU, false, "pet_shop"),
+
+  // Pharmacy
+  item(210, "Վիրակապ", "Бинт", "հատ", "3005", PHARM_HY, PHARM_RU, false, "pharmacy"),
+  item(211, "Հականեխիչ", "Антисептик", "հատ", "3808", PHARM_HY, PHARM_RU, false, "pharmacy"),
+  item(212, "Վիտամին C", "Витамин C", "հատ", "2936", PHARM_HY, PHARM_RU, false, "pharmacy"),
+  item(213, "Ջերմաչափ", "Термометр", "հատ", "9025", PHARM_HY, PHARM_RU, false, "pharmacy"),
+  item(214, "Բժշկական դիմակ", "Маска медицинская", "հատ", "6307", PHARM_HY, PHARM_RU, false, "pharmacy"),
+  item(215, "Բամբակ", "Вата", "հատ", "5601", PHARM_HY, PHARM_RU, false, "pharmacy"),
+  item(216, "Սպեղանի", "Пластырь", "հատ", "3005", PHARM_HY, PHARM_RU, false, "pharmacy"),
+  item(217, "Ֆիզիոլոգիական լուծույթ", "Физраствор", "հատ", "3004", PHARM_HY, PHARM_RU, false, "pharmacy"),
+  item(218, "Յոդ", "Йод", "հատ", "3004", PHARM_HY, PHARM_RU, false, "pharmacy"),
+  item(219, "Ձեռնոց բժշկական", "Перчатки медицинские", "հատ", "4015", PHARM_HY, PHARM_RU, false, "pharmacy"),
+
+  // Clothing
+  item(220, "Տղամարդու շապիկ", "Футболка мужская", "հատ", "6109", CLOTH_HY, CLOTH_RU, false, "clothing"),
+  item(221, "Կանացի շապիկ", "Футболка женская", "հատ", "6109", CLOTH_HY, CLOTH_RU, false, "clothing"),
+  item(222, "Ջինսե տաբատ", "Джинсы", "հատ", "6203", CLOTH_HY, CLOTH_RU, false, "clothing"),
+  item(223, "Սպորտային կոշիկ", "Кроссовки", "հատ", "6404", CLOTH_HY, CLOTH_RU, false, "clothing"),
+  item(224, "Գուլպա", "Носки", "հատ", "6115", CLOTH_HY, CLOTH_RU, false, "clothing"),
+  item(225, "Գլխարկ", "Шапка", "հատ", "6505", CLOTH_HY, CLOTH_RU, false, "clothing"),
+  item(226, "Բաճկոն", "Куртка", "հատ", "6201", CLOTH_HY, CLOTH_RU, false, "clothing"),
+  item(227, "Սվիտեր", "Свитер", "հատ", "6110", CLOTH_HY, CLOTH_RU, false, "clothing"),
+
+  // Stationery
+  item(228, "Տետր", "Тетрадь", "հատ", "4820", STAT_HY, STAT_RU, false, "stationery"),
+  item(229, "Գրիչ կապույտ", "Ручка шариковая синяя", "հատ", "9608", STAT_HY, STAT_RU, false, "stationery"),
+  item(230, "Մատիտ", "Карандаш", "հատ", "9609", STAT_HY, STAT_RU, false, "stationery"),
+  item(231, "Ռետին", "Ластик", "հատ", "4016", STAT_HY, STAT_RU, false, "stationery"),
+  item(232, "Սոսինձ-մատիտ", "Клей-карандаш", "հատ", "3506", STAT_HY, STAT_RU, false, "stationery"),
+  item(233, "Մկրատ", "Ножницы", "հատ", "8213", STAT_HY, STAT_RU, false, "stationery"),
+  item(234, "A4 թուղթ", "Бумага A4", "հատ", "4802", STAT_HY, STAT_RU, false, "stationery"),
+  item(235, "Ծրար", "Конверт", "հատ", "4817", STAT_HY, STAT_RU, false, "stationery"),
+  item(236, "Ֆայլ", "Файл", "հատ", "3926", STAT_HY, STAT_RU, false, "stationery"),
+  item(237, "Մարկեր", "Маркер", "հատ", "9608", STAT_HY, STAT_RU, false, "stationery"),
 ];

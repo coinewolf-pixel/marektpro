@@ -155,6 +155,8 @@ h1 { font-size: clamp(34px, 5vw, 58px); line-height: 1.05; margin: 10px 0 16px; 
 .receipt-preview { background: #fff; border: 1px dashed #b9aa93; padding: 14px; font-family: ui-monospace, monospace; font-size: 13px; }
 .banner { padding: 12px 14px; border-radius: 12px; background: #efe4d2; margin-bottom: 14px; }
 .banner.warn { background: #f3d6c8; }
+.pay-fail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.pay-fail-actions .btn { min-width: 160px; }
 .muted { color: var(--ink-soft); }
 .error { color: var(--danger); }
 .hidden { display: none; }

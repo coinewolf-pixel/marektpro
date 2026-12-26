@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS master_catalog (
   atg_code TEXT NOT NULL,
   category_hy TEXT NOT NULL DEFAULT '',
   category_ru TEXT NOT NULL DEFAULT '',
+  industry TEXT NOT NULL DEFAULT 'grocery',
   default_quick_tile INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );

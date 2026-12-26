@@ -54,6 +54,7 @@ export default function PosPage() {
   const [cashPart, setCashPart] = useState(0);
   const [payMethod, setPayMethod] = useState<"cash" | "card" | "idram" | "mixed">("cash");
   const [message, setMessage] = useState("");
+  const [payFailed, setPayFailed] = useState(false);
   const [branchId, setBranchId] = useState("all");
 
   useEffect(() => {
@@ -197,6 +198,7 @@ export default function PosPage() {
       return;
     }
     setPayMethod(method);
+    setPayFailed(false);
     const due = cashDueForPayment(method, total, cashPart);
     const live = calculateCashTender(due, tenderedAmd);
     if ((method === "cash" || method === "mixed") && live.status === "short") {
@@ -206,33 +208,41 @@ export default function PosPage() {
     const split = fiscalPaymentSplit(method, total, cashPart);
     const tendered = method === "cash" || method === "mixed" ? effectiveTenderedAmd(tenderedAmd, due) : 0;
     const settled = calculateCashTender(due, tendered);
-    await refreshPreview(split.cashAmd, split.cardAmd, split.idramAmd);
-    const res = await fetch("/api/pos", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        action: "sale",
-        lines,
-        cashAmd: split.cashAmd,
-        cardAmd: split.cardAmd,
-        idramAmd: split.idramAmd,
-        branchId,
-      }),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      setMessage(data.error || t("pos.blocked"));
-      return;
+    try {
+      await refreshPreview(split.cashAmd, split.cardAmd, split.idramAmd);
+      const res = await fetch("/api/pos", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "sale",
+          lines,
+          cashAmd: split.cashAmd,
+          cardAmd: split.cardAmd,
+          idramAmd: split.idramAmd,
+          branchId,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setPayFailed(true);
+        setMessage(`${t("pos.payFailed")} ${data.error || t("pos.blocked")}`);
+        return;
+      }
+      setLines([]);
+      setTenderInput("");
+      setCashPart(0);
+      setPayMethod("cash");
+      setPayFailed(false);
+      setMessage(
+        `${t("pos.paid")} · ${t("pos.tendered")}: ${formatAmdAmount(tendered)} ${t("common.amd")} · ${t("pos.changeLive")}: ${formatAmdAmount(settled.changeAmd)} ${t("common.amd")}`
+      );
+      await persistQueue(slot, []);
+      await load();
+      inputRef.current?.focus();
+    } catch (error) {
+      setPayFailed(true);
+      setMessage(`${t("pos.payFailed")} ${error instanceof Error ? error.message : t("pos.blocked")}`);
     }
-    setLines([]);
-    setTenderInput("");
-    setCashPart(0);
-    setPayMethod("cash");
-    setMessage(
-      `${t("pos.paid")} · ${t("pos.tendered")}: ${formatAmdAmount(tendered)} ${t("common.amd")} · ${t("pos.changeLive")}: ${formatAmdAmount(settled.changeAmd)} ${t("common.amd")}`
-    );
-    await persistQueue(slot, []);
-    await load();
   }
 
   async function openShift() {
@@ -255,7 +265,7 @@ export default function PosPage() {
       <h1 style={{ fontSize: 32 }}>{t("app.pos")}</h1>
       <BranchFilter value={branchId} onChange={setBranchId} allowAll={false} />
       <p className="muted">{t("pos.hotkeys")}</p>
-      {message ? <p className="banner">{message}</p> : null}
+      {message && !payFailed ? <p className="banner">{message}</p> : null}
       {!shiftOpen ? (
         <button className="btn btn-primary" type="button" onClick={() => void openShift()}>
           {t("pos.openShift")}
@@ -484,7 +494,26 @@ export default function PosPage() {
               {formatAmdAmount(tender.status === "short" ? tender.remainingAmd : tender.changeAmd)} {t("common.amd")}
             </div>
           </div>
-          {message ? <p className="banner">{message}</p> : null}
+          {message ? <p className={payFailed ? "banner warn" : "banner"}>{message}</p> : null}
+          {payFailed && lines.length > 0 ? (
+            <div className="pay-fail-actions">
+              <button className="btn btn-primary" type="button" onClick={() => void pay(payMethod)}>
+                {t("pos.retryPay")}
+              </button>
+              <button
+                className="btn btn-navy"
+                type="button"
+                onClick={() => {
+                  setPayMethod("cash");
+                  setPayFailed(false);
+                  setMessage("");
+                  tenderRef.current?.focus();
+                }}
+              >
+                {t("pos.switchCash")}
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

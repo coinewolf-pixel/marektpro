@@ -68,6 +68,19 @@ export function parseWeightBarcode(barcode: string): ParsedWeightBarcode | null 
   };
 }
 
+/**
+ * Barcodes eligible for anonymous Master Catalog crowd-enrichment.
+ * Accepts EAN-8 / UPC / EAN-13 / GTIN-14 and other numeric codes of 6–14 digits.
+ * Internal scale labels (EAN-13 prefixes 20–29) are excluded.
+ */
+export function isCrowdCatalogBarcode(barcode: string): boolean {
+  const clean = barcode.trim();
+  if (!/^\d{6,14}$/.test(clean)) return false;
+  if (parseWeightBarcode(clean)) return false;
+  if (clean.length === 13 && !verifyEan13CheckDigit(clean)) return false;
+  return true;
+}
+
 export interface MultiBarcodeProduct {
   id: string;
   barcodes: string[];
