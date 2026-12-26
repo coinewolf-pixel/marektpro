@@ -1,0 +1,22 @@
+import type { CartLine } from "./types.js";
+
+/** Cart is cleared only after a real ՀԴՄ-confirmed sale. Failures keep every line. */
+export function cartAfterFiscalCheckout(cart: CartLine[], outcome: "confirmed" | "failed"): CartLine[] {
+  return outcome === "confirmed" ? [] : cart.map((line) => ({ ...line }));
+}
+
+/** Drop a leftover paid banner as soon as the next customer’s cart starts. */
+export function successBannerAfterCartChange(banner: string | null, nextCart: CartLine[]): string | null {
+  return nextCart.length > 0 ? null : banner;
+}
+
+export function localizeCheckoutError(message: string, copy: {
+  hdmNotConfigured: string;
+  hdmMissingFiscal: string;
+  failedPrefix: string;
+}): string {
+  if (message.includes("HDM_NOT_CONFIGURED")) return copy.hdmNotConfigured;
+  if (message.includes("HDM_MISSING_FISCAL")) return copy.hdmMissingFiscal;
+  const cleaned = message.replace(/^Error invoking remote method '[^']+':\s*/i, "").replace(/^Error:\s*/i, "");
+  return `${copy.failedPrefix} ${cleaned}`.trim();
+}

@@ -17,6 +17,7 @@ import {
 import { HidKeyboardWedgeScanner } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
 import { shouldYieldKeyboard } from "../shared/focus-guard";
+import { cartAfterFiscalCheckout, localizeCheckoutError, successBannerAfterCartChange } from "../shared/pos-checkout";
 import { visiblePosTabs } from "../shared/session-state";
 import type {
   CartLine,
@@ -128,6 +129,7 @@ export function App() {
   const persistCart = useCallback(
     async (next: CartLine[], nextSlot = slot) => {
       setCart(next);
+      setSuccessNote((banner) => successBannerAfterCartChange(banner, next));
       await api.saveQueue(nextSlot, next);
       setQueues(await api.listQueues());
     },
@@ -204,7 +206,9 @@ export function App() {
     await api.saveQueue(slot, cart);
     const loaded = (await api.listQueues()).find((q) => q.slot === nextSlot);
     setSlot(nextSlot);
-    setCart(loaded?.items ?? []);
+    const nextCart = loaded?.items ?? [];
+    setCart(nextCart);
+    setSuccessNote((banner) => successBannerAfterCartChange(banner, nextCart));
     setQueues(await api.listQueues());
   };
 
@@ -226,7 +230,10 @@ export function App() {
         cardAmd,
         tenderedAmd: method === "cash" || method === "mixed" ? effectiveTenderedAmd(tendered, cashDue) : 0,
       });
-      await persistCart([]);
+      if (!result.fiscal?.rseq || !result.fiscal.crn || !result.fiscal.fiscal) {
+        throw new Error("HDM_MISSING_FISCAL");
+      }
+      await persistCart(cartAfterFiscalCheckout(cart, "confirmed"));
       await refreshCatalog();
       setTenderInput("");
       setCashPart(0);
@@ -237,8 +244,16 @@ export function App() {
       );
       scanRef.current?.focus();
     } catch (err) {
+      setCart(cartAfterFiscalCheckout(cart, "failed"));
       setPayFailed(true);
-      setError(`${dt(locale, "pay.failed")} ${err instanceof Error ? err.message : String(err)}`);
+      setSuccessNote(null);
+      setError(
+        localizeCheckoutError(err instanceof Error ? err.message : String(err), {
+          hdmNotConfigured: dt(locale, "error.hdmNotConfigured"),
+          hdmMissingFiscal: dt(locale, "error.hdmMissingFiscal"),
+          failedPrefix: dt(locale, "pay.failed"),
+        })
+      );
     }
   };
 
@@ -326,7 +341,7 @@ export function App() {
         </div>
         <span className="chip"><i className={`dot ${hw?.scanner === "ready" ? "ok" : ""}`} />{dt(locale, "status.scanner")}</span>
         <span className="chip"><i className={`dot ${hw?.scales === "ready" ? "ok" : hw?.scales === "simulation" ? "sim" : ""}`} />{dt(locale, "status.scales")}</span>
-        <span className="chip"><i className={`dot ${hw?.hdm === "ready" ? "ok" : hw?.hdm === "simulation" ? "sim" : ""}`} />{dt(locale, "status.hdm")}</span>
+        <span className="chip"><i className={`dot ${hw?.hdm === "ready" ? "ok" : ""}`} />{dt(locale, "status.hdm")}</span>
         <span className="chip"><i className={`dot ${hw?.printer === "ready" ? "ok" : hw?.printer === "simulation" ? "sim" : ""}`} />{dt(locale, "status.printer")}</span>
         <span className="chip">
           <i className={`dot ${sync?.online ? "ok" : ""}`} />
@@ -918,7 +933,6 @@ function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings:
           </label>
           <p className="hint">{dt(locale, "hw.useExtPosHelp")}</p>
         </fieldset>
-        <label><input type="checkbox" checked={form.hdmSimulation} onChange={(e) => setForm({ ...form, hdmSimulation: e.target.checked })} /> {dt(locale, "hw.simulation")} ՀԴՄ</label>
         <label><input type="checkbox" checked={form.scalesSimulation} onChange={(e) => setForm({ ...form, scalesSimulation: e.target.checked })} /> {dt(locale, "hw.simulation")} {dt(locale, "status.scales")}</label>
         <label><input type="checkbox" checked={form.printerSimulation} onChange={(e) => setForm({ ...form, printerSimulation: e.target.checked })} /> {dt(locale, "hw.simulation")} {dt(locale, "status.printer")}</label>
       </div>
