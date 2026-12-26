@@ -130,6 +130,15 @@ export function ActivateScreen({
             <button className="primary" type="submit" disabled={busy}>
               {dt(locale, "auth.submit")}
             </button>
+            <p className="muted">{dt(locale, "auth.sameAccount")}</p>
+            <div className="auth-links">
+              <button className="ghost" type="button" onClick={() => void api.openCloudPage("forgot", cloudUrl)}>
+                {dt(locale, "auth.forgot")}
+              </button>
+              <button className="ghost" type="button" onClick={() => void api.openCloudPage("register", cloudUrl)}>
+                {dt(locale, "auth.register")}
+              </button>
+            </div>
           </form>
         ) : (
           <div className="auth-form">

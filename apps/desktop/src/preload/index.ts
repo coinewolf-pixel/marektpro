@@ -16,6 +16,7 @@ const bridge: MarketProBridge = {
   unbindAccount: () => ipcRenderer.invoke("session:unbind"),
   activateAccount: (input) => ipcRenderer.invoke("session:activate", input),
   bindChoice: (input) => ipcRenderer.invoke("session:bindChoice", input),
+  openCloudPage: (page, cloudUrl) => ipcRenderer.invoke("app:openCloudPage", page, cloudUrl),
   listProducts: () => ipcRenderer.invoke("products:list"),
   searchProducts: (query) => ipcRenderer.invoke("products:search", query),
   scanBarcode: (barcode) => ipcRenderer.invoke("products:scan", barcode),

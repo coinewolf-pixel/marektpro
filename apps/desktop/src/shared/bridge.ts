@@ -33,6 +33,7 @@ export interface MarketProBridge {
     terminalId?: string;
   }): Promise<SessionState & { users: UserRecord[]; login?: DesktopLoginResult; needsChoice?: boolean }>;
   bindChoice(input: { branchId: string; terminalId?: string }): Promise<SessionState & { users: UserRecord[] }>;
+  openCloudPage(page: "forgot" | "register", cloudUrl?: string): Promise<void>;
   listProducts(): Promise<ProductRecord[]>;
   searchProducts(query: string): Promise<ProductRecord[]>;
   scanBarcode(barcode: string): Promise<{ product: ProductRecord; qty: number; isWeight: boolean } | null>;

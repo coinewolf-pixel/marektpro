@@ -121,6 +121,9 @@ export default function LoginPage() {
           <button className="btn btn-primary" type="submit">
             {t("auth.submitLogin")}
           </button>
+          <p style={{ marginTop: 8 }}>
+            <Link href="/forgot">{t("auth.forgotLink")}</Link>
+          </p>
         </form>
 
         <a className="btn btn-ghost" href="/api/auth/google" style={{ marginTop: 8 }}>

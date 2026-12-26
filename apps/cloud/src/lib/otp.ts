@@ -49,6 +49,7 @@ export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promi
   const email = emailOrThrow(emailRaw);
   rateLimit(`otp-send:${email}:${purpose}`, OTP_SEND_MAX, OTP_TTL_MS);
   rateLimitClear(`otp-verify:${email}:${purpose}`);
+  let skipMail = false;
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   await mutateDb((db) => {
     if (purpose === "login" && !db.users.some((user) => user.email === email)) {
@@ -56,6 +57,11 @@ export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promi
     }
     if (purpose === "verify_email" && db.users.some((user) => user.email === email)) {
       throw new DomainError("email_taken", 409);
+    }
+    if (purpose === "recovery" && !db.users.some((user) => user.email === email)) {
+      // не раскрываем, есть ли такая почта, и не шлём письма посторонним адресам
+      skipMail = true;
+      return;
     }
     const consumedAt = nowIso();
     for (const row of db.emailOtps) {
@@ -73,6 +79,7 @@ export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promi
       createdAt: nowIso(),
     });
   });
+  if (skipMail) return { ok: true };
   lastTestCode = { email, code, purpose };
   const message = renderOtpEmail(code);
   await sendMail({
