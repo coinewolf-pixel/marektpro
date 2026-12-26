@@ -10,6 +10,9 @@ export interface SyncPushResponse {
 export interface SyncPullResponse {
   products?: Array<Partial<ProductRecord> & { id: string }>;
   serverTime?: string;
+  store?: { id?: string; publicId?: string };
+  branch?: { id?: string; publicId?: string };
+  terminal?: { id?: string; publicId?: string; bindToken?: string };
 }
 
 export interface SyncWorkerOptions {
@@ -95,8 +98,9 @@ export class SyncWorker {
         this.scheduleBackoff(1);
         return;
       }
-      await this.pushPending(settings);
-      await this.pullCatalog(settings);
+      const bound = await this.bindSeat(settings);
+      await this.pushPending(bound);
+      await this.pullCatalog(bound);
       this.options.db.saveSettings({ lastSyncAt: new Date(this.now()).toISOString() });
       this.lastError = null;
       this.nextAttemptAt = 0;
@@ -111,6 +115,43 @@ export class SyncWorker {
 
   private scheduleBackoff(attempts: number): void {
     this.nextAttemptAt = this.now() + computeBackoffMs(attempts);
+  }
+
+  private async bindSeat(settings: DesktopSettings): Promise<DesktopSettings> {
+    if (!settings.cloudUrl || !settings.apiToken || !settings.deviceId || !settings.branchId) {
+      return settings;
+    }
+    const res = await this.fetchImpl(`${trimSlash(settings.cloudUrl)}/api/sync/bind`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...authHeaders(settings),
+      },
+      body: JSON.stringify({
+        deviceId: settings.deviceId,
+        branchId: settings.branchId,
+        terminalId: settings.terminalId || undefined,
+        terminalToken: settings.terminalToken || undefined,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { messageHy?: string; messageRu?: string; error?: string };
+      const locale = settings.locale === "ru" ? "ru" : "hy";
+      throw new Error((locale === "ru" ? body.messageRu : body.messageHy) || body.error || `sync bind HTTP ${res.status}`);
+    }
+    const body = (await res.json()) as {
+      store?: { id?: string; publicId?: string };
+      terminal?: { id?: string; publicId?: string; bindToken?: string; branchId?: string };
+    };
+    return this.options.db.saveSettings({
+      storeId: body.store?.id ?? settings.storeId,
+      storePublicId: body.store?.publicId ?? settings.storePublicId,
+      terminalId: body.terminal?.id ?? settings.terminalId,
+      terminalPublicId: body.terminal?.publicId ?? settings.terminalPublicId,
+      terminalToken: body.terminal?.bindToken ?? settings.terminalToken,
+      branchId: body.terminal?.branchId ?? settings.branchId,
+    });
   }
 
   private async probe(settings: DesktopSettings): Promise<boolean> {
@@ -166,7 +207,13 @@ export class SyncWorker {
           "content-type": "application/json",
           ...authHeaders(settings),
         },
-        body: JSON.stringify({ events }),
+        body: JSON.stringify({
+          events,
+          deviceId: settings.deviceId,
+          branchId: settings.branchId,
+          storePublicId: settings.storePublicId,
+          terminalPublicId: settings.terminalPublicId,
+        }),
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) {
@@ -190,8 +237,12 @@ export class SyncWorker {
   }
 
   private async pullCatalog(settings: DesktopSettings): Promise<void> {
-    const since = settings.lastSyncAt ? `?since=${encodeURIComponent(settings.lastSyncAt)}` : "";
-    const res = await this.fetchImpl(`${trimSlash(settings.cloudUrl)}/api/sync/pull${since}`, {
+    const params = new URLSearchParams();
+    if (settings.lastSyncAt) params.set("since", settings.lastSyncAt);
+    if (settings.deviceId) params.set("deviceId", settings.deviceId);
+    if (settings.branchId) params.set("branchId", settings.branchId);
+    const query = params.toString() ? `?${params.toString()}` : "";
+    const res = await this.fetchImpl(`${trimSlash(settings.cloudUrl)}/api/sync/pull${query}`, {
       method: "GET",
       headers: authHeaders(settings),
       signal: AbortSignal.timeout(10_000),

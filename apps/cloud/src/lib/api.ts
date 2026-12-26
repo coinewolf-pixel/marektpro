@@ -6,7 +6,19 @@ export async function readJson<T>(request: Request): Promise<T> {
 }
 
 export function handleDomain(error: unknown): Response {
-  if (error instanceof DomainError) return jsonError(error.message, error.status);
+  if (error instanceof DomainError) {
+    return new Response(
+      JSON.stringify({
+        error: error.message,
+        messageHy: error.messageHy,
+        messageRu: error.messageRu,
+      }),
+      {
+        status: error.status,
+        headers: { "content-type": "application/json" },
+      }
+    );
+  }
   const message = error instanceof Error ? error.message : "error";
   return jsonError(message, 500);
 }
@@ -16,4 +28,8 @@ export function ok(data: unknown, status = 200): Response {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+export function branchParam(request: Request): string | null {
+  return new URL(request.url).searchParams.get("branchId");
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
+import { BranchFilter, branchQuery, readStoredBranch } from "@/components/BranchFilter";
 
 interface Dash {
   sales: number;
@@ -11,23 +12,35 @@ interface Dash {
   shift: { id: string } | null;
   lowStock: Array<{ id: string; nameHy: string; nameRu: string; stockQty: number }>;
   lastSyncAt: string | null;
+  store?: { publicId: string; name: string } | null;
 }
 
 export default function DashboardPage() {
   const { t, locale } = useLocale();
   const [data, setData] = useState<Dash | null>(null);
+  const [branchId, setBranchId] = useState("all");
 
   useEffect(() => {
-    void fetch("/api/dashboard")
+    setBranchId(readStoredBranch());
+  }, []);
+
+  useEffect(() => {
+    void fetch(`/api/dashboard${branchQuery(branchId)}`)
       .then((r) => r.json())
       .then(setData);
-  }, []);
+  }, [branchId]);
 
   if (!data) return <p>{t("common.loading")}</p>;
 
   return (
     <div>
       <h1 style={{ fontSize: 32 }}>{t("app.dashboard")}</h1>
+      {data.store?.publicId ? (
+        <p className="muted">
+          {t("ids.store")}: <span className="id-chip">{data.store.publicId}</span>
+        </p>
+      ) : null}
+      <BranchFilter value={branchId} onChange={setBranchId} />
       <div className="stats">
         <div className="stat">
           {t("dash.todaySales")}

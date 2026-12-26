@@ -2,11 +2,22 @@
 
 import { PublicFooter, PublicHeader } from "./PublicChrome";
 import { useLocale } from "./LocaleProvider";
-import { offerCopy, privacyCopy, termsCopy } from "@/lib/legal-copy";
+import { offerCopy, personalDataCopy, privacyCopy, refundCopy, termsCopy } from "@/lib/legal-copy";
 
-export function LegalPage({ kind }: { kind: "offer" | "privacy" | "terms" }) {
+export type LegalKind = "offer" | "privacy" | "terms" | "personal-data" | "refund";
+
+export function LegalPage({ kind }: { kind: LegalKind }) {
   const { locale, t } = useLocale();
-  const copy = kind === "offer" ? offerCopy(locale) : kind === "privacy" ? privacyCopy(locale) : termsCopy(locale);
+  const copy =
+    kind === "offer"
+      ? offerCopy(locale)
+      : kind === "privacy"
+        ? privacyCopy(locale)
+        : kind === "personal-data"
+          ? personalDataCopy(locale)
+          : kind === "refund"
+            ? refundCopy(locale)
+            : termsCopy(locale);
   return (
     <>
       <PublicHeader />

@@ -1,4 +1,4 @@
-import { LEGAL, type PlanId } from "./legal-config";
+import { LEGAL, planSeatLimit, type PlanId } from "./legal-config";
 import type { Subscription, SubscriptionStatus } from "./types";
 
 export function addDays(iso: string, days: number): string {
@@ -37,4 +37,8 @@ export function planPrice(planId: PlanId): number {
 
 export function isPlanId(value: string): value is PlanId {
   return value === "start" || value === "pro" || value === "network";
+}
+
+export function seatLimitForPlan(planId: PlanId): number {
+  return planSeatLimit(planId);
 }

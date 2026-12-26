@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
+import { BranchFilter, branchQuery, readStoredBranch } from "@/components/BranchFilter";
 
 interface Shift {
   id: string;
@@ -19,25 +20,30 @@ export default function ShiftsPage() {
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [current, setCurrent] = useState<Shift | null>(null);
   const [cash, setCash] = useState(0);
+  const [branchId, setBranchId] = useState("all");
   const admin = hasPermission(role, "shift_admin");
+
+  useEffect(() => {
+    setBranchId(readStoredBranch());
+  }, []);
 
   async function load() {
     const me = (await fetch("/api/auth/me").then((r) => r.json())) as { user: { role: Role } };
     setRole(me.user.role);
-    const data = (await fetch("/api/shifts").then((r) => r.json())) as { shifts: Shift[]; current: Shift | null };
+    const data = (await fetch(`/api/shifts${branchQuery(branchId)}`).then((r) => r.json())) as { shifts: Shift[]; current: Shift | null };
     setShifts(data.shifts);
     setCurrent(data.current);
   }
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [branchId]);
 
   async function post(body: Record<string, unknown>) {
     await fetch("/api/shifts", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, branchId }),
     });
     await load();
   }
@@ -45,6 +51,7 @@ export default function ShiftsPage() {
   return (
     <div>
       <h1 style={{ fontSize: 32 }}>{t("app.shifts")}</h1>
+      <BranchFilter value={branchId} onChange={setBranchId} />
       <div className="card">
         <p>{current ? t("dash.shiftOpen") : t("dash.shiftClosed")}</p>
         {!current ? (

@@ -1,6 +1,6 @@
 import { hasPermission } from "@marketpro/shared";
-import { deleteProduct, listProducts, upsertProduct } from "@/lib/domain";
-import { handleDomain, ok, readJson } from "@/lib/api";
+import { deleteProduct, listProducts, listStoreBranches, setBranchPrice, upsertProduct } from "@/lib/domain";
+import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
 import { requirePermission, requireSession, stripCost } from "@/lib/rbac-http";
 import type { Product } from "@/lib/types";
 
@@ -10,18 +10,31 @@ export async function GET(request: Request) {
   if (!hasPermission(session.role, "pos") && !hasPermission(session.role, "stock")) {
     return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
   }
-  const products = listProducts(session.storeId).map((p) => stripCost(session.role, p));
-  return ok({ products });
+  const products = listProducts(session.storeId, branchParam(request)).map((p) => stripCost(session.role, p));
+  return ok({ products, branches: listStoreBranches(session.storeId) });
 }
 
 export async function POST(request: Request) {
   const session = requirePermission(request, "stock");
   if (session instanceof Response) return session;
   try {
-    const body = await readJson<Partial<Product> & { sku: string; nameHy: string; nameRu: string; adgCode: string }>(
-      request
-    );
-    const product = await upsertProduct(session.storeId, body);
+    const body = await readJson<
+      Partial<Product> & {
+        sku: string;
+        nameHy: string;
+        nameRu: string;
+        adgCode: string;
+        branchId?: string;
+        branchPriceAmd?: number | null;
+        action?: string;
+        productId?: string;
+      }
+    >(request);
+    if (body.action === "branchPrice" && body.productId && body.branchId) {
+      const product = await setBranchPrice(session.storeId, body.branchId, body.productId, body.branchPriceAmd ?? null);
+      return ok({ product: stripCost(session.role, product) });
+    }
+    const product = await upsertProduct(session.storeId, body, body.branchId);
     return ok({ product: stripCost(session.role, product) });
   } catch (error) {
     return handleDomain(error);

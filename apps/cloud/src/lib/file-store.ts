@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
+import { ensureChainShape } from "./chain";
 import { emptyDatabase, type DatabaseShape } from "./types";
 
 const DATA_FILE = path.join(process.cwd(), "apps", "cloud", ".runtime", "store.db");
@@ -21,7 +22,7 @@ function load(): DatabaseShape {
     return memory;
   }
   try {
-    memory = JSON.parse(readFileSync(file, "utf8")) as DatabaseShape;
+    memory = ensureChainShape(JSON.parse(readFileSync(file, "utf8")) as DatabaseShape);
     return memory;
   } catch {
     memory = emptyDatabase();
@@ -36,12 +37,12 @@ function persist(db: DatabaseShape): void {
 }
 
 export function readDb(): DatabaseShape {
-  return load();
+  return ensureChainShape(load());
 }
 
 export async function mutateDb<T>(fn: (db: DatabaseShape) => T): Promise<T> {
   const run = writeChain.then(() => {
-    const db = load();
+    const db = ensureChainShape(load());
     const result = fn(db);
     persist(db);
     return result;
@@ -54,6 +55,6 @@ export async function mutateDb<T>(fn: (db: DatabaseShape) => T): Promise<T> {
 }
 
 export function resetFileStoreForTests(db: DatabaseShape = emptyDatabase()): void {
-  memory = db;
-  persist(db);
+  memory = ensureChainShape(db);
+  persist(memory);
 }

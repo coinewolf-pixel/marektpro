@@ -5,7 +5,7 @@ import "./globals.css";
 
 export const metadata = {
   title: "MarketPro — marketpro.am",
-  description: "Retail POS, warehouse and Armenia 2027 ՀԴՄ compliance for Armenian shops",
+  description: "Մանրածախ դրամարկղ, պահեստ և Հայաստանի 2027 ՀԴՄ համապատասխանություն · Розничная касса, склад и соответствие ՀԴՄ 2027",
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {

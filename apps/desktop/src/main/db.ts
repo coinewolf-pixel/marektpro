@@ -26,8 +26,13 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   locale: "hy",
   cloudUrl: "",
   apiToken: "",
-  storeId: "demo-store",
-  terminalId: "till-1",
+  storeId: "",
+  storePublicId: "",
+  branchId: "",
+  terminalId: "",
+  terminalPublicId: "",
+  terminalToken: "",
+  deviceId: "",
   hdmHost: "192.168.1.50",
   hdmPort: 1025,
   hdmPassword: "",
@@ -122,6 +127,12 @@ export class MarketProDb {
       } else {
         (merged[key] as string) = raw;
       }
+    }
+    if (!merged.deviceId) {
+      merged.deviceId = generateIdempotencyKey();
+      this.sqlite
+        .prepare("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .run("deviceId", merged.deviceId);
     }
     return merged;
   }
@@ -746,7 +757,11 @@ export class MarketProDb {
         eventType,
         JSON.stringify({
           storeId: settings.storeId,
+          storePublicId: settings.storePublicId,
+          branchId: settings.branchId,
           terminalId: settings.terminalId,
+          terminalPublicId: settings.terminalPublicId,
+          deviceId: settings.deviceId,
           ...payload,
         }),
         nowIso()

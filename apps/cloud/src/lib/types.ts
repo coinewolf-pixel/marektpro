@@ -4,8 +4,9 @@ import type { PlanId } from "./legal-config";
 export type TaxRegime = "turnover" | "vat" | "micro";
 export type SubscriptionStatus = "trial" | "active" | "grace" | "expired";
 export type InvoiceStatus = "pending" | "paid" | "cancelled";
-export type StockMoveType = "receive" | "writeoff" | "inventory" | "sale" | "return";
+export type StockMoveType = "receive" | "writeoff" | "inventory" | "sale" | "return" | "transfer_out" | "transfer_in";
 export type ReceiptKind = "sale" | "return";
+export type BranchFilter = string | "all";
 
 export interface Organization {
   id: string;
@@ -20,6 +21,7 @@ export interface Organization {
 
 export interface Store {
   id: string;
+  publicId: string;
   organizationId: string;
   name: string;
   address: string | null;
@@ -28,10 +30,31 @@ export interface Store {
   createdAt: string;
 }
 
-export interface Terminal {
+export interface Branch {
   id: string;
+  publicId: string;
   storeId: string;
   name: string;
+  address: string;
+  phone: string | null;
+  hdmHost: string | null;
+  hdmPort: number | null;
+  hdmCrn: string | null;
+  useExtPOS: boolean;
+  isDefault: boolean;
+  createdAt: string;
+}
+
+export interface Terminal {
+  id: string;
+  publicId: string;
+  storeId: string;
+  branchId: string;
+  name: string;
+  bindToken: string;
+  deviceId: string | null;
+  boundAt: string | null;
+  lastSeenAt: string | null;
   hdmHost: string | null;
   hdmPort: number | null;
   hdmCrn: string | null;
@@ -74,9 +97,18 @@ export interface Product {
   updatedAt: string;
 }
 
+export interface BranchStock {
+  branchId: string;
+  productId: string;
+  stockQty: number;
+  minStockQty: number;
+  salePriceAmd: number | null;
+}
+
 export interface Shift {
   id: string;
   storeId: string;
+  branchId: string;
   terminalId: string;
   cashierId: string;
   openedAt: string;
@@ -106,6 +138,7 @@ export interface Receipt {
   id: string;
   idempotencyKey: string;
   storeId: string;
+  branchId: string;
   shiftId: string;
   type: ReceiptKind;
   originalReceiptId: string | null;
@@ -125,6 +158,7 @@ export interface CashOp {
   id: string;
   idempotencyKey: string;
   storeId: string;
+  branchId: string;
   shiftId: string;
   isCashIn: boolean;
   amountAmd: number;
@@ -141,6 +175,7 @@ export interface QueueLine {
 export interface HeldQueue {
   id: string;
   storeId: string;
+  branchId: string;
   slot: number;
   label: string;
   cashierId: string;
@@ -151,11 +186,13 @@ export interface HeldQueue {
 export interface StockMove {
   id: string;
   storeId: string;
+  branchId: string;
   productId: string;
   type: StockMoveType;
   qty: number;
   costPriceAmd: number | null;
   note: string | null;
+  counterpartBranchId: string | null;
   createdAt: string;
 }
 
@@ -163,7 +200,9 @@ export interface SyncEvent {
   id: string;
   idempotencyKey: string;
   storeId: string;
+  branchId: string;
   terminalId: string;
+  deviceId: string | null;
   eventType: string;
   payload: Record<string, unknown>;
   receivedAt: string;
@@ -205,9 +244,11 @@ export interface ConsentRecord {
 export interface DatabaseShape {
   organizations: Organization[];
   stores: Store[];
+  branches: Branch[];
   terminals: Terminal[];
   users: User[];
   products: Product[];
+  branchStock: BranchStock[];
   shifts: Shift[];
   receipts: Receipt[];
   cashOps: CashOp[];
@@ -223,9 +264,11 @@ export function emptyDatabase(): DatabaseShape {
   return {
     organizations: [],
     stores: [],
+    branches: [],
     terminals: [],
     users: [],
     products: [],
+    branchStock: [],
     shifts: [],
     receipts: [],
     cashOps: [],
