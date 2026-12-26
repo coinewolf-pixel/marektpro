@@ -1,0 +1,27 @@
+import type { ReactNode } from "react";
+import { LocaleProvider } from "@/components/LocaleProvider";
+import { getLocale } from "@/lib/locale";
+import "./globals.css";
+
+export const metadata = {
+  title: "MarketPro — marketpro.am",
+  description: "Retail POS, warehouse and Armenia 2027 ՀԴՄ compliance for Armenian shops",
+};
+
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const locale = await getLocale();
+  return (
+    <html lang={locale}>
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Noto+Sans+Armenian:wght@400;600;700;800&family=Noto+Sans:wght@400;600;700;800&display=swap"
+          rel="stylesheet"
+        />
+      </head>
+      <body>
+        <LocaleProvider initial={locale}>{children}</LocaleProvider>
+      </body>
+    </html>
+  );
+}

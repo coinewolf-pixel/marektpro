@@ -1,0 +1,19 @@
+import { DomainError } from "./domain";
+import { jsonError } from "./rbac-http";
+
+export async function readJson<T>(request: Request): Promise<T> {
+  return (await request.json()) as T;
+}
+
+export function handleDomain(error: unknown): Response {
+  if (error instanceof DomainError) return jsonError(error.message, error.status);
+  const message = error instanceof Error ? error.message : "error";
+  return jsonError(message, 500);
+}
+
+export function ok(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
