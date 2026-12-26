@@ -404,7 +404,17 @@ export function App() {
                 }}
               />
               <button className="ghost" onClick={() => void api.readScaleWeight().then((w) => {
-                const weighed = products.find((p) => p.weightPlu);
+                // вес добавляем только с устойчивых весов и только для выбранного кассиром весового товара
+                if (!w.stable || !(w.weightKg > 0)) return;
+                const needle = query.trim().toLowerCase();
+                const weighedProducts = products.filter((p) => p.weightPlu);
+                const weighed = needle
+                  ? weighedProducts.find((p) =>
+                      [p.nameHy, p.nameRu, p.sku, p.weightPlu ?? "", ...p.barcodes].some((value) => value.toLowerCase().includes(needle))
+                    )
+                  : weighedProducts.length === 1
+                    ? weighedProducts[0]
+                    : undefined;
                 if (weighed) void addProduct(weighed, w.weightKg);
               })}>{dt(locale, "scan.readScales")}</button>
             </div>

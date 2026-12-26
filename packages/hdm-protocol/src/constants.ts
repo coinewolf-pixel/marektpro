@@ -25,6 +25,12 @@ export const HDM_HEADER_MAGIC = new Uint8Array([0xd5, 0x80, 0xd4, 0xb4, 0xd5, 0x
 /** Encryption algorithm required by SRC ՀԴՄ TCP protocol (NEVER AES). */
 export const HDM_CIPHER = "des-ede3-ecb" as const;
 
+/**
+ * Имена того же шифра (3DES, режим ECB) в разных криптобиблиотеках: OpenSSL знает "des-ede3-ecb",
+ * а BoringSSL внутри Electron — только "des-ede3" (иначе ошибка "Unknown cipher").
+ */
+export const HDM_CIPHER_NAMES = ["des-ede3-ecb", "des-ede3"] as const;
+
 /** Receipt modes for Op 4 (SALE_RECEIPT). 2027 law requires mode 2 (itemized) for all retail sales. */
 export const HDM_RECEIPT_MODE = {
   SIMPLE_LEGACY: 1,
