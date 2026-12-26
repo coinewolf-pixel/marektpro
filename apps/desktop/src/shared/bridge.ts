@@ -6,7 +6,10 @@ import type {
   DesktopLoginResult,
   DesktopSettings,
   HardwareStatus,
+  HdmDiscoverHit,
+  HdmTestResult,
   HeldQueueRecord,
+  LocalNetworkInfo,
   ProductRecord,
   ReceiptRecord,
   ReturnInput,
@@ -55,7 +58,9 @@ export interface MarketProBridge {
   getHardwareStatus(): Promise<HardwareStatus>;
   readScaleWeight(): Promise<{ weightKg: number; stable: boolean }>;
   printPriceTag(productId: string): Promise<void>;
-  testHdm(): Promise<{ ok: boolean; detail: string }>;
+  testHdm(target?: { host?: string; port?: number }): Promise<HdmTestResult>;
+  getLocalNetworkInfo(): Promise<LocalNetworkInfo>;
+  discoverHdm(port?: number): Promise<HdmDiscoverHit[]>;
   getSyncStatus(): Promise<SyncStatus>;
   syncNow(): Promise<SyncStatus>;
 }

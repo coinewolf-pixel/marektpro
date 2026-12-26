@@ -152,6 +152,34 @@ export interface HardwareStatus {
   printer: "ready" | "simulation" | "offline";
 }
 
+export interface LocalIpv4InterfaceInfo {
+  name: string;
+  address: string;
+  netmask: string;
+  cidr: string;
+  subnetPrefix: string;
+  prefixLength: number;
+}
+
+export interface LocalNetworkInfo {
+  interfaces: LocalIpv4InterfaceInfo[];
+  suggestedHdmHost: string;
+}
+
+export interface HdmDiscoverHit {
+  ip: string;
+  port: number;
+  latencyMs: number;
+}
+
+export type HdmTestCode = "ok" | "simulation" | "empty_host" | "timeout" | "error";
+
+export interface HdmTestResult {
+  ok: boolean;
+  code: HdmTestCode;
+  detail: string;
+}
+
 export interface CheckoutInput {
   items: CartLine[];
   paymentMethod: PaymentMethod;

@@ -41,7 +41,9 @@ const bridge: MarketProBridge = {
   getHardwareStatus: () => ipcRenderer.invoke("hardware:status"),
   readScaleWeight: () => ipcRenderer.invoke("hardware:readScale"),
   printPriceTag: (productId) => ipcRenderer.invoke("hardware:printTag", productId),
-  testHdm: () => ipcRenderer.invoke("hardware:testHdm"),
+  testHdm: (target) => ipcRenderer.invoke("hardware:testHdm", target),
+  getLocalNetworkInfo: () => ipcRenderer.invoke("network:getLocalInfo"),
+  discoverHdm: (port) => ipcRenderer.invoke("hdm:discover", port),
   getSyncStatus: () => ipcRenderer.invoke("sync:status"),
   syncNow: () => ipcRenderer.invoke("sync:now"),
 };

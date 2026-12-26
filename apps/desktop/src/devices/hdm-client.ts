@@ -365,6 +365,10 @@ export class TcpHdmClient implements HdmClient {
 
   private connect(timeoutMs: number): Promise<net.Socket> {
     return new Promise((resolve, reject) => {
+      if (!this.config.host.trim()) {
+        reject(new Error("ՀԴՄ host is empty"));
+        return;
+      }
       const socket = net.connect({ host: this.config.host, port: this.config.port });
       const timer = setTimeout(() => {
         socket.destroy();
