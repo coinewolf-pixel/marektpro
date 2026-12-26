@@ -7,6 +7,9 @@ export type InvoiceStatus = "pending" | "paid" | "cancelled";
 export type StockMoveType = "receive" | "writeoff" | "inventory" | "sale" | "return" | "transfer_out" | "transfer_in";
 export type ReceiptKind = "sale" | "return";
 export type BranchFilter = string | "all";
+export type StoreStatus = "active" | "suspended";
+export type TerminalStatus = "unbound" | "bound" | "disabled";
+export type OtpPurpose = "verify_email" | "login" | "recovery";
 
 export interface Organization {
   id: string;
@@ -22,10 +25,13 @@ export interface Organization {
 export interface Store {
   id: string;
   publicId: string;
+  code: string;
   organizationId: string;
   name: string;
   address: string | null;
+  taxRegime: TaxRegime;
   defaultDep: number;
+  status: StoreStatus;
   syncToken: string;
   createdAt: string;
 }
@@ -33,6 +39,7 @@ export interface Store {
 export interface Branch {
   id: string;
   publicId: string;
+  code: string;
   storeId: string;
   name: string;
   address: string;
@@ -41,6 +48,7 @@ export interface Branch {
   hdmPort: number | null;
   hdmCrn: string | null;
   useExtPOS: boolean;
+  hdmUseExtPOS: boolean;
   isDefault: boolean;
   createdAt: string;
 }
@@ -48,13 +56,16 @@ export interface Branch {
 export interface Terminal {
   id: string;
   publicId: string;
+  code: string;
   storeId: string;
   branchId: string;
   name: string;
   bindToken: string;
   deviceId: string | null;
+  status: TerminalStatus;
   boundAt: string | null;
   lastSeenAt: string | null;
+  lastSyncAt: string | null;
   hdmHost: string | null;
   hdmPort: number | null;
   hdmCrn: string | null;
@@ -63,6 +74,7 @@ export interface Terminal {
   scalesEnabled: boolean;
   printerHost: string | null;
   printerPort: number | null;
+  hdmConfig: Record<string, unknown> | null;
   createdAt: string;
 }
 
@@ -70,11 +82,15 @@ export interface User {
   id: string;
   organizationId: string;
   storeId: string;
+  branchId: string | null;
+  terminalId: string | null;
   email: string | null;
   phone: string | null;
   name: string;
   role: Role;
   passwordHash: string;
+  googleId: string | null;
+  emailVerified: boolean;
   createdAt: string;
 }
 
@@ -101,8 +117,10 @@ export interface BranchStock {
   branchId: string;
   productId: string;
   stockQty: number;
+  quantity: number;
   minStockQty: number;
   salePriceAmd: number | null;
+  priceOverride: number | null;
 }
 
 export interface Shift {
@@ -139,6 +157,7 @@ export interface Receipt {
   idempotencyKey: string;
   storeId: string;
   branchId: string;
+  terminalId: string;
   shiftId: string;
   type: ReceiptKind;
   originalReceiptId: string | null;
@@ -159,6 +178,7 @@ export interface CashOp {
   idempotencyKey: string;
   storeId: string;
   branchId: string;
+  terminalId: string;
   shiftId: string;
   isCashIn: boolean;
   amountAmd: number;
@@ -176,6 +196,7 @@ export interface HeldQueue {
   id: string;
   storeId: string;
   branchId: string;
+  terminalId: string;
   slot: number;
   label: string;
   cashierId: string;
@@ -211,8 +232,12 @@ export interface SyncEvent {
 export interface Subscription {
   id: string;
   organizationId: string;
+  storeId: string;
   planId: PlanId;
   status: SubscriptionStatus;
+  seatLimit: number;
+  maxBranches: number | null;
+  maxTerminals: number | null;
   trialEndsAt: string;
   currentPeriodEnd: string;
   graceEndsAt: string | null;
@@ -222,6 +247,7 @@ export interface Subscription {
 export interface Invoice {
   id: string;
   organizationId: string;
+  storeId: string;
   billNo: string;
   planId: PlanId;
   amountAmd: number;
@@ -241,6 +267,42 @@ export interface ConsentRecord {
   acceptedAt: string;
 }
 
+export interface EmailOtp {
+  id: string;
+  email: string;
+  codeHash: string;
+  purpose: OtpPurpose;
+  expiresAt: string;
+  consumedAt: string | null;
+  createdAt: string;
+}
+
+export interface MasterCatalogItem {
+  id: string;
+  barcode: string;
+  nameHy: string;
+  nameRu: string;
+  unit: string;
+  atgCode: string;
+  category: string;
+  updatedAt: string;
+}
+
+export interface TariffPlan {
+  id: string;
+  code: string;
+  nameHy: string;
+  nameRu: string;
+  priceAmd: number;
+  maxBranches: number;
+  maxTerminals: number;
+  isActive: boolean;
+  sortOrder: number;
+  featuresJson: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DatabaseShape {
   organizations: Organization[];
   stores: Store[];
@@ -258,6 +320,9 @@ export interface DatabaseShape {
   subscriptions: Subscription[];
   invoices: Invoice[];
   consents: ConsentRecord[];
+  emailOtps: EmailOtp[];
+  masterCatalog: MasterCatalogItem[];
+  tariffPlans: TariffPlan[];
 }
 
 export function emptyDatabase(): DatabaseShape {
@@ -278,5 +343,8 @@ export function emptyDatabase(): DatabaseShape {
     subscriptions: [],
     invoices: [],
     consents: [],
+    emailOtps: [],
+    masterCatalog: [],
+    tariffPlans: [],
   };
 }

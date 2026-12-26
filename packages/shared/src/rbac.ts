@@ -1,28 +1,35 @@
-export type Role = "cashier" | "manager" | "owner";
+export type Role = "cashier" | "warehouse" | "manager" | "owner";
 
 export type Permission =
   | "pos"          // sell, scan, hold/resume queues, view retail sale prices
   | "pos_return"   // process customer returns
   | "stock"        // receive stock, write-offs, Excel import, product create/edit/delete
   | "cost_view"    // view purchase cost prices, supplier invoices, profit margins
-  | "shift_admin"; // Z-report, cash reconciliation, store & ՀԴՄ settings
+  | "shift_admin"  // Z-report, cash reconciliation, store & ՀԴՄ settings
+  | "staff"        // create/manage staff accounts
+  | "billing";     // subscription, invoices, plan changes
 
 /**
  * Single source of truth for MarketPro RBAC.
  * Both backend/IPC handlers AND UI controls MUST enforce hasPermission(role, perm).
  */
 export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
-  cashier: ["pos"],
-  manager: ["pos", "pos_return", "stock", "shift_admin"],
-  owner: ["pos", "pos_return", "stock", "cost_view", "shift_admin"],
+  cashier: ["pos", "pos_return"],
+  warehouse: ["stock", "cost_view"],
+  manager: ["pos", "pos_return", "stock", "shift_admin", "staff"],
+  owner: ["pos", "pos_return", "stock", "cost_view", "shift_admin", "staff", "billing"],
 } as const;
 
 export function hasPermission(role: Role, permission: Permission): boolean {
-  return ROLE_PERMISSIONS[role].includes(permission);
+  return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
 }
 
 export function assertPermission(role: Role, permission: Permission): void {
   if (!hasPermission(role, permission)) {
     throw new Error(`Forbidden: role '${role}' lacks permission '${permission}'`);
   }
+}
+
+export function isRole(value: string): value is Role {
+  return value === "cashier" || value === "warehouse" || value === "manager" || value === "owner";
 }

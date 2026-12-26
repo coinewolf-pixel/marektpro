@@ -11,7 +11,7 @@ import { requireOwner, requirePermission, requireSession } from "@/lib/rbac-http
 export async function GET(request: Request) {
   const session = requireSession(request);
   if (session instanceof Response) return session;
-  return ok(getSettingsBundle(session.storeId));
+  return ok(await getSettingsBundle(session.storeId));
 }
 
 export async function POST(request: Request) {

@@ -9,16 +9,16 @@ import { TelegramButton, TelegramIcon } from "./TelegramButton";
 import { telegramUrl } from "@/lib/legal-config";
 import type { CloudI18nKey } from "@/lib/i18n";
 
-const LINKS: Array<{ href: string; key: CloudI18nKey; perm?: "pos" | "stock" | "shift_admin"; owner?: boolean }> = [
+const LINKS: Array<{ href: string; key: CloudI18nKey; perm?: "pos" | "stock" | "shift_admin" | "staff" | "billing"; owner?: boolean }> = [
   { href: "/app", key: "app.dashboard" },
   { href: "/app/pos", key: "app.pos", perm: "pos" },
   { href: "/app/products", key: "app.products", perm: "stock" },
   { href: "/app/stock", key: "app.stock", perm: "stock" },
   { href: "/app/receipts", key: "app.receipts" },
   { href: "/app/shifts", key: "app.shifts" },
-  { href: "/app/staff", key: "app.staff", owner: true },
+  { href: "/app/staff", key: "app.staff", perm: "staff" },
   { href: "/app/settings", key: "app.settings", perm: "shift_admin" },
-  { href: "/app/billing", key: "app.billing", owner: true },
+  { href: "/app/billing", key: "app.billing", perm: "billing" },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -55,7 +55,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {LINKS.filter((link) => {
           if (!role) return false;
           if (link.owner && role !== "owner") return false;
-          if (link.perm && !hasPermission(role, link.perm)) return false;
+          if (link.perm && !hasPermission(role, link.perm as "pos" | "stock" | "shift_admin" | "staff" | "billing")) return false;
           return true;
         }).map((link) => (
           <Link key={link.href} href={link.href} className={pathname === link.href ? "active" : ""}>

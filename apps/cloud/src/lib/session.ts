@@ -10,6 +10,8 @@ export interface SessionPayload {
   storeId: string;
   role: Role;
   name: string;
+  branchId?: string | null;
+  terminalId?: string | null;
   exp: number;
 }
 

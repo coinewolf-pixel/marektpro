@@ -6,8 +6,8 @@ export async function GET(request: Request) {
   const session = requireSession(request);
   if (session instanceof Response) return session;
   return ok({
-    store: getStore(session.storeId),
-    branches: listStoreBranches(session.storeId),
-    terminals: listStoreTerminals(session.storeId),
+    store: await getStore(session.storeId),
+    branches: await listStoreBranches(session.storeId),
+    terminals: await listStoreTerminals(session.storeId),
   });
 }

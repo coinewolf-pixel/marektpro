@@ -1,15 +1,18 @@
 import { closeShift, currentShift, listShifts, listStoreBranches, openShift, recordCashOp } from "@/lib/domain";
-import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
-import { requirePermission, requireSession } from "@/lib/rbac-http";
+import { branchParam, handleDomain, ok, readJson, terminalParam } from "@/lib/api";
+import { requirePermission, requireSession, scopedBranchId, scopedTerminalId } from "@/lib/rbac-http";
+import { listStoreTerminals } from "@/lib/domain";
 
 export async function GET(request: Request) {
   const session = requireSession(request);
   if (session instanceof Response) return session;
-  const branchId = branchParam(request);
+  const branchId = scopedBranchId(session, branchParam(request));
+  const terminalId = scopedTerminalId(session, terminalParam(request));
   return ok({
-    shifts: listShifts(session.storeId, branchId),
-    current: currentShift(session.storeId, branchId) ?? null,
-    branches: listStoreBranches(session.storeId),
+    shifts: await listShifts(session.storeId, branchId, terminalId),
+    current: (await currentShift(session.storeId, branchId, terminalId)) ?? null,
+    branches: await listStoreBranches(session.storeId),
+    terminals: await listStoreTerminals(session.storeId),
   });
 }
 

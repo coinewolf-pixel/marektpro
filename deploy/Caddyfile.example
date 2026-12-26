@@ -1,0 +1,5 @@
+# Add this snippet to the existing Caddy container that already terminates TLS
+# behind Cloudflare. Do not install nginx or certbot.
+marketpro.am {
+  reverse_proxy marketpro-cloud:3100
+}

@@ -5,7 +5,7 @@ import { ok } from "@/lib/api";
 export async function GET(request: Request) {
   const session = requireSession(request);
   if (session instanceof Response) return session;
-  const user = getUserById(session.userId);
+  const user = await getUserById(session.userId);
   if (!user) return jsonError("unauthorized", 401);
   return ok({ user, session });
 }

@@ -18,6 +18,8 @@ export async function POST(request: Request) {
       storeId: user.storeId,
       role: user.role,
       name: user.name,
+      branchId: user.branchId,
+      terminalId: user.terminalId,
       exp: Date.now() + 14 * 86400000,
     });
     const response = ok({ user });

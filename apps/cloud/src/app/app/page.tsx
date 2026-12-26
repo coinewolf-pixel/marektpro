@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
-import { BranchFilter, branchQuery, readStoredBranch } from "@/components/BranchFilter";
+import { BranchFilter, readStoredBranch } from "@/components/BranchFilter";
+import { TillFilter, readStoredTill, tillQuery } from "@/components/TillFilter";
 import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
 
 interface Dash {
@@ -20,16 +21,18 @@ export default function DashboardPage() {
   const { t, locale } = useLocale();
   const [data, setData] = useState<Dash | null>(null);
   const [branchId, setBranchId] = useState("all");
+  const [terminalId, setTerminalId] = useState("all");
 
   useEffect(() => {
     setBranchId(readStoredBranch());
+    setTerminalId(readStoredTill());
   }, []);
 
   useEffect(() => {
-    void fetch(`/api/dashboard${branchQuery(branchId)}`)
+    void fetch(`/api/dashboard${tillQuery(branchId, terminalId)}`)
       .then((r) => r.json())
       .then(setData);
-  }, [branchId]);
+  }, [branchId, terminalId]);
 
   if (!data) return <p>{t("common.loading")}</p>;
 
@@ -42,6 +45,7 @@ export default function DashboardPage() {
         </p>
       ) : null}
       <BranchFilter value={branchId} onChange={setBranchId} />
+      <TillFilter value={terminalId} branchId={branchId} onChange={setTerminalId} />
       <div className="stats">
         <div className="stat">
           {t("dash.todaySales")}

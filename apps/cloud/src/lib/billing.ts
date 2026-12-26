@@ -32,11 +32,12 @@ export function evaluateSubscription(sub: Subscription, now = new Date()): Subsc
 }
 
 export function planPrice(planId: PlanId): number {
-  return LEGAL.plans[planId].priceAmd;
+  const known = LEGAL.plans[planId as keyof typeof LEGAL.plans];
+  return known?.priceAmd ?? LEGAL.plans.start.priceAmd;
 }
 
 export function isPlanId(value: string): value is PlanId {
-  return value === "start" || value === "pro" || value === "network";
+  return Boolean(value && /^[a-z0-9_-]{2,32}$/i.test(value));
 }
 
 export function seatLimitForPlan(planId: PlanId): number {

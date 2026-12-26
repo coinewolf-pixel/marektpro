@@ -33,3 +33,7 @@ export function ok(data: unknown, status = 200): Response {
 export function branchParam(request: Request): string | null {
   return new URL(request.url).searchParams.get("branchId");
 }
+
+export function terminalParam(request: Request): string | null {
+  return new URL(request.url).searchParams.get("terminalId");
+}

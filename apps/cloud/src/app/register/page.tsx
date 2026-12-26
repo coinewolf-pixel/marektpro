@@ -124,6 +124,9 @@ export default function RegisterPage() {
           </span>
         </label>
         {error ? <p className="error">{error}</p> : null}
+        <a className="btn btn-ghost" href="/api/auth/google">
+          {t("auth.google")}
+        </a>
         <button className="btn btn-primary" type="submit">
           {t("auth.submitRegister")}
         </button>

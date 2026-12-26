@@ -1,6 +1,7 @@
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { resetFileStoreForTests } from "../file-store";
+import { resetFileStoreForTestsAsync } from "../file-store";
+import { adminUpdateStore } from "../admin";
 import {
   applyStockMove,
   bindTerminal,
@@ -30,20 +31,22 @@ async function register() {
 }
 
 describe("License seats: 1 active PC per paid seat", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     process.chdir(path.join(__dirname, "../../../../.."));
-    resetFileStoreForTests(emptyDatabase());
+    await resetFileStoreForTestsAsync(emptyDatabase());
   });
 
   it("exposes plan seat limits from the central pricing config", () => {
     expect(LEGAL.plans.start.tills).toBe(1);
-    expect(LEGAL.plans.pro.tills).toBe(2);
-    expect(LEGAL.plans.network.tills).toBe(5);
+    expect(LEGAL.plans.pro.tills).toBe(3);
+    expect(LEGAL.plans.network.tills).toBe(10);
+    expect(LEGAL.plans.start.branches).toBe(1);
+    expect(LEGAL.plans.network.branches).toBe(5);
   });
 
   it("binds the first PC, blocks a second PC on Start, and allows replace after unlink", async () => {
     const registered = await register();
-    const branches = listStoreBranches(registered.storeId);
+    const branches = await listStoreBranches(registered.storeId);
     const branchId = branches[0]!.id;
 
     const first = await bindTerminal({
@@ -84,14 +87,15 @@ describe("License seats: 1 active PC per paid seat", () => {
 });
 
 describe("Multi-branch stock isolation and transfers", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     process.chdir(path.join(__dirname, "../../../../.."));
-    resetFileStoreForTests(emptyDatabase());
+    await resetFileStoreForTestsAsync(emptyDatabase());
   });
 
   it("keeps warehouse quantities isolated per address and transfers stock between branches", async () => {
     const registered = await register();
-    const firstBranch = listStoreBranches(registered.storeId)[0]!;
+    await adminUpdateStore(registered.storeId, { planId: "network", maxBranches: 5, maxTerminals: 10 });
+    const firstBranch = (await listStoreBranches(registered.storeId))[0]!;
     const created = await createBranch(registered.storeId, {
       name: "Աջափնյակ",
       address: "Երևան, Հալաբյան 12",
@@ -100,8 +104,8 @@ describe("Multi-branch stock isolation and transfers", () => {
     });
     expect(created.branch.publicId.startsWith("MP-BR-")).toBe(true);
 
-    const milkDefault = listProducts(registered.storeId, firstBranch.id).find((p) => p.sku === "MILK-400")!;
-    const milkOtherBefore = listProducts(registered.storeId, created.branch.id).find((p) => p.sku === "MILK-400")!;
+    const milkDefault = (await listProducts(registered.storeId, firstBranch.id)).find((p) => p.sku === "MILK-400")!;
+    const milkOtherBefore = (await listProducts(registered.storeId, created.branch.id)).find((p) => p.sku === "MILK-400")!;
     expect(milkDefault.stockQty).toBe(24);
     expect(milkOtherBefore.stockQty).toBe(0);
 
@@ -111,8 +115,8 @@ describe("Multi-branch stock isolation and transfers", () => {
       qty: 10,
       branchId: created.branch.id,
     });
-    expect(listProducts(registered.storeId, created.branch.id).find((p) => p.sku === "MILK-400")!.stockQty).toBe(10);
-    expect(listProducts(registered.storeId, firstBranch.id).find((p) => p.sku === "MILK-400")!.stockQty).toBe(24);
+    expect((await listProducts(registered.storeId, created.branch.id)).find((p) => p.sku === "MILK-400")!.stockQty).toBe(10);
+    expect((await listProducts(registered.storeId, firstBranch.id)).find((p) => p.sku === "MILK-400")!.stockQty).toBe(24);
 
     const moved = await transferStock(registered.storeId, {
       productId: milkDefault.id,
@@ -122,8 +126,8 @@ describe("Multi-branch stock isolation and transfers", () => {
     });
     expect(moved.fromQty).toBe(20);
     expect(moved.toQty).toBe(14);
-    expect(listProducts(registered.storeId, firstBranch.id).find((p) => p.sku === "MILK-400")!.stockQty).toBe(20);
-    expect(listProducts(registered.storeId, created.branch.id).find((p) => p.sku === "MILK-400")!.stockQty).toBe(14);
-    expect(listProducts(registered.storeId, "all").find((p) => p.sku === "MILK-400")!.stockQty).toBe(34);
+    expect((await listProducts(registered.storeId, firstBranch.id)).find((p) => p.sku === "MILK-400")!.stockQty).toBe(20);
+    expect((await listProducts(registered.storeId, created.branch.id)).find((p) => p.sku === "MILK-400")!.stockQty).toBe(14);
+    expect((await listProducts(registered.storeId, "all")).find((p) => p.sku === "MILK-400")!.stockQty).toBe(34);
   });
 });

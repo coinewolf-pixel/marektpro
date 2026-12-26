@@ -1,0 +1,81 @@
+import { DomainError, loginUser } from "./domain";
+import { mutateDb, readDb } from "./persistence";
+import { hashPassword } from "./password";
+import { newId } from "./ids";
+
+export function googleConfigured(): boolean {
+  return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+}
+
+export function appUrl(): string {
+  return process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+}
+
+export function googleAuthUrl(state: string): string {
+  const params = new URLSearchParams({
+    client_id: process.env.GOOGLE_CLIENT_ID || "",
+    redirect_uri: `${appUrl()}/api/auth/google/callback`,
+    response_type: "code",
+    scope: "openid email profile",
+    state,
+    access_type: "online",
+    prompt: "select_account",
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+export async function exchangeGoogleCode(code: string): Promise<{ googleId: string; email: string; name: string }> {
+  const body = new URLSearchParams({
+    code,
+    client_id: process.env.GOOGLE_CLIENT_ID || "",
+    client_secret: process.env.GOOGLE_CLIENT_SECRET || "",
+    redirect_uri: `${appUrl()}/api/auth/google/callback`,
+    grant_type: "authorization_code",
+  });
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
+  if (!tokenRes.ok) throw new DomainError("google_oauth_failed", 401);
+  const tokens = (await tokenRes.json()) as { access_token?: string };
+  if (!tokens.access_token) throw new DomainError("google_oauth_failed", 401);
+  const profileRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+    headers: { authorization: `Bearer ${tokens.access_token}` },
+  });
+  if (!profileRes.ok) throw new DomainError("google_oauth_failed", 401);
+  const profile = (await profileRes.json()) as { id?: string; email?: string; name?: string };
+  if (!profile.id || !profile.email) throw new DomainError("google_oauth_failed", 401);
+  return { googleId: profile.id, email: profile.email.toLowerCase(), name: profile.name || profile.email };
+}
+
+export async function loginOrAttachGoogle(profile: { googleId: string; email: string; name: string }) {
+  const db = await readDb();
+  const existing = db.users.find((u) => u.googleId === profile.googleId || u.email === profile.email);
+  if (existing) {
+    await mutateDb((store) => {
+      const user = store.users.find((u) => u.id === existing.id);
+      if (user) {
+        user.googleId = profile.googleId;
+        user.email = profile.email;
+        user.emailVerified = true;
+      }
+    });
+    const refreshed = (await readDb()).users.find((u) => u.id === existing.id)!;
+    const { passwordHash: _, ...pub } = refreshed;
+    return pub;
+  }
+  return { pending: true as const, ...profile };
+}
+
+export async function findUserByEmail(email: string) {
+  const db = await readDb();
+  const user = db.users.find((u) => u.email === email.trim().toLowerCase());
+  if (!user) return null;
+  const { passwordHash: _, ...pub } = user;
+  return pub;
+}
+
+void loginUser;
+void hashPassword;
+void newId;

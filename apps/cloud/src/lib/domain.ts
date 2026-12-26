@@ -23,9 +23,10 @@ import {
   stockRow,
   syncCatalogStockMirror,
   unlinkTerminalSeat,
+  assertTerminalCapacity,
 } from "./chain";
 import { isOfficialClassifierCode } from "./classifiers";
-import { mutateDb, readDb } from "./file-store";
+import { mutateDb, readDb } from "./persistence";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
 import { hashPassword, verifyPassword } from "./password";
@@ -72,8 +73,8 @@ function publicUser(user: User) {
   return rest;
 }
 
-function productsFor(storeId: string, branchFilter: BranchFilter): Product[] {
-  const db = readDb();
+async function productsFor(storeId: string, branchFilter: BranchFilter): Promise<Product[]> {
+  const db = await readDb();
   return db.products
     .filter((p) => p.storeId === storeId && p.isActive)
     .map((p) => overlayProduct(db, p, branchFilter));
@@ -120,13 +121,17 @@ export async function registerStore(input: {
       taxRegime: input.taxRegime,
       createdAt,
     });
+    const storeCode = newPublicId("ST");
     const store: Store = {
       id: storeId,
-      publicId: newPublicId("ST"),
+      publicId: storeCode,
+      code: storeCode,
       organizationId: orgId,
       name: input.storeName.trim(),
       address: null,
+      taxRegime: input.taxRegime,
       defaultDep: input.defaultDep || 1,
+      status: "active",
       syncToken: newSyncToken(),
       createdAt,
     };
@@ -136,19 +141,27 @@ export async function registerStore(input: {
       id: userId,
       organizationId: orgId,
       storeId,
+      branchId: null,
+      terminalId: null,
       email,
       phone,
       name: input.ownerName.trim() || input.storeName.trim(),
       role: "owner",
       passwordHash: hashPassword(input.password),
+      googleId: null,
+      emailVerified: Boolean(email),
       createdAt,
     };
     db.users.push(user);
     db.subscriptions.push({
       id: newId(),
       organizationId: orgId,
+      storeId,
       planId: "start",
       status: "trial",
+      seatLimit: 1,
+      maxBranches: null,
+      maxTerminals: null,
       trialEndsAt,
       currentPeriodEnd: trialEndsAt,
       graceEndsAt: null,
@@ -179,7 +192,7 @@ export async function registerStore(input: {
 }
 
 export async function loginUser(loginId: string, password: string) {
-  const db = readDb();
+  const db = await readDb();
   const needle = loginId.trim().toLowerCase();
   const user = db.users.find(
     (u) => u.email === needle || u.phone === loginId.trim() || u.phone === needle
@@ -190,41 +203,44 @@ export async function loginUser(loginId: string, password: string) {
   return publicUser(user);
 }
 
-export function getUserById(id: string) {
-  const user = readDb().users.find((u) => u.id === id);
+export async function getUserById(id: string) {
+  const user = (await readDb()).users.find((u) => u.id === id);
   return user ? publicUser(user) : null;
 }
 
-export function getStore(storeId: string): Store | undefined {
-  return readDb().stores.find((s) => s.id === storeId);
+export async function getStore(storeId: string): Promise<Store | undefined> {
+  return await (await readDb()).stores.find((s) => s.id === storeId);
 }
 
-export function getStoreByToken(token: string): Store | undefined {
-  return readDb().stores.find((s) => s.syncToken === token);
+export async function getStoreByToken(token: string): Promise<Store | undefined> {
+  return await (await readDb()).stores.find((s) => s.syncToken === token);
 }
 
-export function getTerminal(storeId: string, branchId?: string): Terminal | undefined {
-  const db = readDb();
-  if (branchId) return db.terminals.find((t) => t.storeId === storeId && t.branchId === branchId);
+export async function getTerminal(storeId: string, branchId?: string, terminalId?: string): Promise<Terminal | undefined> {
+  const db = await readDb();
+  if (terminalId && terminalId !== "all") {
+    return db.terminals.find((t) => t.storeId === storeId && (t.id === terminalId || t.publicId === terminalId));
+  }
+  if (branchId && branchId !== "all") return db.terminals.find((t) => t.storeId === storeId && t.branchId === branchId);
   return db.terminals.find((t) => t.storeId === storeId);
 }
 
-export function listStoreBranches(storeId: string): Branch[] {
-  return listBranches(readDb(), storeId);
+export async function listStoreBranches(storeId: string): Promise<Branch[]> {
+  return listBranches(await readDb(), storeId);
 }
 
-export function listStoreTerminals(storeId: string): Terminal[] {
-  return readDb().terminals.filter((t) => t.storeId === storeId);
+export async function listStoreTerminals(storeId: string): Promise<Terminal[]> {
+  return await (await readDb()).terminals.filter((t) => t.storeId === storeId);
 }
 
-export function listProducts(storeId: string, branchId?: string | null): Product[] {
-  const db = readDb();
+export async function listProducts(storeId: string, branchId?: string | null): Promise<Product[]> {
+  const db = await readDb();
   const filter = resolveBranchFilter(db, storeId, branchId ?? "all");
-  return productsFor(storeId, branchId === undefined ? defaultBranch(db, storeId)?.id ?? "all" : filter);
+  return await productsFor(storeId, branchId === undefined ? defaultBranch(db, storeId)?.id ?? "all" : filter);
 }
 
-export function getProduct(storeId: string, id: string, branchId?: string | null): Product | undefined {
-  return listProducts(storeId, branchId).find((p) => p.id === id);
+export async function getProduct(storeId: string, id: string, branchId?: string | null): Promise<Product | undefined> {
+  return (await listProducts(storeId, branchId)).find((p) => p.id === id);
 }
 
 export async function upsertProduct(
@@ -399,9 +415,12 @@ export async function createBranch(
       fromChain(error);
     }
     const createdAt = nowIso();
+    const branchCode = newPublicId("BR");
+    const terminalCode = newPublicId("TM");
     const branch: Branch = {
       id: newId(),
-      publicId: newPublicId("BR"),
+      publicId: branchCode,
+      code: branchCode,
       storeId,
       name: input.name.trim(),
       address: input.address.trim(),
@@ -410,21 +429,30 @@ export async function createBranch(
       hdmPort: input.hdmPort ?? 1025,
       hdmCrn: null,
       useExtPOS: false,
+      hdmUseExtPOS: false,
       isDefault: false,
       createdAt,
     };
     db.branches.push(branch);
     seedStockForNewBranch(db, storeId, branch.id);
+    try {
+      assertTerminalCapacity(db, storeId);
+    } catch (error) {
+      fromChain(error);
+    }
     const terminal: Terminal = {
       id: newId(),
-      publicId: newPublicId("TM"),
+      publicId: terminalCode,
+      code: terminalCode,
       storeId,
       branchId: branch.id,
       name: `${branch.name} · Till`,
       bindToken: newSyncToken(),
       deviceId: null,
+      status: "unbound",
       boundAt: null,
       lastSeenAt: null,
+      lastSyncAt: null,
       hdmHost: branch.hdmHost,
       hdmPort: branch.hdmPort,
       hdmCrn: null,
@@ -433,6 +461,7 @@ export async function createBranch(
       scalesEnabled: true,
       printerHost: null,
       printerPort: 9100,
+      hdmConfig: { hdmHost: branch.hdmHost, hdmPort: branch.hdmPort, useExtPOS: false },
       createdAt,
     };
     db.terminals.push(terminal);
@@ -504,20 +533,37 @@ export async function unlinkTerminal(storeId: string, terminalId: string) {
   });
 }
 
-export function currentShift(storeId: string, branchId?: string | null): Shift | undefined {
-  const db = readDb();
-  const filter = resolveBranchFilter(db, storeId, branchId);
-  if (filter === "all") return db.shifts.find((s) => s.storeId === storeId && !s.closedAt);
-  return db.shifts.find((s) => s.storeId === storeId && s.branchId === filter && !s.closedAt);
+function resolveTerminal(db: Awaited<ReturnType<typeof readDb>>, storeId: string, branchId?: string | null, terminalId?: string | null): Terminal | undefined {
+  if (terminalId && terminalId !== "all") {
+    return db.terminals.find((t) => t.storeId === storeId && (t.id === terminalId || t.publicId === terminalId));
+  }
+  const target = branchId && branchId !== "all" ? operationalBranchId(db, storeId, branchId) : defaultBranch(db, storeId)?.id;
+  return db.terminals.find((t) => t.storeId === storeId && (!target || t.branchId === target)) ?? db.terminals.find((t) => t.storeId === storeId);
 }
 
-export async function openShift(storeId: string, cashierId: string, openingCashAmd: number, branchId?: string | null) {
+function matchesTill(terminalId: string | undefined, filter?: string | null): boolean {
+  return !filter || filter === "all" || terminalId === filter;
+}
+
+export async function currentShift(storeId: string, branchId?: string | null, terminalId?: string | null): Promise<Shift | undefined> {
+  const db = await readDb();
+  const filter = resolveBranchFilter(db, storeId, branchId);
+  return db.shifts.find(
+    (s) =>
+      s.storeId === storeId &&
+      !s.closedAt &&
+      (filter === "all" || s.branchId === filter) &&
+      matchesTill(s.terminalId, terminalId)
+  );
+}
+
+export async function openShift(storeId: string, cashierId: string, openingCashAmd: number, branchId?: string | null, terminalId?: string | null) {
   return mutateDb((db) => {
-    const target = operationalBranchId(db, storeId, branchId);
-    if (db.shifts.some((s) => s.storeId === storeId && s.branchId === target && !s.closedAt)) {
+    const terminal = resolveTerminal(db, storeId, branchId, terminalId);
+    const target = terminal?.branchId ?? operationalBranchId(db, storeId, branchId);
+    if (db.shifts.some((s) => s.storeId === storeId && s.terminalId === (terminal?.id ?? "till-1") && !s.closedAt)) {
       throw new DomainError("shift_already_open");
     }
-    const terminal = db.terminals.find((t) => t.storeId === storeId && t.branchId === target) ?? db.terminals.find((t) => t.storeId === storeId);
     const shift: Shift = {
       id: newId(),
       storeId,
@@ -536,7 +582,7 @@ export async function openShift(storeId: string, cashierId: string, openingCashA
   });
 }
 
-function expectedCash(db: ReturnType<typeof readDb>, shift: Shift): number {
+function expectedCash(db: Awaited<ReturnType<typeof readDb>>, shift: Shift): number {
   const receipts = db.receipts.filter((r) => r.shiftId === shift.id);
   const cashSales = receipts.filter((r) => r.type === "sale").reduce((s, r) => s + r.cashAmd, 0);
   const cashReturns = receipts.filter((r) => r.type === "return").reduce((s, r) => s + r.cashAmd, 0);
@@ -546,10 +592,11 @@ function expectedCash(db: ReturnType<typeof readDb>, shift: Shift): number {
   return shift.openingCashAmd + cashSales - cashReturns + cashIn - cashOut;
 }
 
-export async function closeShift(storeId: string, closingCashAmd: number, branchId?: string | null) {
+export async function closeShift(storeId: string, closingCashAmd: number, branchId?: string | null, terminalId?: string | null) {
   return mutateDb((db) => {
-    const target = operationalBranchId(db, storeId, branchId);
-    const shift = db.shifts.find((s) => s.storeId === storeId && s.branchId === target && !s.closedAt);
+    const terminal = resolveTerminal(db, storeId, branchId, terminalId);
+    const target = terminal?.branchId ?? operationalBranchId(db, storeId, branchId);
+    const shift = db.shifts.find((s) => s.storeId === storeId && s.branchId === target && s.terminalId === (terminal?.id ?? s.terminalId) && !s.closedAt);
     if (!shift) throw new DomainError("no_open_shift");
     shift.expectedCashAmd = expectedCash(db, shift);
     shift.closingCashAmd = closingCashAmd;
@@ -561,11 +608,12 @@ export async function closeShift(storeId: string, closingCashAmd: number, branch
 
 export async function recordCashOp(
   storeId: string,
-  input: { isCashIn: boolean; amountAmd: number; description?: string; idempotencyKey?: string; branchId?: string | null }
+  input: { isCashIn: boolean; amountAmd: number; description?: string; idempotencyKey?: string; branchId?: string | null; terminalId?: string | null }
 ) {
   return mutateDb((db) => {
-    const target = operationalBranchId(db, storeId, input.branchId);
-    const shift = db.shifts.find((s) => s.storeId === storeId && s.branchId === target && !s.closedAt);
+    const terminal = resolveTerminal(db, storeId, input.branchId, input.terminalId);
+    const target = terminal?.branchId ?? operationalBranchId(db, storeId, input.branchId);
+    const shift = db.shifts.find((s) => s.storeId === storeId && s.terminalId === (terminal?.id ?? s.terminalId) && !s.closedAt);
     if (!shift) throw new DomainError("no_open_shift");
     const key = input.idempotencyKey ?? newId();
     const existing = db.cashOps.find((c) => c.idempotencyKey === key);
@@ -575,6 +623,7 @@ export async function recordCashOp(
       idempotencyKey: key,
       storeId,
       branchId: target,
+      terminalId: shift.terminalId,
       shiftId: shift.id,
       isCashIn: input.isCashIn,
       amountAmd: input.amountAmd,
@@ -586,25 +635,25 @@ export async function recordCashOp(
   });
 }
 
-export function listShifts(storeId: string, branchId?: string | null) {
-  const db = readDb();
+export async function listShifts(storeId: string, branchId?: string | null, terminalId?: string | null) {
+  const db = await readDb();
   const filter = resolveBranchFilter(db, storeId, branchId);
   return db.shifts
-    .filter((s) => s.storeId === storeId && (filter === "all" || s.branchId === filter))
+    .filter((s) => s.storeId === storeId && (filter === "all" || s.branchId === filter) && matchesTill(s.terminalId, terminalId))
     .map((s) => ({ ...s, expectedCashAmd: s.expectedCashAmd ?? expectedCash(db, s) }))
     .sort((a, b) => b.openedAt.localeCompare(a.openedAt));
 }
 
-export function listReceipts(storeId: string, branchId?: string | null) {
-  const db = readDb();
+export async function listReceipts(storeId: string, branchId?: string | null, terminalId?: string | null) {
+  const db = await readDb();
   const filter = resolveBranchFilter(db, storeId, branchId);
   return db.receipts
-    .filter((r) => r.storeId === storeId && (filter === "all" || r.branchId === filter))
+    .filter((r) => r.storeId === storeId && (filter === "all" || r.branchId === filter) && matchesTill(r.terminalId, terminalId))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-export function getReceipt(storeId: string, id: string) {
-  return readDb().receipts.find((r) => r.storeId === storeId && r.id === id);
+export async function getReceipt(storeId: string, id: string) {
+  return await (await readDb()).receipts.find((r) => r.storeId === storeId && r.id === id);
 }
 
 function lineTotal(price: number, qty: number, discountPct: number): number {
@@ -613,15 +662,16 @@ function lineTotal(price: number, qty: number, discountPct: number): number {
   return Math.max(0, Math.round(gross - discount));
 }
 
-export function previewSale(
+export async function previewSale(
   storeId: string,
   lines: QueueLine[],
   payments: { cash: number; card: number; idram: number },
-  branchId?: string | null
+  branchId?: string | null,
+  terminalId?: string | null
 ) {
-  const db = readDb();
-  const target = operationalBranchId(db, storeId, branchId);
-  const terminal = db.terminals.find((t) => t.storeId === storeId && t.branchId === target) ?? db.terminals.find((t) => t.storeId === storeId);
+  const db = await readDb();
+  const terminal = resolveTerminal(db, storeId, branchId, terminalId);
+  const target = terminal?.branchId ?? operationalBranchId(db, storeId, branchId);
   const items = lines.map((line, idx) => {
     const raw = db.products.find((p) => p.id === line.productId && p.storeId === storeId);
     if (!raw) throw new DomainError("product_missing");
@@ -679,13 +729,14 @@ export async function completeSale(
     idramAmd: number;
     idempotencyKey?: string;
     branchId?: string | null;
+    terminalId?: string | null;
   }
 ) {
-  const preview = previewSale(storeId, input.lines, {
+  const preview = await previewSale(storeId, input.lines, {
     cash: input.cashAmd,
     card: input.cardAmd,
     idram: input.idramAmd,
-  }, input.branchId);
+  }, input.branchId, input.terminalId);
   if (!preview.ok) throw new DomainError(preview.error);
   let cashAmd = input.cashAmd;
   const cardAmd = input.cardAmd;
@@ -700,10 +751,10 @@ export async function completeSale(
     const key = input.idempotencyKey ?? newId();
     const dup = db.receipts.find((r) => r.idempotencyKey === key);
     if (dup) return dup;
-    const target = operationalBranchId(db, storeId, input.branchId);
-    const shift = db.shifts.find((s) => s.storeId === storeId && s.branchId === target && !s.closedAt);
+    const terminal = resolveTerminal(db, storeId, input.branchId, input.terminalId);
+    const target = terminal?.branchId ?? operationalBranchId(db, storeId, input.branchId);
+    const shift = db.shifts.find((s) => s.storeId === storeId && s.terminalId === (terminal?.id ?? s.terminalId) && !s.closedAt);
     if (!shift) throw new DomainError("no_open_shift");
-    const terminal = db.terminals.find((t) => t.storeId === storeId && t.branchId === target);
     const receiptId = newId();
     const items: ReceiptItem[] = preview.items.map((item) => {
       const product = db.products.find((p) => p.id === item.product.id);
@@ -733,6 +784,7 @@ export async function completeSale(
       idempotencyKey: key,
       storeId,
       branchId: target,
+      terminalId: shift.terminalId,
       shiftId: shift.id,
       type: "sale",
       originalReceiptId: null,
@@ -742,7 +794,7 @@ export async function completeSale(
       idramAmd,
       useExtPOS: terminal?.useExtPOS ?? false,
       hdmCrn: terminal?.hdmCrn ?? "CLOUD-PREVIEW",
-      hdmRseq: db.receipts.filter((r) => r.storeId === storeId && r.branchId === target).length + 1,
+      hdmRseq: db.receipts.filter((r) => r.storeId === storeId && r.terminalId === shift.terminalId).length + 1,
       hdmFiscal: `PREVIEW-${receiptId.slice(0, 8)}`,
       createdAt: nowIso(),
       items,
@@ -768,7 +820,8 @@ export async function returnReceipt(
     if (dup) return dup;
     const original = db.receipts.find((r) => r.id === input.receiptId && r.storeId === storeId && r.type === "sale");
     if (!original) throw new DomainError("not_found", 404);
-    const shift = db.shifts.find((s) => s.storeId === storeId && s.branchId === original.branchId && !s.closedAt);
+    const shift = db.shifts.find((s) => s.storeId === storeId && s.terminalId === original.terminalId && !s.closedAt)
+      ?? db.shifts.find((s) => s.storeId === storeId && s.branchId === original.branchId && !s.closedAt);
     if (!shift) throw new DomainError("no_open_shift");
 
     const priorReturns = db.receipts.filter((r) => r.originalReceiptId === original.id && r.type === "return");
@@ -834,6 +887,7 @@ export async function returnReceipt(
       idempotencyKey: key,
       storeId,
       branchId: original.branchId,
+      terminalId: original.terminalId || shift.terminalId,
       shiftId: shift.id,
       type: "return",
       originalReceiptId: original.id,
@@ -853,22 +907,24 @@ export async function returnReceipt(
   });
 }
 
-export function lookupBarcode(storeId: string, barcode: string, branchId?: string | null) {
-  const products = listProducts(storeId, branchId);
+export async function lookupBarcode(storeId: string, barcode: string, branchId?: string | null) {
+  const products = await listProducts(storeId, branchId);
   return matchProductByBarcode(barcode, products);
 }
 
-export function getQueues(storeId: string, branchId?: string | null): HeldQueue[] {
-  const db = readDb();
-  const target = operationalBranchId(db, storeId, branchId);
-  return db.queues.filter((q) => q.storeId === storeId && q.branchId === target);
+export async function getQueues(storeId: string, branchId?: string | null, terminalId?: string | null): Promise<HeldQueue[]> {
+  const db = await readDb();
+  const terminal = resolveTerminal(db, storeId, branchId, terminalId);
+  const target = terminal?.branchId ?? operationalBranchId(db, storeId, branchId);
+  return db.queues.filter((q) => q.storeId === storeId && q.branchId === target && matchesTill(q.terminalId, terminal?.id ?? terminalId));
 }
 
-export async function saveQueue(storeId: string, cashierId: string, slot: number, items: QueueLine[], branchId?: string | null) {
+export async function saveQueue(storeId: string, cashierId: string, slot: number, items: QueueLine[], branchId?: string | null, terminalId?: string | null) {
   if (slot < 1 || slot > 9) throw new DomainError("invalid_slot");
   return mutateDb((db) => {
-    const target = operationalBranchId(db, storeId, branchId);
-    const existing = db.queues.find((q) => q.storeId === storeId && q.branchId === target && q.slot === slot);
+    const terminal = resolveTerminal(db, storeId, branchId, terminalId);
+    const target = terminal?.branchId ?? operationalBranchId(db, storeId, branchId);
+    const existing = db.queues.find((q) => q.storeId === storeId && q.terminalId === (terminal?.id ?? "") && q.slot === slot);
     if (existing) {
       existing.items = items;
       existing.cashierId = cashierId;
@@ -879,6 +935,7 @@ export async function saveQueue(storeId: string, cashierId: string, slot: number
       id: newId(),
       storeId,
       branchId: target,
+      terminalId: terminal?.id ?? "till-1",
       slot,
       label: `Q${slot}`,
       cashierId,
@@ -890,24 +947,33 @@ export async function saveQueue(storeId: string, cashierId: string, slot: number
   });
 }
 
-export function dashboard(storeId: string, branchId?: string | null) {
-  const db = readDb();
+export async function dashboard(storeId: string, branchId?: string | null, terminalId?: string | null) {
+  const db = await readDb();
   const filter = resolveBranchFilter(db, storeId, branchId);
   const today = startOfTodayIso();
   const receipts = db.receipts.filter(
-    (r) => r.storeId === storeId && r.createdAt >= today && r.type === "sale" && (filter === "all" || r.branchId === filter)
+    (r) =>
+      r.storeId === storeId &&
+      r.createdAt >= today &&
+      r.type === "sale" &&
+      (filter === "all" || r.branchId === filter) &&
+      matchesTill(r.terminalId, terminalId)
   );
   const sales = receipts.reduce((s, r) => s + r.totalAmd, 0);
   const cash = receipts.reduce((s, r) => s + r.cashAmd, 0);
   const card = receipts.reduce((s, r) => s + r.cardAmd, 0);
   const idram = receipts.reduce((s, r) => s + r.idramAmd, 0);
   const shift =
-    filter === "all"
-      ? db.shifts.find((s) => s.storeId === storeId && !s.closedAt) ?? null
-      : db.shifts.find((s) => s.storeId === storeId && s.branchId === filter && !s.closedAt) ?? null;
-  const lowStock = productsFor(storeId, filter).filter((p) => p.stockQty <= p.minStockQty);
+    db.shifts.find(
+      (s) =>
+        s.storeId === storeId &&
+        !s.closedAt &&
+        (filter === "all" || s.branchId === filter) &&
+        matchesTill(s.terminalId, terminalId)
+    ) ?? null;
+  const lowStock = (await productsFor(storeId, filter)).filter((p) => p.stockQty <= p.minStockQty);
   const lastSync = db.syncEvents
-    .filter((e) => e.storeId === storeId && (filter === "all" || e.branchId === filter))
+    .filter((e) => e.storeId === storeId && (filter === "all" || e.branchId === filter) && matchesTill(e.terminalId, terminalId))
     .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))[0];
   return {
     sales,
@@ -918,38 +984,52 @@ export function dashboard(storeId: string, branchId?: string | null) {
     lowStock,
     lastSyncAt: lastSync?.receivedAt ?? null,
     branches: listBranches(db, storeId),
+    terminals: db.terminals.filter((t) => t.storeId === storeId && (filter === "all" || t.branchId === filter)),
     store: db.stores.find((s) => s.id === storeId) ?? null,
     branchFilter: filter,
+    terminalFilter: terminalId ?? "all",
   };
 }
 
-export function listStaff(organizationId: string) {
-  return readDb()
-    .users.filter((u) => u.organizationId === organizationId)
-    .map(publicUser);
+export async function listStaff(organizationId: string) {
+  return (await readDb()).users.filter((u) => u.organizationId === organizationId).map(publicUser);
 }
 
 export async function addStaff(
   organizationId: string,
   storeId: string,
-  input: { name: string; phone?: string; email?: string; password: string; role: Role }
+  input: { name: string; phone?: string; email?: string; password: string; role: Role; branchId?: string | null; terminalId?: string | null }
 ) {
   if (input.role === "owner") throw new DomainError("cannot_add_owner");
+  if (input.role !== "cashier" && input.role !== "warehouse" && input.role !== "manager") {
+    throw new DomainError("invalid_role");
+  }
   return mutateDb((db) => {
     const phone = input.phone?.trim() || null;
     const email = input.email?.trim().toLowerCase() || null;
     if (!phone && !email) throw new DomainError("login_required");
     if (phone && db.users.some((u) => u.phone === phone)) throw new DomainError("phone_taken", 409);
     if (email && db.users.some((u) => u.email === email)) throw new DomainError("email_taken", 409);
+    const branch = input.branchId ? getBranch(db, storeId, input.branchId) : defaultBranch(db, storeId);
+    const terminal = input.terminalId
+      ? db.terminals.find((t) => t.storeId === storeId && (t.id === input.terminalId || t.publicId === input.terminalId))
+      : input.role === "cashier"
+        ? db.terminals.find((t) => t.storeId === storeId && t.branchId === branch?.id)
+        : undefined;
+    if (input.role === "cashier" && !terminal) throw new DomainError("terminal_required");
     const user: User = {
       id: newId(),
       organizationId,
       storeId,
+      branchId: branch?.id ?? null,
+      terminalId: terminal?.id ?? null,
       email,
       phone,
       name: input.name,
       role: input.role,
       passwordHash: hashPassword(input.password),
+      googleId: null,
+      emailVerified: Boolean(email),
       createdAt: nowIso(),
     };
     db.users.push(user);
@@ -1013,8 +1093,8 @@ export async function updateSettings(
   });
 }
 
-export function getSettingsBundle(storeId: string) {
-  const db = readDb();
+export async function getSettingsBundle(storeId: string) {
+  const db = await readDb();
   const store = db.stores.find((s) => s.id === storeId);
   const branch = defaultBranch(db, storeId);
   const terminal = branch ? db.terminals.find((t) => t.branchId === branch.id) : db.terminals.find((t) => t.storeId === storeId);
@@ -1027,19 +1107,22 @@ export function getSettingsBundle(storeId: string) {
   };
 }
 
-export function getSubscription(organizationId: string): Subscription | null {
-  const sub = readDb().subscriptions.find((s) => s.organizationId === organizationId);
+export async function getSubscription(organizationId: string): Promise<Subscription | null> {
+  const sub = (await readDb()).subscriptions.find((s) => s.organizationId === organizationId);
   return sub ? evaluateSubscription(sub) : null;
 }
 
 export async function createInvoice(organizationId: string, planId: PlanId, method: string) {
   return mutateDb((db) => {
+    const plan = db.tariffPlans.find((p) => p.code === planId && p.isActive);
+    const storeId = db.stores.find((s) => s.organizationId === organizationId)?.id ?? "";
     const invoice: Invoice = {
       id: newId(),
       organizationId,
+      storeId,
       billNo: `MP${Date.now()}`,
       planId,
-      amountAmd: planPrice(planId),
+      amountAmd: plan?.priceAmd ?? planPrice(planId),
       status: "pending",
       method,
       idramTransId: null,
@@ -1048,13 +1131,20 @@ export async function createInvoice(organizationId: string, planId: PlanId, meth
     };
     db.invoices.push(invoice);
     const sub = db.subscriptions.find((s) => s.organizationId === organizationId);
-    if (sub) sub.planId = planId;
+    if (sub) {
+      sub.planId = planId;
+      if (plan) {
+        sub.seatLimit = plan.maxTerminals;
+        sub.maxBranches = null;
+        sub.maxTerminals = null;
+      }
+    }
     return invoice;
   });
 }
 
-export function getInvoiceByBillNo(billNo: string) {
-  return readDb().invoices.find((i) => i.billNo === billNo);
+export async function getInvoiceByBillNo(billNo: string) {
+  return await (await readDb()).invoices.find((i) => i.billNo === billNo);
 }
 
 export async function markInvoicePaid(billNo: string, transId: string) {
@@ -1076,8 +1166,8 @@ export async function markInvoicePaid(billNo: string, transId: string) {
   });
 }
 
-export function listInvoices(organizationId: string) {
-  return readDb().invoices.filter((i) => i.organizationId === organizationId);
+export async function listInvoices(organizationId: string) {
+  return await (await readDb()).invoices.filter((i) => i.organizationId === organizationId);
 }
 
 export async function ingestSyncEvents(
@@ -1098,7 +1188,8 @@ export async function ingestSyncEvents(
     const duplicateKeys: string[] = [];
     for (const event of events) {
       if (!event?.idempotencyKey) continue;
-      if (db.syncEvents.some((e) => e.idempotencyKey === event.idempotencyKey)) {
+      const eventTerminalId = terminal?.id ?? event.terminalId;
+      if (db.syncEvents.some((e) => e.storeId === storeId && e.terminalId === eventTerminalId && e.idempotencyKey === event.idempotencyKey)) {
         duplicateKeys.push(event.idempotencyKey);
         continue;
       }
@@ -1108,7 +1199,7 @@ export async function ingestSyncEvents(
         idempotencyKey: event.idempotencyKey,
         storeId,
         branchId,
-        terminalId: terminal?.id ?? event.terminalId,
+        terminalId: eventTerminalId,
         deviceId: meta?.deviceId ?? null,
         eventType: event.eventType,
         payload: (event.payload ?? {}) as Record<string, unknown>,
@@ -1120,8 +1211,8 @@ export async function ingestSyncEvents(
   });
 }
 
-export function pullCatalog(storeId: string, since?: string, meta?: { deviceId?: string; branchId?: string }) {
-  const db = readDb();
+export async function pullCatalog(storeId: string, since?: string, meta?: { deviceId?: string; branchId?: string; terminalId?: string }) {
+  const db = await readDb();
   let terminal: Terminal | undefined;
   if (meta?.deviceId) {
     try {
@@ -1131,10 +1222,10 @@ export function pullCatalog(storeId: string, since?: string, meta?: { deviceId?:
     }
   }
   const branchId = terminal?.branchId ?? (meta?.branchId ? operationalBranchId(db, storeId, meta.branchId) : defaultBranch(db, storeId)?.id);
-  const products = listProducts(storeId, branchId).filter((p) => !since || p.updatedAt > since);
-  const store = getStore(storeId);
+  const products = (await listProducts(storeId, branchId)).filter((p) => !since || p.updatedAt > since);
+  const store = await getStore(storeId);
   const branch = branchId ? getBranch(db, storeId, branchId) : defaultBranch(db, storeId);
-  const resolvedTerminal = terminal ?? (branch ? db.terminals.find((t) => t.branchId === branch.id) : getTerminal(storeId));
+  const resolvedTerminal = terminal ?? (branch ? db.terminals.find((t) => t.branchId === branch.id) : await getTerminal(storeId));
   return {
     store,
     branch: branch ?? null,
@@ -1163,7 +1254,7 @@ export async function importProducts(
         unit: row.unit ?? "հատ",
         barcodes: row.barcode ? [row.barcode] : [],
         stockQty: row.qty ?? 0,
-        dep: getStore(storeId)?.defaultDep ?? 1,
+        dep: (await getStore(storeId))?.defaultDep ?? 1,
       },
       branchId
     );

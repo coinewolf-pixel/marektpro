@@ -15,7 +15,9 @@ interface Staff {
 export default function StaffPage() {
   const { t } = useLocale();
   const [staff, setStaff] = useState<Staff[]>([]);
-  const [form, setForm] = useState({ name: "", phone: "", email: "", password: "", role: "cashier" as Role });
+  const [form, setForm] = useState({ name: "", phone: "", email: "", password: "", role: "cashier" as Role, branchId: "", terminalId: "" });
+  const [branches, setBranches] = useState<Array<{ id: string; name: string }>>([]);
+  const [tills, setTills] = useState<Array<{ id: string; name: string; branchId: string }>>([]);
   const [error, setError] = useState("");
 
   async function load() {
@@ -26,6 +28,12 @@ export default function StaffPage() {
     }
     const data = (await res.json()) as { staff: Staff[] };
     setStaff(data.staff);
+    const chain = (await fetch("/api/branches").then((r) => r.json())) as {
+      branches?: Array<{ id: string; name: string }>;
+      terminals?: Array<{ id: string; name: string; branchId: string }>;
+    };
+    setBranches(chain.branches ?? []);
+    setTills(chain.terminals ?? []);
   }
 
   useEffect(() => {
@@ -57,7 +65,32 @@ export default function StaffPage() {
             {t("staff.role")}
             <select value={form.role} onChange={(e: any) => setForm({ ...form, role: (e.target as HTMLSelectElement).value as Role })}>
               <option value="cashier">{t("staff.cashier")}</option>
+              <option value="warehouse">{t("staff.warehouse")}</option>
               <option value="manager">{t("staff.manager")}</option>
+            </select>
+          </label>
+          <label className="field">
+            {t("branch.label")}
+            <select value={form.branchId} onChange={(e: any) => setForm({ ...form, branchId: (e.target as HTMLSelectElement).value })}>
+              <option value="">{t("branch.all")}</option>
+              {branches.map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            {t("till.label")}
+            <select value={form.terminalId} onChange={(e: any) => setForm({ ...form, terminalId: (e.target as HTMLSelectElement).value })}>
+              <option value="">{t("till.all")}</option>
+              {tills
+                .filter((till) => !form.branchId || till.branchId === form.branchId)
+                .map((till) => (
+                  <option key={till.id} value={till.id}>
+                    {till.name}
+                  </option>
+                ))}
             </select>
           </label>
           <label className="field">
@@ -94,7 +127,15 @@ export default function StaffPage() {
           {staff.map((s) => (
             <tr key={s.id}>
               <td>{s.name}</td>
-              <td>{s.role === "owner" ? t("staff.owner") : s.role === "manager" ? t("staff.manager") : t("staff.cashier")}</td>
+              <td>
+                {s.role === "owner"
+                  ? t("staff.owner")
+                  : s.role === "manager"
+                    ? t("staff.manager")
+                    : s.role === "warehouse"
+                      ? t("staff.warehouse")
+                      : t("staff.cashier")}
+              </td>
               <td>{s.phone || s.email}</td>
             </tr>
           ))}
