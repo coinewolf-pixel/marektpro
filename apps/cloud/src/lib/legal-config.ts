@@ -6,9 +6,9 @@
 export const LEGAL = {
   brand: "MarketPro",
   domain: "marketpro.am",
-  companyNameHy: "«ՄարկետՊրո» ՍՊԸ",
-  companyNameRu: "ООО «МаркетПро»",
-  tin: "00000000",
+  companyNameHy: "«Գոլդ Քարս» ՍՊԸ",
+  companyNameRu: "ООО «Голд Карс»",
+  tin: "01068488",
   addressHy: "ՀՀ, ք. Երևան, Աբովյան փող. 1",
   addressRu: "РА, г. Ереван, ул. Абовяна 1",
   email: "legal@marketpro.am",
@@ -18,7 +18,7 @@ export const LEGAL = {
   telegram: "@marketpro_am",
   bankNameHy: "«Ամերիաբանկ» ՓԲԸ",
   bankNameRu: "ЗАО «Америабанк»",
-  bankAccount: "1570000000000000",
+  bankAccount: "1570096460664600",
   idramAccountEnv: "IDRAM_REC_ACCOUNT",
   trialDays: 14,
   graceDays: 3,
@@ -30,6 +30,12 @@ export const LEGAL = {
 } as const;
 
 export type PlanId = keyof typeof LEGAL.plans;
+
+/** Public Telegram chat URL derived from LEGAL.telegram so every button updates with the handle. */
+export function telegramUrl(handle: string = LEGAL.telegram): string {
+  const username = handle.trim().replace(/^@+/, "");
+  return `https://t.me/${username}`;
+}
 
 export function planSeatLimit(planId: PlanId): number {
   return LEGAL.plans[planId].tills;

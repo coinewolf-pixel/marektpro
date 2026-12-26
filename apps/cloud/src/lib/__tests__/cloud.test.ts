@@ -10,6 +10,23 @@ import { requirePermission, stripCost } from "../rbac-http";
 import { signSession, SESSION_COOKIE } from "../session";
 import { emptyDatabase } from "../types";
 import { atgHeadingCount } from "../classifiers";
+import { LEGAL, telegramUrl } from "../legal-config";
+
+describe("Gold Cars LLC legal identity", () => {
+  it("publishes the owner TIN, Ameriabank account, and Telegram URL from the handle", () => {
+    expect(LEGAL.companyNameHy).toBe("«Գոլդ Քարս» ՍՊԸ");
+    expect(LEGAL.companyNameRu).toBe("ООО «Голд Карс»");
+    expect(LEGAL.tin).toBe("01068488");
+    expect(LEGAL.bankNameHy).toBe("«Ամերիաբանկ» ՓԲԸ");
+    expect(LEGAL.bankNameRu).toBe("ЗАО «Америабанк»");
+    expect(LEGAL.bankAccount).toBe("1570096460664600");
+    expect(LEGAL.email).toBe("legal@marketpro.am");
+    expect(LEGAL.supportEmail).toBe("support@marketpro.am");
+    expect(LEGAL.telegram).toBe("@marketpro_am");
+    expect(telegramUrl()).toBe("https://t.me/marketpro_am");
+    expect(telegramUrl("@other_handle")).toBe("https://t.me/other_handle");
+  });
+});
 
 describe("HY / RU cloud i18n parity", () => {
   it("has identical non-empty keys", () => {

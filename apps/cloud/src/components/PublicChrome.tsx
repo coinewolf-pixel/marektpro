@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { LanguageSwitcher, useLocale } from "./LocaleProvider";
 import { PaymentLogos } from "./PaymentLogos";
+import { FloatingTelegram, TelegramButton } from "./TelegramButton";
 import { LEGAL } from "@/lib/legal-config";
 
 export function PublicHeader() {
@@ -50,8 +51,10 @@ export function PublicFooter() {
             <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a> · <a href={`tel:${LEGAL.phone.replace(/\s/g, "")}`}>{LEGAL.phone}</a>
           </div>
           <div>
-            <a href={`https://wa.me/${LEGAL.whatsapp.replace(/[^\d]/g, "")}`}>WhatsApp {LEGAL.whatsapp}</a> ·{" "}
-            <a href={`https://t.me/${LEGAL.telegram.replace("@", "")}`}>Telegram {LEGAL.telegram}</a>
+            <a href={`https://wa.me/${LEGAL.whatsapp.replace(/[^\d]/g, "")}`}>WhatsApp {LEGAL.whatsapp}</a>
+          </div>
+          <div className="footer-telegram">
+            <TelegramButton label={t("contacts.writeTelegram")} />
           </div>
         </div>
         <div>
@@ -80,6 +83,7 @@ export function PublicFooter() {
           </div>
         </div>
       </div>
+      <FloatingTelegram label={t("telegram.float")} />
     </footer>
   );
 }
