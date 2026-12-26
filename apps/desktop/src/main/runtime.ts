@@ -4,11 +4,13 @@ import { app } from "electron";
 import { matchProductByBarcode } from "@marketpro/shared";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import { SimulatedHdmClient, TcpHdmClient, type HdmClient, type HdmConnectionConfig } from "../devices/hdm-client.js";
+import { discoverHdmOnLan } from "../devices/hdm-discover.js";
+import { getLocalNetworkInfo } from "../shared/local-network.js";
 import { SerialScales } from "../devices/scales.js";
 import { EscPosThermalPrinter } from "../devices/thermal-printer.js";
 import { openDatabase, type MarketProDb } from "./db.js";
 import { SyncWorker } from "./sync-worker.js";
-import type { DesktopSettings, HardwareStatus } from "../shared/types.js";
+import type { DesktopSettings, HardwareStatus, HdmDiscoverHit, HdmTestResult, LocalNetworkInfo } from "../shared/types.js";
 
 export interface DesktopRuntime {
   db: MarketProDb;
@@ -18,6 +20,9 @@ export interface DesktopRuntime {
   getHdm: () => HdmClient;
   hardwareStatus: () => Promise<HardwareStatus>;
   reloadDevices: () => Promise<void>;
+  getLocalNetworkInfo: () => LocalNetworkInfo;
+  discoverHdm: (port?: number) => Promise<HdmDiscoverHit[]>;
+  testHdm: (target?: { host?: string; port?: number }) => Promise<HdmTestResult>;
 }
 
 export function resolveClassifiersDir(): string {
@@ -97,8 +102,12 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     const settings = db.getSettings();
     let hdm: HardwareStatus["hdm"] = settings.hdmSimulation ? "simulation" : "offline";
     if (!settings.hdmSimulation) {
-      const ping = await getHdm().ping();
-      hdm = ping.ok ? "ready" : "offline";
+      if (!settings.hdmHost.trim()) {
+        hdm = "offline";
+      } else {
+        const ping = await getHdm().ping();
+        hdm = ping.ok ? "ready" : "offline";
+      }
     }
     return {
       scanner: "ready",
@@ -106,6 +115,31 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
       hdm,
       printer: settings.printerSimulation ? "simulation" : "ready",
     };
+  };
+
+  const testHdm = async (target?: { host?: string; port?: number }): Promise<HdmTestResult> => {
+    const settings = db.getSettings();
+    const host = (target?.host ?? settings.hdmHost).trim();
+    const port = Number(target?.port ?? settings.hdmPort) || 1025;
+    if (!host) {
+      return { ok: false, code: "empty_host", detail: "" };
+    }
+    if (settings.hdmSimulation) {
+      const ping = await new SimulatedHdmClient(hdmConfigFromSettings(settings)).ping();
+      return { ok: ping.ok, code: ping.ok ? "simulation" : "error", detail: ping.detail };
+    }
+    const client = new TcpHdmClient({
+      ...hdmConfigFromSettings(settings),
+      host,
+      port,
+    });
+    const ping = await client.ping();
+    await client.logout().catch(() => undefined);
+    if (ping.ok) {
+      return { ok: true, code: "ok", detail: ping.detail };
+    }
+    const timeout = /timeout/i.test(ping.detail);
+    return { ok: false, code: timeout ? "timeout" : "error", detail: ping.detail };
   };
 
   await scales.connect();
@@ -123,6 +157,12 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     getHdm,
     hardwareStatus,
     reloadDevices,
+    getLocalNetworkInfo,
+    discoverHdm: (port) =>
+      discoverHdmOnLan({
+        port: port && port > 0 ? port : db.getSettings().hdmPort || 1025,
+      }),
+    testHdm,
   };
 }
 

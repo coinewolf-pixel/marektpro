@@ -374,12 +374,19 @@ export function registerIpc(runtime: DesktopRuntime): void {
     });
   });
 
-  ipcMain.handle("hardware:testHdm", async () => {
+  ipcMain.handle("hardware:testHdm", async (_e, target?: { host?: string; port?: number }) => {
     requirePerm("shift_admin");
-    const hdm = runtime.getHdm();
-    const result = await hdm.ping();
-    await hdm.logout().catch(() => undefined);
-    return result;
+    return runtime.testHdm(target);
+  });
+
+  ipcMain.handle("network:getLocalInfo", async () => {
+    requirePerm("shift_admin");
+    return runtime.getLocalNetworkInfo();
+  });
+
+  ipcMain.handle("hdm:discover", async (_e, port?: number) => {
+    requirePerm("shift_admin");
+    return runtime.discoverHdm(port);
   });
 
   ipcMain.handle("sync:status", async () => runtime.sync.getStatus());

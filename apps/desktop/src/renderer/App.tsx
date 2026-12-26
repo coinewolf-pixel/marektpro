@@ -23,7 +23,10 @@ import type {
   DesktopGate,
   DesktopSettings,
   HardwareStatus,
+  HdmDiscoverHit,
+  HdmTestResult,
   HeldQueueRecord,
+  LocalNetworkInfo,
   PaymentMethod,
   ProductRecord,
   ReceiptRecord,
@@ -772,14 +775,125 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
   );
 }
 
+function hdmTestMessage(locale: Locale, result: HdmTestResult): string {
+  if (result.code === "ok") {
+    return result.detail && result.detail !== "ok" ? `${dt(locale, "hw.testOk")} · ${result.detail}` : dt(locale, "hw.testOk");
+  }
+  if (result.code === "simulation") return dt(locale, "hw.testSimulation");
+  if (result.code === "empty_host") return dt(locale, "hw.testEmptyIp");
+  if (result.code === "timeout") return dt(locale, "hw.testTimeout");
+  return dt(locale, "hw.testFail");
+}
+
 function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings: DesktopSettings; onSaved: (s: DesktopSettings) => void }) {
   const [form, setForm] = useState(settings);
-  const [test, setTest] = useState("");
+  const [network, setNetwork] = useState<LocalNetworkInfo | null>(null);
+  const [copiedIp, setCopiedIp] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [discovered, setDiscovered] = useState<HdmDiscoverHit[] | null>(null);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<HdmTestResult | null>(null);
+
+  useEffect(() => {
+    void window.marketpro.getLocalNetworkInfo().then(setNetwork).catch(() => setNetwork({ interfaces: [], suggestedHdmHost: "192.168.1.100" }));
+  }, []);
+
+  const hostPlaceholder = network?.suggestedHdmHost || "192.168.1.100";
+
+  async function copyIp(address: string) {
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopiedIp(address);
+      window.setTimeout(() => setCopiedIp((current) => (current === address ? null : current)), 1600);
+    } catch {
+      setCopiedIp(null);
+    }
+  }
+
+  async function discover() {
+    setScanning(true);
+    setDiscoverError(null);
+    setDiscovered(null);
+    try {
+      const hits = await window.marketpro.discoverHdm(form.hdmPort || 1025);
+      setDiscovered(hits);
+    } catch (err) {
+      setDiscoverError(err instanceof Error ? err.message : dt(locale, "error.generic"));
+      setDiscovered([]);
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function testConnection() {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const result = await window.marketpro.testHdm({ host: form.hdmHost, port: form.hdmPort });
+      setTestResult(result);
+    } catch {
+      setTestResult({ ok: false, code: "error", detail: "" });
+    } finally {
+      setTesting(false);
+    }
+  }
+
   return (
     <div className="view">
+      <section className="pc-ip-card">
+        <h2>{dt(locale, "hw.pcIpTitle")}</h2>
+        {network && network.interfaces.length === 0 && <p className="hint">{dt(locale, "hw.pcIpNone")}</p>}
+        <div className="pc-ip-list">
+          {(network?.interfaces ?? []).map((iface) => (
+            <div className="pc-ip-row" key={`${iface.name}:${iface.address}`}>
+              <div>
+                <strong>{iface.address}</strong>
+                <span className="muted"> · {dt(locale, "hw.iface")} {iface.name} · {iface.cidr}</span>
+              </div>
+              <button type="button" onClick={() => void copyIp(iface.address)}>
+                {copiedIp === iface.address ? dt(locale, "hw.copied") : dt(locale, "hw.copy")}
+              </button>
+            </div>
+          ))}
+        </div>
+        <p className="hint">{dt(locale, "hw.pcIpHint")}</p>
+      </section>
+      <div className="hdm-connect-row">
+        <label>{dt(locale, "hw.host")}
+          <input
+            value={form.hdmHost}
+            placeholder={hostPlaceholder}
+            onChange={(e) => setForm({ ...form, hdmHost: e.target.value })}
+          />
+        </label>
+        <label>{dt(locale, "hw.port")}
+          <input type="number" value={form.hdmPort} onChange={(e) => setForm({ ...form, hdmPort: Number(e.target.value) })} />
+        </label>
+        <button type="button" className="discover-btn" disabled={scanning} onClick={() => void discover()}>
+          {scanning ? dt(locale, "hw.scanning") : dt(locale, "hw.discover")}
+        </button>
+      </div>
+      {scanning && <p className="hint">{dt(locale, "hw.scanning")}</p>}
+      {discovered && discovered.length > 0 && (
+        <div className="hdm-discover-hits">
+          <span className="muted">{dt(locale, "hw.discoverFound")}</span>
+          {discovered.map((hit) => (
+            <button
+              type="button"
+              className="chip hdm-hit"
+              key={`${hit.ip}:${hit.port}`}
+              onClick={() => setForm({ ...form, hdmHost: hit.ip, hdmPort: hit.port })}
+            >
+              {hit.ip}:{hit.port} · {hit.latencyMs} ms
+            </button>
+          ))}
+        </div>
+      )}
+      {discovered && discovered.length === 0 && !scanning && (
+        <p className="hint">{discoverError ?? dt(locale, "hw.discoverNone")}</p>
+      )}
       <div className="formgrid">
-        <label>{dt(locale, "hw.host")}<input value={form.hdmHost} onChange={(e) => setForm({ ...form, hdmHost: e.target.value })} /></label>
-        <label>{dt(locale, "hw.port")}<input type="number" value={form.hdmPort} onChange={(e) => setForm({ ...form, hdmPort: Number(e.target.value) })} /></label>
         <label>{dt(locale, "hw.password")}<input value={form.hdmPassword} onChange={(e) => setForm({ ...form, hdmPassword: e.target.value })} /></label>
         <label>{dt(locale, "hw.cashier")}<input type="number" value={form.hdmCashier} onChange={(e) => setForm({ ...form, hdmCashier: Number(e.target.value) })} /></label>
         <label>{dt(locale, "hw.pin")}<input value={form.hdmPin} onChange={(e) => setForm({ ...form, hdmPin: e.target.value })} /></label>
@@ -810,8 +924,12 @@ function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings:
       </div>
       <div className="row" style={{ marginTop: 12 }}>
         <button className="primary" onClick={() => void window.marketpro.saveSettings(form).then(onSaved)}>{dt(locale, "hw.save")}</button>
-        <button onClick={() => void window.marketpro.testHdm().then((r) => setTest(`${r.ok} ${r.detail}`))}>{dt(locale, "hw.test")}</button>
-        <span>{test}</span>
+        <button disabled={testing} onClick={() => void testConnection()}>{dt(locale, "hw.test")}</button>
+        {testResult && (
+          <span className={`hdm-test-badge ${testResult.ok ? "ok" : "fail"}`}>
+            {testResult.ok ? "✓" : "!"} {hdmTestMessage(locale, testResult)}
+          </span>
+        )}
       </div>
     </div>
   );

@@ -115,3 +115,31 @@ table.data th, table.data td { border-bottom: 1px solid var(--line); padding: 8p
 .pin-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .pin-pad button { padding: 14px 8px; font-size: 20px; font-weight: 700; }
 .topbar .ghost.danger { border-color: #7a3030; color: #ffb4b4; }
+.pc-ip-card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  padding: 14px 16px; margin-bottom: 14px;
+}
+.pc-ip-card h2 { margin: 0 0 10px; font-size: 18px; }
+.pc-ip-list { display: flex; flex-direction: column; gap: 8px; }
+.pc-ip-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+}
+.pc-ip-row strong { font-size: 20px; letter-spacing: 0.02em; }
+.hdm-connect-row {
+  display: grid; grid-template-columns: minmax(180px, 1.2fr) 120px auto; gap: 8px;
+  align-items: end; margin-bottom: 10px;
+}
+.hdm-connect-row label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.hdm-connect-row input {
+  background: #0d1520; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+}
+.discover-btn { height: 38px; white-space: nowrap; }
+.hdm-discover-hits { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+.hdm-hit { background: #1f3d32; border-color: #2ea36a; }
+.hdm-test-badge {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 8px;
+  padding: 6px 10px; font-weight: 700;
+}
+.hdm-test-badge.ok { background: #143d2c; color: #3dd68c; }
+.hdm-test-badge.fail { background: #4a2222; color: #ff8a7a; }

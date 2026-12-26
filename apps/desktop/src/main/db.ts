@@ -36,7 +36,7 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   terminalPublicId: "",
   terminalToken: "",
   deviceId: "",
-  hdmHost: "192.168.1.50",
+  hdmHost: "",
   hdmPort: 1025,
   hdmPassword: "",
   hdmCashier: 3,
