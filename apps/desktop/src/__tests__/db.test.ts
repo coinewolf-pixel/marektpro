@@ -38,6 +38,7 @@ describe("SQLite offline data layer", () => {
     expect(db.getSettings().cloudUrl).toBe("https://marketpro.am");
     expect(db.getSettings().hdmHost).toBe("");
     expect(db.getSettings().hdmPort).toBe(1025);
+    expect(db.getSettings().hdmCrn).toBe("");
   });
 
   it("atomically checks out a sale, decrements stock, and writes an outbox event", () => {

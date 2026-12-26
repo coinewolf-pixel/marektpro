@@ -252,6 +252,12 @@ export class TcpHdmClient implements HdmClient {
   }
 
   async printSale(input: Omit<BuildSalePayloadInput, "terminalConfig" | "seq">): Promise<HdmFiscalResponse> {
+    // Validate classifier codes and departments before opening a TCP socket.
+    buildSalePayload({
+      ...input,
+      seq: 1,
+      terminalConfig: this.config.terminalConfig,
+    });
     await this.ensureSession();
     const cmd = buildSalePayload({
       ...input,
@@ -323,13 +329,7 @@ export class TcpHdmClient implements HdmClient {
   }
 
   private toFiscal(response: Record<string, unknown>): HdmFiscalResponse {
-    return {
-      rseq: Number(response.rseq ?? 0),
-      crn: String(response.crn ?? ""),
-      fiscal: String(response.fiscal ?? ""),
-      total: Number(response.total ?? 0),
-      raw: response,
-    };
+    return assertConfirmedFiscalResponse(response);
   }
 
   private async exchange(op: number, payload: unknown): Promise<Record<string, unknown>> {
@@ -387,50 +387,29 @@ export class TcpHdmClient implements HdmClient {
   }
 }
 
-export class SimulatedHdmClient implements HdmClient {
-  private rseq = 100;
-  constructor(private readonly config: HdmConnectionConfig) {}
+export const HDM_NOT_CONFIGURED = "HDM_NOT_CONFIGURED";
+export const HDM_MISSING_FISCAL = "HDM_MISSING_FISCAL";
 
-  async login(): Promise<void> {}
-  async logout(): Promise<void> {}
+export function isHdmEndpointConfigured(host: string | null | undefined, port: number | null | undefined): boolean {
+  const trimmed = String(host ?? "").trim();
+  const numericPort = Number(port);
+  return trimmed.length > 0 && Number.isInteger(numericPort) && numericPort > 0 && numericPort <= 65535;
+}
 
-  async printSale(input: Omit<BuildSalePayloadInput, "terminalConfig" | "seq">): Promise<HdmFiscalResponse> {
-    const cmd = buildSalePayload({
-      ...input,
-      seq: 1,
-      terminalConfig: this.config.terminalConfig,
-    });
-    if (cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
-      throw new Error("useExtPOS must come from terminal config");
-    }
-    this.rseq += 1;
-    const total = cmd.payload.paidAmount + cmd.payload.paidAmountCard;
-    return { rseq: this.rseq, crn: "31008940", fiscal: String(90000000 + this.rseq), total };
+export function assertConfirmedFiscalResponse(response: Record<string, unknown>): HdmFiscalResponse {
+  const rseq = Number(response.rseq);
+  const crn = String(response.crn ?? "").trim();
+  const fiscal = String(response.fiscal ?? "").trim();
+  if (!Number.isInteger(rseq) || rseq <= 0 || !crn || !fiscal) {
+    throw new Error(HDM_MISSING_FISCAL);
   }
-
-  async printReturn(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse> {
-    const cmd = buildReturnPayload({ ...input, seq: 1 });
-    if (cmd.op !== 6) {
-      throw new Error("Return print must use Op 6");
-    }
-    this.rseq += 1;
-    return {
-      rseq: this.rseq,
-      crn: input.crn,
-      fiscal: String(91000000 + this.rseq),
-      total: input.cashAmountForReturn + input.cardAmountForReturn,
-    };
-  }
-
-  async lookupReturnableReceipt(crn: string, receiptId: string): Promise<Record<string, unknown>> {
-    return { crn, receiptId, op: HDM_OP.LOOKUP_RETURN, readOnly: true };
-  }
-
-  async printReport(_reportType: 1 | 2): Promise<void> {}
-  async cashInOut(_amountAmd: number, _isCashIn: boolean, _description: string): Promise<void> {}
-  async ping(): Promise<{ ok: boolean; detail: string }> {
-    return { ok: true, detail: "simulation" };
-  }
+  return {
+    rseq,
+    crn,
+    fiscal,
+    total: Number(response.total ?? 0),
+    raw: response,
+  };
 }
 
 /** @deprecated Use TcpHdmClient. Kept so existing imports continue to typecheck. */

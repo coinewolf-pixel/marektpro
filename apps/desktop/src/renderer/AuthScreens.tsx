@@ -98,6 +98,7 @@ export function ActivateScreen({
               <input
                 id="login-email"
                 ref={emailRef}
+                type="email"
                 autoComplete="username"
                 value={loginId}
                 onChange={(e) => setLoginId(e.target.value)}

@@ -24,6 +24,7 @@ async function register() {
     phone: `099${Math.floor(Math.random() * 1_000_000)
       .toString()
       .padStart(6, "0")}`,
+    email: `owner-${Math.random().toString(16).slice(2)}@shop.am`,
     password: "secret1",
     taxRegime: "turnover",
     defaultDep: 1,

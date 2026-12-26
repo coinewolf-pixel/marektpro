@@ -123,7 +123,6 @@ export interface DesktopSettings {
   hdmPin: string;
   hdmCrn: string;
   useExtPOS: boolean;
-  hdmSimulation: boolean;
   scalesComPort: string;
   scalesBaudRate: number;
   scalesSimulation: boolean;
@@ -148,7 +147,7 @@ export interface SyncStatus {
 export interface HardwareStatus {
   scanner: "ready" | "idle";
   scales: "ready" | "simulation" | "offline";
-  hdm: "ready" | "simulation" | "offline";
+  hdm: "ready" | "offline";
   printer: "ready" | "simulation" | "offline";
 }
 

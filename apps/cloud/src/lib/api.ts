@@ -1,4 +1,5 @@
 import { DomainError } from "./domain";
+import { EmailValidationError } from "./email";
 import { jsonError } from "./rbac-http";
 
 export async function readJson<T>(request: Request): Promise<T> {
@@ -6,6 +7,12 @@ export async function readJson<T>(request: Request): Promise<T> {
 }
 
 export function handleDomain(error: unknown): Response {
+  if (error instanceof EmailValidationError) {
+    return new Response(JSON.stringify({ error: error.message }), {
+      status: error.status,
+      headers: { "content-type": "application/json" },
+    });
+  }
   if (error instanceof DomainError) {
     return new Response(
       JSON.stringify({
