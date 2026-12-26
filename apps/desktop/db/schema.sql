@@ -1,0 +1,98 @@
+-- MarketPro Desktop Local SQLite Schema (WAL mode, offline-first source of truth)
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS products (
+  id TEXT PRIMARY KEY,
+  sku TEXT NOT NULL,
+  name_hy TEXT NOT NULL,
+  name_ru TEXT NOT NULL,
+  adg_code TEXT NOT NULL,           -- Validated 4-digit ԱՏԳ ԱԱ or NN.NN ԱԴԳՏ
+  dep INTEGER NOT NULL DEFAULT 1,   -- ՀԴՄ tax department
+  unit TEXT NOT NULL DEFAULT 'հատ',
+  sale_price_amd INTEGER NOT NULL,
+  cost_price_amd INTEGER,           -- Hidden from roles without cost_view
+  stock_qty REAL NOT NULL DEFAULT 0,
+  weight_plu TEXT,                  -- 5-digit PLU for EAN-13 prefix 20-29 scales
+  is_active INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS product_barcodes (
+  barcode TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_product_barcodes_product_id ON product_barcodes(product_id);
+
+CREATE TABLE IF NOT EXISTS shifts (
+  id TEXT PRIMARY KEY,
+  cashier_id TEXT NOT NULL,
+  opened_at TEXT NOT NULL,
+  closed_at TEXT,
+  opening_cash_amd INTEGER NOT NULL DEFAULT 0,
+  closing_cash_amd INTEGER,
+  z_report_fiscal TEXT,
+  status TEXT NOT NULL DEFAULT 'open' -- open | closed
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+  id TEXT PRIMARY KEY,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  shift_id TEXT NOT NULL REFERENCES shifts(id),
+  type TEXT NOT NULL,               -- sale | return
+  original_receipt_id TEXT REFERENCES receipts(id),
+  total_amd INTEGER NOT NULL,
+  cash_amd INTEGER NOT NULL DEFAULT 0,
+  card_amd INTEGER NOT NULL DEFAULT 0,
+  use_ext_pos INTEGER NOT NULL DEFAULT 0,
+  hdm_crn TEXT,
+  hdm_rseq INTEGER,
+  hdm_fiscal TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receipt_items (
+  id TEXT PRIMARY KEY,
+  receipt_id TEXT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+  rpid INTEGER NOT NULL,
+  product_id TEXT NOT NULL REFERENCES products(id),
+  product_name TEXT NOT NULL,
+  adg_code TEXT NOT NULL,
+  dep INTEGER NOT NULL,
+  unit TEXT NOT NULL,
+  qty REAL NOT NULL,
+  unit_price_amd INTEGER NOT NULL,
+  discount_amd INTEGER NOT NULL DEFAULT 0,
+  line_total_amd INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cash_ops (
+  id TEXT PRIMARY KEY,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  shift_id TEXT NOT NULL REFERENCES shifts(id),
+  is_cash_in INTEGER NOT NULL,      -- 1 = cash in, 0 = cash out
+  amount_amd INTEGER NOT NULL,
+  description TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS held_queues (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  cashier_id TEXT NOT NULL,
+  items_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outbox_events (
+  id TEXT PRIMARY KEY,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  event_type TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', -- pending | syncing | synced | failed
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox_events(status, created_at);

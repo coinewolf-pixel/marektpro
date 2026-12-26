@@ -1,0 +1,226 @@
+import { HDM_OP, HDM_RECEIPT_MODE } from "./constants.js";
+
+/** 4-digit ԱՏԳ ԱԱ goods code (e.g. '0406') OR NN.NN ԱԴԳՏ service code (e.g. '56.21'). */
+const ATG_AA_REGEX = /^\d{4}$/;
+const ADGT_SERVICE_REGEX = /^\d{2}\.\d{2}$/;
+
+export class HdmPayloadValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "HdmPayloadValidationError";
+  }
+}
+
+export function isValidClassifierCode(code: string): boolean {
+  const trimmed = code.trim();
+  return ATG_AA_REGEX.test(trimmed) || ADGT_SERVICE_REGEX.test(trimmed);
+}
+
+export interface HdmTerminalConfig {
+  /**
+   * false = built-in ՀԴՄ card reader processes cashless payments;
+   * true  = external bank POS terminal already approved the card payment.
+   * MUST come from terminal/store settings — never hardcoded from card amount.
+   */
+  useExtPOS: boolean;
+}
+
+export interface SaleLineItemInput {
+  dep: number;
+  qty: number;
+  price: number;
+  productCode: string;
+  productName: string;
+  adgCode: string;
+  unit: string;
+  discount?: number;
+  discountType?: 1 | 2;
+}
+
+export interface BuildSalePayloadInput {
+  seq: number;
+  paidAmount: number;
+  paidAmountCard: number;
+  partialAmount?: number;
+  prePaymentAmount?: number;
+  partnerTin?: string | null;
+  terminalConfig: HdmTerminalConfig;
+  items: SaleLineItemInput[];
+}
+
+export interface HdmSaleItemWire {
+  dep: number;
+  qty: number;
+  price: number;
+  productCode: string;
+  productName: string;
+  adgCode: string;
+  unit: string;
+  discount?: number;
+  discountType?: 1 | 2;
+}
+
+export interface HdmSalePayload {
+  seq: number;
+  mode: typeof HDM_RECEIPT_MODE.ITEMIZED;
+  paidAmount: number;
+  paidAmountCard: number;
+  partialAmount: number;
+  prePaymentAmount: number;
+  useExtPOS: boolean;
+  partnerTin: string | null;
+  items: HdmSaleItemWire[];
+}
+
+export interface HdmCommand<Op extends number, Payload> {
+  op: Op;
+  payload: Payload;
+}
+
+export function buildSalePayload(
+  input: BuildSalePayloadInput
+): HdmCommand<typeof HDM_OP.SALE_RECEIPT, HdmSalePayload> {
+  if (!Number.isInteger(input.seq) || input.seq <= 0) {
+    throw new HdmPayloadValidationError("seq must be a positive integer");
+  }
+  if (!Array.isArray(input.items) || input.items.length === 0) {
+    throw new HdmPayloadValidationError("Sale receipt must contain at least one item");
+  }
+  if (input.paidAmount < 0 || input.paidAmountCard < 0) {
+    throw new HdmPayloadValidationError("Payment amounts must be >= 0");
+  }
+  if (input.partnerTin && !/^\d{8}$/.test(input.partnerTin)) {
+    throw new HdmPayloadValidationError("partnerTin must be an 8-digit TIN or null");
+  }
+
+  const items: HdmSaleItemWire[] = input.items.map((item, idx) => {
+    if (!Number.isInteger(item.dep) || item.dep <= 0) {
+      throw new HdmPayloadValidationError(`Item #${idx + 1} (${item.productName}): invalid tax department (dep)`);
+    }
+    if (!item.adgCode || !isValidClassifierCode(item.adgCode)) {
+      throw new HdmPayloadValidationError(
+        `Item #${idx + 1} (${item.productName}): missing or invalid ԱՏԳ ԱԱ / ԱԴԳՏ code '${item.adgCode ?? ""}'`
+      );
+    }
+    if (!item.productName.trim()) {
+      throw new HdmPayloadValidationError(`Item #${idx + 1}: productName is required`);
+    }
+    if (!item.unit.trim()) {
+      throw new HdmPayloadValidationError(`Item #${idx + 1} (${item.productName}): unit is required`);
+    }
+    if (!Number.isFinite(item.qty) || item.qty <= 0) {
+      throw new HdmPayloadValidationError(`Item #${idx + 1} (${item.productName}): qty must be > 0`);
+    }
+    if (!Number.isFinite(item.price) || item.price < 0) {
+      throw new HdmPayloadValidationError(`Item #${idx + 1} (${item.productName}): price must be >= 0`);
+    }
+
+    const wire: HdmSaleItemWire = {
+      dep: item.dep,
+      qty: item.qty,
+      price: item.price,
+      productCode: item.productCode.trim(),
+      productName: item.productName.trim(),
+      adgCode: item.adgCode.trim(),
+      unit: item.unit.trim(),
+    };
+
+    // SRC rule: never send discount fields with value 0
+    if (item.discount !== undefined && item.discount > 0) {
+      wire.discount = item.discount;
+      wire.discountType = item.discountType ?? 1;
+    }
+
+    return wire;
+  });
+
+  return {
+    op: HDM_OP.SALE_RECEIPT,
+    payload: {
+      seq: input.seq,
+      mode: HDM_RECEIPT_MODE.ITEMIZED,
+      paidAmount: input.paidAmount,
+      paidAmountCard: input.paidAmountCard,
+      partialAmount: input.partialAmount ?? 0,
+      prePaymentAmount: input.prePaymentAmount ?? 0,
+      useExtPOS: input.terminalConfig.useExtPOS,
+      partnerTin: input.partnerTin ?? null,
+      items,
+    },
+  };
+}
+
+export interface ReturnItemInput {
+  rpid: number;
+  quantity: number;
+}
+
+export interface BuildReturnPayloadInput {
+  seq: number;
+  crn: string;
+  returnTicketId: number;
+  cashAmountForReturn: number;
+  cardAmountForReturn: number;
+  prePaymentAmountForReturn?: number;
+  returnItemList?: ReturnItemInput[];
+}
+
+export interface HdmReturnPayload {
+  seq: number;
+  crn: string;
+  returnTicketId: number;
+  cashAmountForReturn: number;
+  cardAmountForReturn: number;
+  prePaymentAmountForReturn: number;
+  returnItemList?: ReturnItemInput[];
+}
+
+/**
+ * Builds the SRC Op 6 (RETURN_RECEIPT) payload to register and print a return receipt.
+ * Always targets HDM_OP.RETURN_RECEIPT (6), NEVER HDM_OP.LOOKUP_RETURN (10).
+ */
+export function buildReturnPayload(
+  input: BuildReturnPayloadInput
+): HdmCommand<typeof HDM_OP.RETURN_RECEIPT, HdmReturnPayload> {
+  if (!Number.isInteger(input.seq) || input.seq <= 0) {
+    throw new HdmPayloadValidationError("seq must be a positive integer");
+  }
+  if (!input.crn.trim()) {
+    throw new HdmPayloadValidationError("crn (HDM registration number) is required");
+  }
+  if (!Number.isInteger(input.returnTicketId) || input.returnTicketId <= 0) {
+    throw new HdmPayloadValidationError("returnTicketId must be a positive integer");
+  }
+  if (input.cashAmountForReturn < 0 || input.cardAmountForReturn < 0) {
+    throw new HdmPayloadValidationError("Return amounts must be >= 0");
+  }
+  if (input.cashAmountForReturn === 0 && input.cardAmountForReturn === 0 && !(input.prePaymentAmountForReturn && input.prePaymentAmountForReturn > 0)) {
+    throw new HdmPayloadValidationError("Total return amount must be > 0");
+  }
+
+  const payload: HdmReturnPayload = {
+    seq: input.seq,
+    crn: input.crn.trim(),
+    returnTicketId: input.returnTicketId,
+    cashAmountForReturn: input.cashAmountForReturn,
+    cardAmountForReturn: input.cardAmountForReturn,
+    prePaymentAmountForReturn: input.prePaymentAmountForReturn ?? 0,
+  };
+
+  if (input.returnItemList && input.returnItemList.length > 0) {
+    for (const row of input.returnItemList) {
+      if (!Number.isInteger(row.rpid) || row.rpid < 0) {
+        throw new HdmPayloadValidationError("returnItemList rpid must be an integer >= 0");
+      }
+      if (!Number.isFinite(row.quantity) || row.quantity <= 0) {
+        throw new HdmPayloadValidationError("returnItemList quantity must be > 0");
+      }
+    }
+    payload.returnItemList = input.returnItemList;
+  }
+
+  return {
+    op: HDM_OP.RETURN_RECEIPT,
+    payload,
+  };
+}

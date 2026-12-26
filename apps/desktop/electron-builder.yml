@@ -1,0 +1,20 @@
+appId: am.marketpro.desktop
+productName: MarketPro POS
+electronVersion: 33.2.1
+directories:
+  output: release
+files:
+  - dist/**/*
+  - db/schema.sql
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: MarketPro POS
