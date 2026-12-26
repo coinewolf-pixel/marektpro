@@ -1,12 +1,12 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { requireSession } from "./rbac-http";
+import { jsonError, requireSession } from "./rbac-http";
 
 export const WINDOWS_INSTALLER_FILENAME = "MarketPro-POS-Setup.exe";
-export const WINDOWS_INSTALLER_CONTENT_TYPE = "application/vnd.microsoft.portable-executable";
-export const DEFAULT_WINDOWS_INSTALLER_URL =
-  "https://github.com/coinewolf-pixel/marektpro/releases/latest/download/MarketPro-POS-Setup.exe";
+export const WINDOWS_INSTALLER_CONTENT_TYPE = "application/octet-stream";
+export const DEFAULT_WINDOWS_INSTALLER_PATH = `/app/downloads/${WINDOWS_INSTALLER_FILENAME}`;
+export const WINDOWS_INSTALLER_MISSING_ERROR = "Windows installer is not uploaded to server yet";
 
 export function resolveWindowsInstallerPath(
   cwd: string = process.cwd(),
@@ -14,6 +14,8 @@ export function resolveWindowsInstallerPath(
 ): string | null {
   const candidates = [
     env.WINDOWS_INSTALLER_PATH,
+    DEFAULT_WINDOWS_INSTALLER_PATH,
+    path.join(cwd, "downloads", WINDOWS_INSTALLER_FILENAME),
     path.join(cwd, "public", "downloads", WINDOWS_INSTALLER_FILENAME),
     path.join(cwd, "apps", "cloud", "public", "downloads", WINDOWS_INSTALLER_FILENAME),
   ];
@@ -28,18 +30,47 @@ export function resolveWindowsInstallerPath(
   return null;
 }
 
-export function windowsInstallerRedirectUrl(env: NodeJS.ProcessEnv = process.env): string {
-  return env.WINDOWS_INSTALLER_URL || DEFAULT_WINDOWS_INSTALLER_URL;
+export function windowsInstallerProxyUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  const url = env.WINDOWS_INSTALLER_URL?.trim();
+  return url ? url : null;
 }
 
-function installerHeaders(size?: number): Headers {
+function installerHeaders(source: "server-local" | "server-proxy", size?: number): Headers {
   const headers = new Headers({
     "Content-Type": WINDOWS_INSTALLER_CONTENT_TYPE,
     "Content-Disposition": `attachment; filename="${WINDOWS_INSTALLER_FILENAME}"`,
     "Cache-Control": "private, no-store",
+    "X-Installer-Source": source,
   });
   if (size !== undefined) headers.set("Content-Length", String(size));
   return headers;
+}
+
+function missingInstallerResponse(): Response {
+  return jsonError(WINDOWS_INSTALLER_MISSING_ERROR, 503);
+}
+
+async function proxyWindowsInstaller(request: Request, url: string): Promise<Response> {
+  let upstream: Response;
+  try {
+    upstream = await fetch(url, { method: "GET", redirect: "follow" });
+  } catch {
+    return missingInstallerResponse();
+  }
+  if (!upstream.ok || !upstream.body) {
+    return missingInstallerResponse();
+  }
+
+  const lengthHeader = upstream.headers.get("content-length");
+  const size = lengthHeader && /^\d+$/.test(lengthHeader) ? Number(lengthHeader) : undefined;
+  const headers = installerHeaders("server-proxy", size);
+
+  if (request.method.toUpperCase() === "HEAD") {
+    await upstream.body.cancel().catch(() => undefined);
+    return new Response(null, { status: 200, headers });
+  }
+
+  return new Response(upstream.body, { status: 200, headers });
 }
 
 export async function handleWindowsDownload(request: Request): Promise<Response> {
@@ -49,18 +80,18 @@ export async function handleWindowsDownload(request: Request): Promise<Response>
   const filePath = resolveWindowsInstallerPath();
   if (filePath) {
     const size = statSync(filePath).size;
+    const headers = installerHeaders("server-local", size);
     if (request.method.toUpperCase() === "HEAD") {
-      return new Response(null, { status: 200, headers: installerHeaders(size) });
+      return new Response(null, { status: 200, headers });
     }
     const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
-    return new Response(stream, { status: 200, headers: installerHeaders(size) });
+    return new Response(stream, { status: 200, headers });
   }
 
-  return new Response(null, {
-    status: 302,
-    headers: {
-      Location: windowsInstallerRedirectUrl(),
-      "Cache-Control": "private, no-store",
-    },
-  });
+  const proxyUrl = windowsInstallerProxyUrl();
+  if (proxyUrl) {
+    return proxyWindowsInstaller(request, proxyUrl);
+  }
+
+  return missingInstallerResponse();
 }

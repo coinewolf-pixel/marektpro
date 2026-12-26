@@ -36,7 +36,7 @@ npm test
 
 The Owner Cabinet (`/app` Dashboard and `/app/settings`) downloads `MarketPro-POS-Setup.exe` from `GET /api/download/windows`. That route requires a logged-in session.
 
-Drop `MarketPro-POS-Setup.exe` into `apps/cloud/public/downloads/` (or set `WINDOWS_INSTALLER_PATH`) to serve the file directly from the cloud server. If the file is absent, an authenticated request is redirected to `WINDOWS_INSTALLER_URL` or the latest GitHub Release asset.
+Place `MarketPro-POS-Setup.exe` on the MarketPro server at `WINDOWS_INSTALLER_PATH` (Docker Compose mounts `deploy/downloads/` to `/app/downloads/MarketPro-POS-Setup.exe`). The cloud app streams that file to the browser. If the local file is missing and `WINDOWS_INSTALLER_URL` is set, the server proxy-streams the binary itself. Authenticated requests are never redirected to GitHub. If neither source is available, the route returns `503`.
 
 Public marketing pages (`/` and the footer) keep Register / Login CTAs only. The Windows `.exe` itself does not offer a download button.
 

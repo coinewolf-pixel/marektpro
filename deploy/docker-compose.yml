@@ -40,6 +40,10 @@ services:
       MAIL_FROM: ${MAIL_FROM}
       SUPER_ADMIN_EMAILS: ${SUPER_ADMIN_EMAILS}
       SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD}
+      WINDOWS_INSTALLER_PATH: /app/downloads/MarketPro-POS-Setup.exe
+      WINDOWS_INSTALLER_URL: ${WINDOWS_INSTALLER_URL:-}
+    volumes:
+      - ./downloads:/app/downloads:ro
     expose:
       - "3100"
 
