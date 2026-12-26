@@ -46,10 +46,10 @@ export class SerialScales implements ElectronicScalesDriver {
   private port: { close: () => void; on: (ev: string, cb: (data: Buffer) => void) => void; write?: (data: Buffer) => void } | null =
     null;
   private lastFrame = "";
-  private simulationWeight = 0.456;
 
   constructor(private readonly config: ScalesConfig) {}
 
+  /** Весы не подключены (нет рабочего COM-порта). Вес в этом случае не выдумывается. */
   isSimulation(): boolean {
     return Boolean(this.config.simulation) || !this.port;
   }
@@ -92,13 +92,8 @@ export class SerialScales implements ElectronicScalesDriver {
 
   async readWeight(): Promise<WeightReading> {
     if (!this.port) {
-      this.simulationWeight = Math.round((0.35 + ((Date.now() / 7000) % 0.4)) * 1000) / 1000;
-      return {
-        weightKg: this.simulationWeight,
-        stable: true,
-        tareKg: 0,
-        measuredAt: new Date().toISOString(),
-      };
+      // весов нет: никогда не подставляем придуманный вес, иначе товар продастся не по факту
+      return { weightKg: 0, stable: false, tareKg: 0, measuredAt: new Date().toISOString() };
     }
     this.requestWeight();
     await new Promise((r) => setTimeout(r, 120));

@@ -1,7 +1,9 @@
-import { createHash, createCipheriv, createDecipheriv } from "node:crypto";
+import { createHash, createCipheriv, createDecipheriv, getCiphers } from "node:crypto";
+import des from "des.js";
 import net from "node:net";
 import {
   HDM_CIPHER,
+  HDM_CIPHER_NAMES,
   HDM_HEADER_MAGIC,
   HDM_OP,
   HDM_REPORT_TYPE,
@@ -68,20 +70,40 @@ export function decodeSessionKey(base64Key: string): Buffer {
   return key;
 }
 
-export function encrypt3Des(plain: Buffer, key: Buffer): Buffer {
+/**
+ * Имя 3DES-ECB в текущей криптобиблиотеке (Node/OpenSSL или Electron/BoringSSL).
+ * null — встроенного шифра нет, тогда используется программная реализация des.js.
+ */
+export function resolveNativeCipher(available: readonly string[] = getCiphers()): string | null {
+  return HDM_CIPHER_NAMES.find((name) => available.includes(name)) ?? null;
+}
+
+function softwareEde(type: "encrypt" | "decrypt", key: Buffer) {
+  return des.EDE.create({ type, key: Array.from(key) });
+}
+
+export function encrypt3Des(plain: Buffer, key: Buffer, nativeCipher: string | null = resolveNativeCipher()): Buffer {
   if (key.length !== 24) {
     throw new Error("3DES key must be 24 bytes");
   }
-  const cipher = createCipheriv(HDM_CIPHER, key, null);
+  if (!nativeCipher) {
+    const ede = softwareEde("encrypt", key);
+    return Buffer.from([...ede.update(Array.from(plain)), ...ede.final()]);
+  }
+  const cipher = createCipheriv(nativeCipher, key, null);
   cipher.setAutoPadding(true);
   return Buffer.concat([cipher.update(plain), cipher.final()]);
 }
 
-export function decrypt3Des(encrypted: Buffer, key: Buffer): Buffer {
+export function decrypt3Des(encrypted: Buffer, key: Buffer, nativeCipher: string | null = resolveNativeCipher()): Buffer {
   if (key.length !== 24) {
     throw new Error("3DES key must be 24 bytes");
   }
-  const decipher = createDecipheriv(HDM_CIPHER, key, null);
+  if (!nativeCipher) {
+    const ede = softwareEde("decrypt", key);
+    return Buffer.from([...ede.update(Array.from(encrypted)), ...ede.final()]);
+  }
+  const decipher = createDecipheriv(nativeCipher, key, null);
   decipher.setAutoPadding(true);
   return Buffer.concat([decipher.update(encrypted), decipher.final()]);
 }

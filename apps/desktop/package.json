@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "better-sqlite3": "^11.7.0",
+    "des.js": "^1.1.0",
     "serialport": "^12.0.0"
   },
   "devDependencies": {
