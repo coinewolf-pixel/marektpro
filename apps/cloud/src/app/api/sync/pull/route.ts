@@ -17,7 +17,9 @@ export async function GET(request: Request) {
     }
     const url = new URL(request.url);
     const since = url.searchParams.get("since") ?? undefined;
-    return ok(pullCatalog(storeId, since));
+    const deviceId = url.searchParams.get("deviceId") ?? undefined;
+    const branchId = url.searchParams.get("branchId") ?? undefined;
+    return ok(pullCatalog(storeId, since, { deviceId, branchId }));
   } catch (error) {
     return handleDomain(error);
   }

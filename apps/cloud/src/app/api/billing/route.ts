@@ -1,4 +1,4 @@
-import { createInvoice, getSubscription, listInvoices } from "@/lib/domain";
+import { createInvoice, getSettingsBundle, getSubscription, listInvoices, unlinkTerminal } from "@/lib/domain";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { isPlanId } from "@/lib/billing";
 import { requireOwner } from "@/lib/rbac-http";
@@ -8,11 +8,15 @@ import { LEGAL } from "@/lib/legal-config";
 export async function GET(request: Request) {
   const session = requireOwner(request);
   if (session instanceof Response) return session;
+  const bundle = getSettingsBundle(session.storeId);
   return ok({
     subscription: getSubscription(session.organizationId),
     invoices: listInvoices(session.organizationId),
     plans: LEGAL.plans,
+    terminals: bundle.terminals,
+    store: bundle.store,
     idram: { url: IDRAM_PAYMENT_URL, recAccount: idramConfig().recAccount },
+    legal: LEGAL,
   });
 }
 
@@ -20,8 +24,13 @@ export async function POST(request: Request) {
   const session = requireOwner(request);
   if (session instanceof Response) return session;
   try {
-    const body = await readJson<{ planId: string; method?: string; locale?: string }>(request);
-    if (!isPlanId(body.planId)) {
+    const body = await readJson<{ planId?: string; method?: string; locale?: string; action?: string; terminalId?: string }>(
+      request
+    );
+    if (body.action === "unlinkTerminal") {
+      return ok({ terminal: await unlinkTerminal(session.storeId, body.terminalId ?? "") });
+    }
+    if (!body.planId || !isPlanId(body.planId)) {
       return new Response(JSON.stringify({ error: "invalid_plan" }), { status: 400 });
     }
     const invoice = await createInvoice(session.organizationId, body.planId, body.method ?? "idram");

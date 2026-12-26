@@ -6,13 +6,33 @@ import {
 } from "@marketpro/hdm-protocol";
 import { matchProductByBarcode, type OutboxEvent, type Role } from "@marketpro/shared";
 import { evaluateSubscription, planPrice } from "./billing";
+import {
+  assertBranchCapacity,
+  bindDeviceToSeat,
+  ChainError,
+  createDefaultChain,
+  defaultBranch,
+  getBranch,
+  listBranches,
+  operationalBranchId,
+  overlayProduct,
+  requireBoundDevice,
+  resolveBranchFilter,
+  seedBranchStockForProduct,
+  seedStockForNewBranch,
+  stockRow,
+  syncCatalogStockMirror,
+  unlinkTerminalSeat,
+} from "./chain";
 import { isOfficialClassifierCode } from "./classifiers";
 import { mutateDb, readDb } from "./file-store";
-import { newId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
+import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
 import { hashPassword, verifyPassword } from "./password";
 import { demoProducts } from "./seed-products";
 import type {
+  Branch,
+  BranchFilter,
   CashOp,
   HeldQueue,
   Invoice,
@@ -30,15 +50,33 @@ import type {
 
 export class DomainError extends Error {
   status: number;
-  constructor(message: string, status = 400) {
+  messageHy?: string;
+  messageRu?: string;
+  constructor(message: string, status = 400, messageHy?: string, messageRu?: string) {
     super(message);
     this.status = status;
+    this.messageHy = messageHy;
+    this.messageRu = messageRu;
   }
+}
+
+function fromChain(error: unknown): never {
+  if (error instanceof ChainError) {
+    throw new DomainError(error.message, error.status, error.messageHy, error.messageRu);
+  }
+  throw error;
 }
 
 function publicUser(user: User) {
   const { passwordHash: _, ...rest } = user;
   return rest;
+}
+
+function productsFor(storeId: string, branchFilter: BranchFilter): Product[] {
+  const db = readDb();
+  return db.products
+    .filter((p) => p.storeId === storeId && p.isActive)
+    .map((p) => overlayProduct(db, p, branchFilter));
 }
 
 export async function registerStore(input: {
@@ -69,7 +107,6 @@ export async function registerStore(input: {
     const orgId = newId();
     const storeId = newId();
     const userId = newId();
-    const terminalId = newId();
     const createdAt = nowIso();
     const trialEndsAt = new Date(Date.now() + LEGAL.trialDays * 86400000).toISOString();
 
@@ -83,29 +120,18 @@ export async function registerStore(input: {
       taxRegime: input.taxRegime,
       createdAt,
     });
-    db.stores.push({
+    const store: Store = {
       id: storeId,
+      publicId: newPublicId("ST"),
       organizationId: orgId,
       name: input.storeName.trim(),
       address: null,
       defaultDep: input.defaultDep || 1,
       syncToken: newSyncToken(),
       createdAt,
-    });
-    db.terminals.push({
-      id: terminalId,
-      storeId,
-      name: "Till 1",
-      hdmHost: "192.168.1.50",
-      hdmPort: 1025,
-      hdmCrn: null,
-      useExtPOS: false,
-      scannerEnabled: true,
-      scalesEnabled: true,
-      printerHost: null,
-      printerPort: 9100,
-      createdAt,
-    });
+    };
+    db.stores.push(store);
+    const { branch, terminal } = createDefaultChain(db, store, { defaultDep: input.defaultDep || 1, createdAt });
     const user: User = {
       id: userId,
       organizationId: orgId,
@@ -136,8 +162,19 @@ export async function registerStore(input: {
       privacyAccepted: true,
       acceptedAt: createdAt,
     });
-    db.products.push(...demoProducts(storeId, input.defaultDep || 1));
-    return { user: publicUser(user), storeId, organizationId: orgId };
+    const seeded = demoProducts(storeId, input.defaultDep || 1);
+    db.products.push(...seeded);
+    for (const product of seeded) seedBranchStockForProduct(db, storeId, product, branch.id);
+    return {
+      user: publicUser(user),
+      storeId,
+      organizationId: orgId,
+      storePublicId: store.publicId,
+      branchId: branch.id,
+      branchPublicId: branch.publicId,
+      terminalId: terminal.id,
+      terminalPublicId: terminal.publicId,
+    };
   });
 }
 
@@ -166,21 +203,34 @@ export function getStoreByToken(token: string): Store | undefined {
   return readDb().stores.find((s) => s.syncToken === token);
 }
 
-export function getTerminal(storeId: string): Terminal | undefined {
-  return readDb().terminals.find((t) => t.storeId === storeId);
+export function getTerminal(storeId: string, branchId?: string): Terminal | undefined {
+  const db = readDb();
+  if (branchId) return db.terminals.find((t) => t.storeId === storeId && t.branchId === branchId);
+  return db.terminals.find((t) => t.storeId === storeId);
 }
 
-export function listProducts(storeId: string): Product[] {
-  return readDb().products.filter((p) => p.storeId === storeId && p.isActive);
+export function listStoreBranches(storeId: string): Branch[] {
+  return listBranches(readDb(), storeId);
 }
 
-export function getProduct(storeId: string, id: string): Product | undefined {
-  return readDb().products.find((p) => p.storeId === storeId && p.id === id);
+export function listStoreTerminals(storeId: string): Terminal[] {
+  return readDb().terminals.filter((t) => t.storeId === storeId);
+}
+
+export function listProducts(storeId: string, branchId?: string | null): Product[] {
+  const db = readDb();
+  const filter = resolveBranchFilter(db, storeId, branchId ?? "all");
+  return productsFor(storeId, branchId === undefined ? defaultBranch(db, storeId)?.id ?? "all" : filter);
+}
+
+export function getProduct(storeId: string, id: string, branchId?: string | null): Product | undefined {
+  return listProducts(storeId, branchId).find((p) => p.id === id);
 }
 
 export async function upsertProduct(
   storeId: string,
-  input: Partial<Product> & { sku: string; nameHy: string; nameRu: string; adgCode: string }
+  input: Partial<Product> & { sku: string; nameHy: string; nameRu: string; adgCode: string },
+  branchId?: string | null
 ) {
   if (!isOfficialClassifierCode(input.adgCode)) throw new DomainError("invalid_classifier");
   if (!Number.isInteger(input.dep ?? 1) || (input.dep ?? 1) <= 0) throw new DomainError("invalid_dep");
@@ -188,6 +238,7 @@ export async function upsertProduct(
     const existing = input.id
       ? db.products.find((p) => p.id === input.id && p.storeId === storeId)
       : db.products.find((p) => p.storeId === storeId && p.sku === input.sku);
+    const targetBranch = operationalBranchId(db, storeId, branchId);
     if (existing) {
       existing.sku = input.sku;
       existing.nameHy = input.nameHy;
@@ -201,7 +252,14 @@ export async function upsertProduct(
       existing.weightPlu = input.weightPlu ?? existing.weightPlu;
       if (input.barcodes) existing.barcodes = input.barcodes;
       existing.updatedAt = nowIso();
-      return existing;
+      const row = stockRow(db, targetBranch, existing.id);
+      if (input.minStockQty !== undefined) row.minStockQty = input.minStockQty;
+      if (input.salePriceAmd !== undefined && branchId && branchId !== "all") {
+        row.salePriceAmd = input.salePriceAmd;
+      }
+      seedBranchStockForProduct(db, storeId, existing);
+      syncCatalogStockMirror(db, existing);
+      return overlayProduct(db, existing, targetBranch);
     }
     const product: Product = {
       id: newId(),
@@ -222,7 +280,9 @@ export async function upsertProduct(
       updatedAt: nowIso(),
     };
     db.products.push(product);
-    return product;
+    seedBranchStockForProduct(db, storeId, product, targetBranch);
+    syncCatalogStockMirror(db, product);
+    return overlayProduct(db, product, targetBranch);
   });
 }
 
@@ -238,44 +298,230 @@ export async function deleteProduct(storeId: string, id: string) {
 
 export async function applyStockMove(
   storeId: string,
-  input: { productId: string; type: StockMoveType; qty: number; costPriceAmd?: number | null; note?: string }
+  input: { productId: string; type: StockMoveType; qty: number; costPriceAmd?: number | null; note?: string; branchId?: string | null }
 ) {
   return mutateDb((db) => {
     const product = db.products.find((p) => p.id === input.productId && p.storeId === storeId);
     if (!product) throw new DomainError("not_found", 404);
-    if (input.type === "receive") product.stockQty += input.qty;
-    else if (input.type === "writeoff") product.stockQty -= input.qty;
-    else if (input.type === "inventory") product.stockQty = input.qty;
+    const branchId = operationalBranchId(db, storeId, input.branchId);
+    const row = stockRow(db, branchId, product.id);
+    if (input.type === "receive") row.stockQty += input.qty;
+    else if (input.type === "writeoff") row.stockQty -= input.qty;
+    else if (input.type === "inventory") row.stockQty = input.qty;
     else throw new DomainError("invalid_move");
     if (input.costPriceAmd != null) product.costPriceAmd = input.costPriceAmd;
     product.updatedAt = nowIso();
+    syncCatalogStockMirror(db, product);
     db.stockMoves.push({
       id: newId(),
       storeId,
+      branchId,
       productId: product.id,
       type: input.type,
       qty: input.qty,
       costPriceAmd: input.costPriceAmd ?? null,
       note: input.note ?? null,
+      counterpartBranchId: null,
       createdAt: nowIso(),
     });
-    return product;
+    return overlayProduct(db, product, branchId);
   });
 }
 
-export function currentShift(storeId: string): Shift | undefined {
-  return readDb().shifts.find((s) => s.storeId === storeId && !s.closedAt);
+export async function transferStock(
+  storeId: string,
+  input: { productId: string; fromBranchId: string; toBranchId: string; qty: number; note?: string }
+) {
+  if (input.qty <= 0) throw new DomainError("invalid_move");
+  return mutateDb((db) => {
+    const product = db.products.find((p) => p.id === input.productId && p.storeId === storeId);
+    if (!product) throw new DomainError("not_found", 404);
+    const from = getBranch(db, storeId, input.fromBranchId);
+    const to = getBranch(db, storeId, input.toBranchId);
+    if (!from || !to) throw new DomainError("not_found", 404);
+    if (from.id === to.id) throw new DomainError("invalid_move");
+    const source = stockRow(db, from.id, product.id);
+    const dest = stockRow(db, to.id, product.id);
+    if (source.stockQty < input.qty) {
+      throw new DomainError(
+        "insufficient_stock",
+        409,
+        "Մասնաճյուղում բավարար մնացորդ չկա տեղափոխման համար",
+        "На филиале недостаточно остатка для перемещения"
+      );
+    }
+    source.stockQty -= input.qty;
+    dest.stockQty += input.qty;
+    product.updatedAt = nowIso();
+    syncCatalogStockMirror(db, product);
+    const createdAt = nowIso();
+    db.stockMoves.push({
+      id: newId(),
+      storeId,
+      branchId: from.id,
+      productId: product.id,
+      type: "transfer_out",
+      qty: input.qty,
+      costPriceAmd: product.costPriceAmd,
+      note: input.note ?? null,
+      counterpartBranchId: to.id,
+      createdAt,
+    });
+    db.stockMoves.push({
+      id: newId(),
+      storeId,
+      branchId: to.id,
+      productId: product.id,
+      type: "transfer_in",
+      qty: input.qty,
+      costPriceAmd: product.costPriceAmd,
+      note: input.note ?? null,
+      counterpartBranchId: from.id,
+      createdAt,
+    });
+    return {
+      product: overlayProduct(db, product, from.id),
+      fromQty: source.stockQty,
+      toQty: dest.stockQty,
+    };
+  });
 }
 
-export async function openShift(storeId: string, cashierId: string, openingCashAmd: number) {
+export async function createBranch(
+  storeId: string,
+  input: { name: string; address: string; phone?: string; hdmHost?: string; hdmPort?: number }
+) {
+  if (!input.name.trim() || !input.address.trim()) throw new DomainError("branch_required");
   return mutateDb((db) => {
-    if (db.shifts.some((s) => s.storeId === storeId && !s.closedAt)) {
+    try {
+      assertBranchCapacity(db, storeId);
+    } catch (error) {
+      fromChain(error);
+    }
+    const createdAt = nowIso();
+    const branch: Branch = {
+      id: newId(),
+      publicId: newPublicId("BR"),
+      storeId,
+      name: input.name.trim(),
+      address: input.address.trim(),
+      phone: input.phone?.trim() || null,
+      hdmHost: input.hdmHost?.trim() || null,
+      hdmPort: input.hdmPort ?? 1025,
+      hdmCrn: null,
+      useExtPOS: false,
+      isDefault: false,
+      createdAt,
+    };
+    db.branches.push(branch);
+    seedStockForNewBranch(db, storeId, branch.id);
+    const terminal: Terminal = {
+      id: newId(),
+      publicId: newPublicId("TM"),
+      storeId,
+      branchId: branch.id,
+      name: `${branch.name} · Till`,
+      bindToken: newSyncToken(),
+      deviceId: null,
+      boundAt: null,
+      lastSeenAt: null,
+      hdmHost: branch.hdmHost,
+      hdmPort: branch.hdmPort,
+      hdmCrn: null,
+      useExtPOS: false,
+      scannerEnabled: true,
+      scalesEnabled: true,
+      printerHost: null,
+      printerPort: 9100,
+      createdAt,
+    };
+    db.terminals.push(terminal);
+    return { branch, terminal };
+  });
+}
+
+export async function updateBranch(
+  storeId: string,
+  branchId: string,
+  input: Partial<Pick<Branch, "name" | "address" | "phone" | "hdmHost" | "hdmPort" | "hdmCrn" | "useExtPOS">>
+) {
+  return mutateDb((db) => {
+    const branch = getBranch(db, storeId, branchId);
+    if (!branch) throw new DomainError("not_found", 404);
+    if (input.name) branch.name = input.name;
+    if (input.address) branch.address = input.address;
+    if (input.phone !== undefined) branch.phone = input.phone;
+    if (input.hdmHost !== undefined) branch.hdmHost = input.hdmHost;
+    if (input.hdmPort !== undefined) branch.hdmPort = input.hdmPort;
+    if (input.hdmCrn !== undefined) branch.hdmCrn = input.hdmCrn;
+    if (input.useExtPOS !== undefined) branch.useExtPOS = input.useExtPOS;
+    const terminal = db.terminals.find((t) => t.branchId === branch.id);
+    if (terminal) {
+      if (input.hdmHost !== undefined) terminal.hdmHost = input.hdmHost;
+      if (input.hdmPort !== undefined) terminal.hdmPort = input.hdmPort;
+      if (input.hdmCrn !== undefined) terminal.hdmCrn = input.hdmCrn;
+      if (input.useExtPOS !== undefined) terminal.useExtPOS = input.useExtPOS;
+    }
+    return branch;
+  });
+}
+
+export async function setBranchPrice(storeId: string, branchId: string, productId: string, salePriceAmd: number | null) {
+  return mutateDb((db) => {
+    const branch = getBranch(db, storeId, branchId);
+    const product = db.products.find((p) => p.id === productId && p.storeId === storeId);
+    if (!branch || !product) throw new DomainError("not_found", 404);
+    const row = stockRow(db, branch.id, product.id);
+    row.salePriceAmd = salePriceAmd;
+    product.updatedAt = nowIso();
+    return overlayProduct(db, product, branch.id);
+  });
+}
+
+export async function bindTerminal(input: {
+  storeId: string;
+  deviceId: string;
+  branchId: string;
+  terminalId?: string;
+  terminalToken?: string;
+}) {
+  return mutateDb((db) => {
+    try {
+      return bindDeviceToSeat(db, input);
+    } catch (error) {
+      fromChain(error);
+    }
+  });
+}
+
+export async function unlinkTerminal(storeId: string, terminalId: string) {
+  return mutateDb((db) => {
+    try {
+      return unlinkTerminalSeat(db, storeId, terminalId);
+    } catch (error) {
+      fromChain(error);
+    }
+  });
+}
+
+export function currentShift(storeId: string, branchId?: string | null): Shift | undefined {
+  const db = readDb();
+  const filter = resolveBranchFilter(db, storeId, branchId);
+  if (filter === "all") return db.shifts.find((s) => s.storeId === storeId && !s.closedAt);
+  return db.shifts.find((s) => s.storeId === storeId && s.branchId === filter && !s.closedAt);
+}
+
+export async function openShift(storeId: string, cashierId: string, openingCashAmd: number, branchId?: string | null) {
+  return mutateDb((db) => {
+    const target = operationalBranchId(db, storeId, branchId);
+    if (db.shifts.some((s) => s.storeId === storeId && s.branchId === target && !s.closedAt)) {
       throw new DomainError("shift_already_open");
     }
-    const terminal = db.terminals.find((t) => t.storeId === storeId);
+    const terminal = db.terminals.find((t) => t.storeId === storeId && t.branchId === target) ?? db.terminals.find((t) => t.storeId === storeId);
     const shift: Shift = {
       id: newId(),
       storeId,
+      branchId: target,
       terminalId: terminal?.id ?? "till-1",
       cashierId,
       openedAt: nowIso(),
@@ -300,9 +546,10 @@ function expectedCash(db: ReturnType<typeof readDb>, shift: Shift): number {
   return shift.openingCashAmd + cashSales - cashReturns + cashIn - cashOut;
 }
 
-export async function closeShift(storeId: string, closingCashAmd: number) {
+export async function closeShift(storeId: string, closingCashAmd: number, branchId?: string | null) {
   return mutateDb((db) => {
-    const shift = db.shifts.find((s) => s.storeId === storeId && !s.closedAt);
+    const target = operationalBranchId(db, storeId, branchId);
+    const shift = db.shifts.find((s) => s.storeId === storeId && s.branchId === target && !s.closedAt);
     if (!shift) throw new DomainError("no_open_shift");
     shift.expectedCashAmd = expectedCash(db, shift);
     shift.closingCashAmd = closingCashAmd;
@@ -314,10 +561,11 @@ export async function closeShift(storeId: string, closingCashAmd: number) {
 
 export async function recordCashOp(
   storeId: string,
-  input: { isCashIn: boolean; amountAmd: number; description?: string; idempotencyKey?: string }
+  input: { isCashIn: boolean; amountAmd: number; description?: string; idempotencyKey?: string; branchId?: string | null }
 ) {
   return mutateDb((db) => {
-    const shift = db.shifts.find((s) => s.storeId === storeId && !s.closedAt);
+    const target = operationalBranchId(db, storeId, input.branchId);
+    const shift = db.shifts.find((s) => s.storeId === storeId && s.branchId === target && !s.closedAt);
     if (!shift) throw new DomainError("no_open_shift");
     const key = input.idempotencyKey ?? newId();
     const existing = db.cashOps.find((c) => c.idempotencyKey === key);
@@ -326,6 +574,7 @@ export async function recordCashOp(
       id: newId(),
       idempotencyKey: key,
       storeId,
+      branchId: target,
       shiftId: shift.id,
       isCashIn: input.isCashIn,
       amountAmd: input.amountAmd,
@@ -337,17 +586,20 @@ export async function recordCashOp(
   });
 }
 
-export function listShifts(storeId: string) {
+export function listShifts(storeId: string, branchId?: string | null) {
   const db = readDb();
+  const filter = resolveBranchFilter(db, storeId, branchId);
   return db.shifts
-    .filter((s) => s.storeId === storeId)
+    .filter((s) => s.storeId === storeId && (filter === "all" || s.branchId === filter))
     .map((s) => ({ ...s, expectedCashAmd: s.expectedCashAmd ?? expectedCash(db, s) }))
     .sort((a, b) => b.openedAt.localeCompare(a.openedAt));
 }
 
-export function listReceipts(storeId: string) {
-  return readDb()
-    .receipts.filter((r) => r.storeId === storeId)
+export function listReceipts(storeId: string, branchId?: string | null) {
+  const db = readDb();
+  const filter = resolveBranchFilter(db, storeId, branchId);
+  return db.receipts
+    .filter((r) => r.storeId === storeId && (filter === "all" || r.branchId === filter))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
@@ -361,12 +613,19 @@ function lineTotal(price: number, qty: number, discountPct: number): number {
   return Math.max(0, Math.round(gross - discount));
 }
 
-export function previewSale(storeId: string, lines: QueueLine[], payments: { cash: number; card: number; idram: number }) {
+export function previewSale(
+  storeId: string,
+  lines: QueueLine[],
+  payments: { cash: number; card: number; idram: number },
+  branchId?: string | null
+) {
   const db = readDb();
-  const terminal = db.terminals.find((t) => t.storeId === storeId);
+  const target = operationalBranchId(db, storeId, branchId);
+  const terminal = db.terminals.find((t) => t.storeId === storeId && t.branchId === target) ?? db.terminals.find((t) => t.storeId === storeId);
   const items = lines.map((line, idx) => {
-    const product = db.products.find((p) => p.id === line.productId && p.storeId === storeId);
-    if (!product) throw new DomainError("product_missing");
+    const raw = db.products.find((p) => p.id === line.productId && p.storeId === storeId);
+    if (!raw) throw new DomainError("product_missing");
+    const product = overlayProduct(db, raw, target);
     const discountAmd = Math.round((product.salePriceAmd * line.qty * line.discountPct) / 100);
     return {
       dep: product.dep,
@@ -419,13 +678,14 @@ export async function completeSale(
     cardAmd: number;
     idramAmd: number;
     idempotencyKey?: string;
+    branchId?: string | null;
   }
 ) {
   const preview = previewSale(storeId, input.lines, {
     cash: input.cashAmd,
     card: input.cardAmd,
     idram: input.idramAmd,
-  });
+  }, input.branchId);
   if (!preview.ok) throw new DomainError(preview.error);
   let cashAmd = input.cashAmd;
   const cardAmd = input.cardAmd;
@@ -440,13 +700,19 @@ export async function completeSale(
     const key = input.idempotencyKey ?? newId();
     const dup = db.receipts.find((r) => r.idempotencyKey === key);
     if (dup) return dup;
-    const shift = db.shifts.find((s) => s.storeId === storeId && !s.closedAt);
+    const target = operationalBranchId(db, storeId, input.branchId);
+    const shift = db.shifts.find((s) => s.storeId === storeId && s.branchId === target && !s.closedAt);
     if (!shift) throw new DomainError("no_open_shift");
-    const terminal = db.terminals.find((t) => t.storeId === storeId);
+    const terminal = db.terminals.find((t) => t.storeId === storeId && t.branchId === target);
     const receiptId = newId();
     const items: ReceiptItem[] = preview.items.map((item) => {
       const product = db.products.find((p) => p.id === item.product.id);
-      if (product) product.stockQty -= item.qty;
+      if (product) {
+        const row = stockRow(db, target, product.id);
+        row.stockQty -= item.qty;
+        product.updatedAt = nowIso();
+        syncCatalogStockMirror(db, product);
+      }
       return {
         id: newId(),
         receiptId,
@@ -466,6 +732,7 @@ export async function completeSale(
       id: receiptId,
       idempotencyKey: key,
       storeId,
+      branchId: target,
       shiftId: shift.id,
       type: "sale",
       originalReceiptId: null,
@@ -475,7 +742,7 @@ export async function completeSale(
       idramAmd,
       useExtPOS: terminal?.useExtPOS ?? false,
       hdmCrn: terminal?.hdmCrn ?? "CLOUD-PREVIEW",
-      hdmRseq: db.receipts.filter((r) => r.storeId === storeId).length + 1,
+      hdmRseq: db.receipts.filter((r) => r.storeId === storeId && r.branchId === target).length + 1,
       hdmFiscal: `PREVIEW-${receiptId.slice(0, 8)}`,
       createdAt: nowIso(),
       items,
@@ -501,7 +768,7 @@ export async function returnReceipt(
     if (dup) return dup;
     const original = db.receipts.find((r) => r.id === input.receiptId && r.storeId === storeId && r.type === "sale");
     if (!original) throw new DomainError("not_found", 404);
-    const shift = db.shifts.find((s) => s.storeId === storeId && !s.closedAt);
+    const shift = db.shifts.find((s) => s.storeId === storeId && s.branchId === original.branchId && !s.closedAt);
     if (!shift) throw new DomainError("no_open_shift");
 
     const priorReturns = db.receipts.filter((r) => r.originalReceiptId === original.id && r.type === "return");
@@ -529,7 +796,7 @@ export async function returnReceipt(
       input.method ?? "proportional"
     );
 
-    const terminal = db.terminals.find((t) => t.storeId === storeId);
+    const terminal = db.terminals.find((t) => t.storeId === storeId && t.branchId === original.branchId);
     buildReturnPayload({
       seq: 2,
       crn: original.hdmCrn || terminal?.hdmCrn || "CLOUD-PREVIEW",
@@ -546,7 +813,12 @@ export async function returnReceipt(
     const items: ReceiptItem[] = selected.map((item) => {
       const qty = input.items?.find((row) => row.rpid === item.rpid)?.quantity ?? item.qty;
       const product = db.products.find((p) => p.id === item.productId);
-      if (product) product.stockQty += qty;
+      if (product) {
+        const row = stockRow(db, original.branchId, product.id);
+        row.stockQty += qty;
+        product.updatedAt = nowIso();
+        syncCatalogStockMirror(db, product);
+      }
       const ratio = qty / item.qty;
       return {
         ...item,
@@ -561,6 +833,7 @@ export async function returnReceipt(
       id: receiptId,
       idempotencyKey: key,
       storeId,
+      branchId: original.branchId,
       shiftId: shift.id,
       type: "return",
       originalReceiptId: original.id,
@@ -580,19 +853,22 @@ export async function returnReceipt(
   });
 }
 
-export function lookupBarcode(storeId: string, barcode: string) {
-  const products = listProducts(storeId);
+export function lookupBarcode(storeId: string, barcode: string, branchId?: string | null) {
+  const products = listProducts(storeId, branchId);
   return matchProductByBarcode(barcode, products);
 }
 
-export function getQueues(storeId: string): HeldQueue[] {
-  return readDb().queues.filter((q) => q.storeId === storeId);
+export function getQueues(storeId: string, branchId?: string | null): HeldQueue[] {
+  const db = readDb();
+  const target = operationalBranchId(db, storeId, branchId);
+  return db.queues.filter((q) => q.storeId === storeId && q.branchId === target);
 }
 
-export async function saveQueue(storeId: string, cashierId: string, slot: number, items: QueueLine[]) {
+export async function saveQueue(storeId: string, cashierId: string, slot: number, items: QueueLine[], branchId?: string | null) {
   if (slot < 1 || slot > 9) throw new DomainError("invalid_slot");
   return mutateDb((db) => {
-    const existing = db.queues.find((q) => q.storeId === storeId && q.slot === slot);
+    const target = operationalBranchId(db, storeId, branchId);
+    const existing = db.queues.find((q) => q.storeId === storeId && q.branchId === target && q.slot === slot);
     if (existing) {
       existing.items = items;
       existing.cashierId = cashierId;
@@ -602,6 +878,7 @@ export async function saveQueue(storeId: string, cashierId: string, slot: number
     const queue: HeldQueue = {
       id: newId(),
       storeId,
+      branchId: target,
       slot,
       label: `Q${slot}`,
       cashierId,
@@ -613,20 +890,37 @@ export async function saveQueue(storeId: string, cashierId: string, slot: number
   });
 }
 
-export function dashboard(storeId: string) {
+export function dashboard(storeId: string, branchId?: string | null) {
   const db = readDb();
+  const filter = resolveBranchFilter(db, storeId, branchId);
   const today = startOfTodayIso();
-  const receipts = db.receipts.filter((r) => r.storeId === storeId && r.createdAt >= today && r.type === "sale");
+  const receipts = db.receipts.filter(
+    (r) => r.storeId === storeId && r.createdAt >= today && r.type === "sale" && (filter === "all" || r.branchId === filter)
+  );
   const sales = receipts.reduce((s, r) => s + r.totalAmd, 0);
   const cash = receipts.reduce((s, r) => s + r.cashAmd, 0);
   const card = receipts.reduce((s, r) => s + r.cardAmd, 0);
   const idram = receipts.reduce((s, r) => s + r.idramAmd, 0);
-  const shift = db.shifts.find((s) => s.storeId === storeId && !s.closedAt) ?? null;
-  const lowStock = db.products.filter((p) => p.storeId === storeId && p.isActive && p.stockQty <= p.minStockQty);
+  const shift =
+    filter === "all"
+      ? db.shifts.find((s) => s.storeId === storeId && !s.closedAt) ?? null
+      : db.shifts.find((s) => s.storeId === storeId && s.branchId === filter && !s.closedAt) ?? null;
+  const lowStock = productsFor(storeId, filter).filter((p) => p.stockQty <= p.minStockQty);
   const lastSync = db.syncEvents
-    .filter((e) => e.storeId === storeId)
+    .filter((e) => e.storeId === storeId && (filter === "all" || e.branchId === filter))
     .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))[0];
-  return { sales, cash, card, idram, shift, lowStock, lastSyncAt: lastSync?.receivedAt ?? null };
+  return {
+    sales,
+    cash,
+    card,
+    idram,
+    shift,
+    lowStock,
+    lastSyncAt: lastSync?.receivedAt ?? null,
+    branches: listBranches(db, storeId),
+    store: db.stores.find((s) => s.id === storeId) ?? null,
+    branchFilter: filter,
+  };
 }
 
 export function listStaff(organizationId: string) {
@@ -677,25 +971,60 @@ export async function updateSettings(
     scalesEnabled?: boolean;
     printerHost?: string;
     printerPort?: number;
+    branchId?: string;
+    phone?: string;
   }
 ) {
   return mutateDb((db) => {
     const store = db.stores.find((s) => s.id === storeId);
-    const terminal = db.terminals.find((t) => t.storeId === storeId);
-    if (!store || !terminal) throw new DomainError("not_found", 404);
+    const branch = input.branchId ? getBranch(db, storeId, input.branchId) : defaultBranch(db, storeId);
+    const terminal = branch
+      ? db.terminals.find((t) => t.storeId === storeId && t.branchId === branch.id)
+      : db.terminals.find((t) => t.storeId === storeId);
+    if (!store || !terminal || !branch) throw new DomainError("not_found", 404);
     if (input.name) store.name = input.name;
-    if (input.address !== undefined) store.address = input.address;
+    if (input.address !== undefined) {
+      store.address = input.address;
+      branch.address = input.address;
+    }
     if (input.defaultDep) store.defaultDep = input.defaultDep;
-    if (input.hdmHost !== undefined) terminal.hdmHost = input.hdmHost;
-    if (input.hdmPort !== undefined) terminal.hdmPort = input.hdmPort;
-    if (input.hdmCrn !== undefined) terminal.hdmCrn = input.hdmCrn;
-    if (input.useExtPOS !== undefined) terminal.useExtPOS = input.useExtPOS;
+    if (input.phone !== undefined) branch.phone = input.phone;
+    if (input.hdmHost !== undefined) {
+      terminal.hdmHost = input.hdmHost;
+      branch.hdmHost = input.hdmHost;
+    }
+    if (input.hdmPort !== undefined) {
+      terminal.hdmPort = input.hdmPort;
+      branch.hdmPort = input.hdmPort;
+    }
+    if (input.hdmCrn !== undefined) {
+      terminal.hdmCrn = input.hdmCrn;
+      branch.hdmCrn = input.hdmCrn;
+    }
+    if (input.useExtPOS !== undefined) {
+      terminal.useExtPOS = input.useExtPOS;
+      branch.useExtPOS = input.useExtPOS;
+    }
     if (input.scannerEnabled !== undefined) terminal.scannerEnabled = input.scannerEnabled;
     if (input.scalesEnabled !== undefined) terminal.scalesEnabled = input.scalesEnabled;
     if (input.printerHost !== undefined) terminal.printerHost = input.printerHost;
     if (input.printerPort !== undefined) terminal.printerPort = input.printerPort;
-    return { store, terminal };
+    return { store, branch, terminal, branches: listBranches(db, storeId), terminals: db.terminals.filter((t) => t.storeId === storeId) };
   });
+}
+
+export function getSettingsBundle(storeId: string) {
+  const db = readDb();
+  const store = db.stores.find((s) => s.id === storeId);
+  const branch = defaultBranch(db, storeId);
+  const terminal = branch ? db.terminals.find((t) => t.branchId === branch.id) : db.terminals.find((t) => t.storeId === storeId);
+  return {
+    store,
+    branch,
+    terminal,
+    branches: listBranches(db, storeId),
+    terminals: db.terminals.filter((t) => t.storeId === storeId),
+  };
 }
 
 export function getSubscription(organizationId: string): Subscription | null {
@@ -751,8 +1080,20 @@ export function listInvoices(organizationId: string) {
   return readDb().invoices.filter((i) => i.organizationId === organizationId);
 }
 
-export async function ingestSyncEvents(storeId: string, events: OutboxEvent[]) {
+export async function ingestSyncEvents(
+  storeId: string,
+  events: OutboxEvent[],
+  meta?: { deviceId?: string; branchId?: string }
+) {
   return mutateDb((db) => {
+    let terminal: Terminal | undefined;
+    if (meta?.deviceId) {
+      try {
+        terminal = requireBoundDevice(db, storeId, meta.deviceId, meta.branchId);
+      } catch (error) {
+        fromChain(error);
+      }
+    }
     const acceptedKeys: string[] = [];
     const duplicateKeys: string[] = [];
     for (const event of events) {
@@ -761,11 +1102,14 @@ export async function ingestSyncEvents(storeId: string, events: OutboxEvent[]) {
         duplicateKeys.push(event.idempotencyKey);
         continue;
       }
+      const branchId = terminal?.branchId ?? operationalBranchId(db, storeId, meta?.branchId);
       db.syncEvents.push({
         id: event.id || newId(),
         idempotencyKey: event.idempotencyKey,
         storeId,
-        terminalId: event.terminalId,
+        branchId,
+        terminalId: terminal?.id ?? event.terminalId,
+        deviceId: meta?.deviceId ?? null,
         eventType: event.eventType,
         payload: (event.payload ?? {}) as Record<string, unknown>,
         receivedAt: nowIso(),
@@ -776,15 +1120,26 @@ export async function ingestSyncEvents(storeId: string, events: OutboxEvent[]) {
   });
 }
 
-export function pullCatalog(storeId: string, since?: string) {
-  const products = listProducts(storeId).filter((p) => !since || p.updatedAt > since);
+export function pullCatalog(storeId: string, since?: string, meta?: { deviceId?: string; branchId?: string }) {
+  const db = readDb();
+  let terminal: Terminal | undefined;
+  if (meta?.deviceId) {
+    try {
+      terminal = requireBoundDevice(db, storeId, meta.deviceId, meta.branchId);
+    } catch (error) {
+      fromChain(error);
+    }
+  }
+  const branchId = terminal?.branchId ?? (meta?.branchId ? operationalBranchId(db, storeId, meta.branchId) : defaultBranch(db, storeId)?.id);
+  const products = listProducts(storeId, branchId).filter((p) => !since || p.updatedAt > since);
   const store = getStore(storeId);
-  const terminal = getTerminal(storeId);
+  const branch = branchId ? getBranch(db, storeId, branchId) : defaultBranch(db, storeId);
+  const resolvedTerminal = terminal ?? (branch ? db.terminals.find((t) => t.branchId === branch.id) : getTerminal(storeId));
   return {
     store,
-    terminal: terminal
-      ? { ...terminal, useExtPOS: terminal.useExtPOS }
-      : null,
+    branch: branch ?? null,
+    branches: listBranches(db, storeId),
+    terminal: resolvedTerminal ? { ...resolvedTerminal, useExtPOS: resolvedTerminal.useExtPOS } : null,
     products,
     serverTime: nowIso(),
   };
@@ -792,21 +1147,26 @@ export function pullCatalog(storeId: string, since?: string) {
 
 export async function importProducts(
   storeId: string,
-  rows: Array<{ sku: string; nameHy: string; nameRu: string; adgCode: string; price: number; barcode?: string; unit?: string; qty?: number }>
+  rows: Array<{ sku: string; nameHy: string; nameRu: string; adgCode: string; price: number; barcode?: string; unit?: string; qty?: number }>,
+  branchId?: string | null
 ) {
   const created = [];
   for (const row of rows) {
-    const product = await upsertProduct(storeId, {
-      sku: row.sku,
-      nameHy: row.nameHy,
-      nameRu: row.nameRu || row.nameHy,
-      adgCode: row.adgCode,
-      salePriceAmd: row.price,
-      unit: row.unit ?? "հատ",
-      barcodes: row.barcode ? [row.barcode] : [],
-      stockQty: row.qty ?? 0,
-      dep: getStore(storeId)?.defaultDep ?? 1,
-    });
+    const product = await upsertProduct(
+      storeId,
+      {
+        sku: row.sku,
+        nameHy: row.nameHy,
+        nameRu: row.nameRu || row.nameHy,
+        adgCode: row.adgCode,
+        salePriceAmd: row.price,
+        unit: row.unit ?? "հատ",
+        barcodes: row.barcode ? [row.barcode] : [],
+        stockQty: row.qty ?? 0,
+        dep: getStore(storeId)?.defaultDep ?? 1,
+      },
+      branchId
+    );
     created.push(product);
   }
   return created;

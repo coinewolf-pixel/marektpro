@@ -3,6 +3,48 @@
 import Link from "next/link";
 import { PublicFooter, PublicHeader } from "@/components/PublicChrome";
 import { useLocale } from "@/components/LocaleProvider";
+import { LEGAL } from "@/lib/legal-config";
+import { PaymentLogos } from "@/components/PaymentLogos";
+
+function ContactsBlock() {
+  const { t, locale } = useLocale();
+  const company = locale === "hy" ? LEGAL.companyNameHy : LEGAL.companyNameRu;
+  const address = locale === "hy" ? LEGAL.addressHy : LEGAL.addressRu;
+  return (
+    <div className="grid-2" style={{ marginTop: 20 }}>
+      <article className="card">
+        <p>
+          <strong>{t("contacts.company")}:</strong> {company}
+        </p>
+        <p>
+          <strong>{t("contacts.tin")}:</strong> {LEGAL.tin}
+        </p>
+        <p>
+          <strong>{t("contacts.address")}:</strong> {address}
+        </p>
+        <p>
+          <strong>{t("contacts.phone")}:</strong> <a href={`tel:${LEGAL.phone.replace(/\s/g, "")}`}>{LEGAL.phone}</a>
+        </p>
+        <p>
+          <strong>{t("contacts.email")}:</strong> <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a> ·{" "}
+          <a href={`mailto:${LEGAL.supportEmail}`}>{LEGAL.supportEmail}</a>
+        </p>
+        <p>
+          <strong>{t("contacts.whatsapp")}:</strong>{" "}
+          <a href={`https://wa.me/${LEGAL.whatsapp.replace(/[^\d]/g, "")}`}>{LEGAL.whatsapp}</a>
+        </p>
+        <p>
+          <strong>{t("contacts.telegram")}:</strong>{" "}
+          <a href={`https://t.me/${LEGAL.telegram.replace("@", "")}`}>{LEGAL.telegram}</a>
+        </p>
+      </article>
+      <article className="card">
+        <p>{t("footer.payments")}</p>
+        <PaymentLogos />
+      </article>
+    </div>
+  );
+}
 
 export default function LandingPage() {
   const { t } = useLocale();
@@ -120,6 +162,12 @@ export default function LandingPage() {
               </Link>
             </article>
           </div>
+        </section>
+
+        <section className="section" id="contacts">
+          <h2>{t("contacts.title")}</h2>
+          <p className="lead">{t("contacts.subtitle")}</p>
+          <ContactsBlock />
         </section>
 
         <section className="section" id="faq">

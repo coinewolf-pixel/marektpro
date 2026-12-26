@@ -95,7 +95,12 @@ export interface DesktopSettings {
   cloudUrl: string;
   apiToken: string;
   storeId: string;
+  storePublicId: string;
+  branchId: string;
   terminalId: string;
+  terminalPublicId: string;
+  terminalToken: string;
+  deviceId: string;
   hdmHost: string;
   hdmPort: number;
   hdmPassword: string;

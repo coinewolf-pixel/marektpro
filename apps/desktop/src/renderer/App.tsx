@@ -592,6 +592,11 @@ function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings:
         <label>{dt(locale, "hw.pin")}<input value={form.hdmPin} onChange={(e) => setForm({ ...form, hdmPin: e.target.value })} /></label>
         <label>{dt(locale, "hw.cloudUrl")}<input value={form.cloudUrl} onChange={(e) => setForm({ ...form, cloudUrl: e.target.value })} /></label>
         <label>{dt(locale, "hw.token")}<input value={form.apiToken} onChange={(e) => setForm({ ...form, apiToken: e.target.value })} /></label>
+        <label>{dt(locale, "hw.deviceId")}<input readOnly value={form.deviceId} /></label>
+        <label>{dt(locale, "hw.storePublicId")}<input readOnly value={form.storePublicId} /></label>
+        <label>{dt(locale, "hw.branchId")}<input value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })} /></label>
+        <label>{dt(locale, "hw.terminalToken")}<input value={form.terminalToken} onChange={(e) => setForm({ ...form, terminalToken: e.target.value })} /></label>
+        <label>{dt(locale, "hw.terminalPublicId")}<input readOnly value={form.terminalPublicId} /></label>
         <label>{dt(locale, "hw.scalesPort")}<input value={form.scalesComPort} onChange={(e) => setForm({ ...form, scalesComPort: e.target.value })} /></label>
         <label>{dt(locale, "hw.printerHost")}<input value={form.printerHost} onChange={(e) => setForm({ ...form, printerHost: e.target.value })} /></label>
         <label><input type="checkbox" checked={form.useExtPOS} onChange={(e) => setForm({ ...form, useExtPOS: e.target.checked })} /> {dt(locale, "hw.useExtPos")}</label>

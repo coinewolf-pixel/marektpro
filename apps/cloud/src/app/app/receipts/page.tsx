@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
+import { BranchFilter, branchQuery, readStoredBranch } from "@/components/BranchFilter";
 
 interface Receipt {
   id: string;
@@ -19,18 +20,23 @@ export default function ReceiptsPage() {
   const { t } = useLocale();
   const [role, setRole] = useState<Role>("cashier");
   const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [branchId, setBranchId] = useState("all");
   const canReturn = hasPermission(role, "pos_return");
+
+  useEffect(() => {
+    setBranchId(readStoredBranch());
+  }, []);
 
   async function load() {
     const me = (await fetch("/api/auth/me").then((r) => r.json())) as { user: { role: Role } };
     setRole(me.user.role);
-    const data = (await fetch("/api/receipts").then((r) => r.json())) as { receipts: Receipt[] };
+    const data = (await fetch(`/api/receipts${branchQuery(branchId)}`).then((r) => r.json())) as { receipts: Receipt[] };
     setReceipts(data.receipts);
   }
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [branchId]);
 
   async function refund(receipt: Receipt, partial: boolean) {
     const first = receipt.items[0];
@@ -53,6 +59,7 @@ export default function ReceiptsPage() {
   return (
     <div>
       <h1 style={{ fontSize: 32 }}>{t("receipts.journal")}</h1>
+      <BranchFilter value={branchId} onChange={setBranchId} />
       <table className="table">
         <thead>
           <tr>

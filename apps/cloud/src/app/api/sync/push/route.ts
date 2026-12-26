@@ -5,6 +5,10 @@ import { sessionFromRequest } from "@/lib/rbac-http";
 
 export interface SyncPushRequest {
   events: OutboxEvent[];
+  deviceId?: string;
+  branchId?: string;
+  storePublicId?: string;
+  terminalPublicId?: string;
 }
 
 export interface SyncPushResponse {
@@ -22,7 +26,7 @@ function storeIdFromRequest(request: Request): string | null {
 /**
  * POST /api/sync/push
  * Accepts offline outbox batches from Windows .exe tills and deduplicates strictly
- * by OutboxEvent.idempotencyKey.
+ * by OutboxEvent.idempotencyKey. Desktop tills must send deviceId + branchId.
  */
 export async function POST(request: Request): Promise<Response> {
   try {
@@ -32,7 +36,10 @@ export async function POST(request: Request): Promise<Response> {
     }
     const body = await readJson<SyncPushRequest>(request);
     const events = Array.isArray(body?.events) ? body.events : [];
-    const result = await ingestSyncEvents(storeId, events);
+    const result = await ingestSyncEvents(storeId, events, {
+      deviceId: body.deviceId,
+      branchId: body.branchId,
+    });
     return ok(result satisfies SyncPushResponse);
   } catch (error) {
     return handleDomain(error);

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { LanguageSwitcher, useLocale } from "./LocaleProvider";
+import { PaymentLogos } from "./PaymentLogos";
 import { LEGAL } from "@/lib/legal-config";
 
 export function PublicHeader() {
@@ -17,6 +18,7 @@ export function PublicHeader() {
           <a href="#law">{t("nav.law")}</a>
           <a href="#pricing">{t("nav.pricing")}</a>
           <a href="#faq">{t("nav.faq")}</a>
+          <a href="#contacts">{t("nav.contacts")}</a>
           <Link href="/login">{t("nav.login")}</Link>
         </nav>
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
@@ -33,6 +35,7 @@ export function PublicHeader() {
 export function PublicFooter() {
   const { t, locale } = useLocale();
   const company = locale === "hy" ? LEGAL.companyNameHy : LEGAL.companyNameRu;
+  const address = locale === "hy" ? LEGAL.addressHy : LEGAL.addressRu;
   return (
     <footer className="site-footer">
       <div className="wrap footer-grid">
@@ -40,7 +43,15 @@ export function PublicFooter() {
           <strong>MarketPro</strong>
           <div>{company}</div>
           <div>
-            {LEGAL.email} · {LEGAL.phone}
+            {t("contacts.tin")}: {LEGAL.tin}
+          </div>
+          <div>{address}</div>
+          <div>
+            <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a> · <a href={`tel:${LEGAL.phone.replace(/\s/g, "")}`}>{LEGAL.phone}</a>
+          </div>
+          <div>
+            <a href={`https://wa.me/${LEGAL.whatsapp.replace(/[^\d]/g, "")}`}>WhatsApp {LEGAL.whatsapp}</a> ·{" "}
+            <a href={`https://t.me/${LEGAL.telegram.replace("@", "")}`}>Telegram {LEGAL.telegram}</a>
           </div>
         </div>
         <div>
@@ -52,11 +63,21 @@ export function PublicFooter() {
             <Link href="/legal/privacy">{t("footer.privacy")}</Link>
           </div>
           <div>
+            <Link href="/legal/personal-data">{t("footer.personalData")}</Link>
+          </div>
+          <div>
+            <Link href="/legal/refund">{t("footer.refund")}</Link>
+          </div>
+          <div>
             <Link href="/legal/terms">{t("footer.terms")}</Link>
           </div>
         </div>
         <div>
-          © {new Date().getFullYear()} {LEGAL.domain}. {t("footer.rights")}
+          <div>{t("footer.payments")}</div>
+          <PaymentLogos compact />
+          <div style={{ marginTop: 12 }}>
+            © {new Date().getFullYear()} {LEGAL.domain}. {t("footer.rights")}
+          </div>
         </div>
       </div>
     </footer>

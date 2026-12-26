@@ -119,7 +119,8 @@ export default function RegisterPage() {
           />
           <span>
             {t("auth.consent")}{" "}
-            <Link href="/legal/offer">{t("footer.offer")}</Link> · <Link href="/legal/privacy">{t("footer.privacy")}</Link>
+            <Link href="/legal/offer">{t("footer.offer")}</Link> · <Link href="/legal/terms">{t("footer.terms")}</Link> ·{" "}
+            <Link href="/legal/privacy">{t("footer.privacy")}</Link> · <Link href="/legal/personal-data">{t("footer.personalData")}</Link>
           </span>
         </label>
         {error ? <p className="error">{error}</p> : null}

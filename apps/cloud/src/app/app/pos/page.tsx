@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { matchProductByBarcode } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
+import { BranchFilter, branchQuery, readStoredBranch } from "@/components/BranchFilter";
 
 interface Product {
   id: string;
@@ -37,9 +38,14 @@ export default function PosPage() {
   const [preview, setPreview] = useState<{ ok: boolean; total: number; error?: string; payload?: unknown } | null>(null);
   const [cash, setCash] = useState(0);
   const [message, setMessage] = useState("");
+  const [branchId, setBranchId] = useState("all");
+
+  useEffect(() => {
+    setBranchId(readStoredBranch());
+  }, []);
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/pos");
+    const res = await fetch(`/api/pos${branchQuery(branchId)}`);
     const data = (await res.json()) as {
       products: Product[];
       queues: Array<{ slot: number; items: Line[] }>;
@@ -50,7 +56,7 @@ export default function PosPage() {
     for (const q of data.queues) map[q.slot] = q.items;
     setQueues(map);
     setShiftOpen(Boolean(data.shift));
-  }, []);
+  }, [branchId]);
 
   useEffect(() => {
     void load();
@@ -122,7 +128,7 @@ export default function PosPage() {
     await fetch("/api/pos", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "queue", slot: nextSlot, lines: items }),
+      body: JSON.stringify({ action: "queue", slot: nextSlot, lines: items, branchId }),
     });
   }
 
@@ -143,7 +149,7 @@ export default function PosPage() {
     const res = await fetch("/api/pos", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "preview", lines, cashAmd, cardAmd, idramAmd }),
+      body: JSON.stringify({ action: "preview", lines, cashAmd, cardAmd, idramAmd, branchId }),
     });
     setPreview(await res.json());
   }
@@ -166,7 +172,7 @@ export default function PosPage() {
     const res = await fetch("/api/pos", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "sale", lines, cashAmd, cardAmd, idramAmd }),
+      body: JSON.stringify({ action: "sale", lines, cashAmd, cardAmd, idramAmd, branchId }),
     });
     const data = (await res.json()) as { error?: string };
     if (!res.ok) {
@@ -184,7 +190,7 @@ export default function PosPage() {
     await fetch("/api/pos", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "openShift", openingCashAmd: 0 }),
+      body: JSON.stringify({ action: "openShift", openingCashAmd: 0, branchId }),
     });
     setShiftOpen(true);
   }
@@ -192,6 +198,7 @@ export default function PosPage() {
   return (
     <div>
       <h1 style={{ fontSize: 32 }}>{t("app.pos")}</h1>
+      <BranchFilter value={branchId} onChange={setBranchId} allowAll={false} />
       <p className="muted">{t("pos.hotkeys")}</p>
       {message ? <p className="banner">{message}</p> : null}
       {!shiftOpen ? (
