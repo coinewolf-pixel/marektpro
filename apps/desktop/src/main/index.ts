@@ -1,19 +1,26 @@
 /**
- * Electron Main Process Entrypoint (Scaffold).
+ * Electron Main Process Entrypoint.
  * Owns: SQLite database (WAL), LAN TCP ՀԴՄ client, Serial Scales, ESC/POS Thermal Printer,
  * IPC handlers (RBAC-enforced), and Background Outbox Sync Worker.
  */
 import { app, BrowserWindow } from "electron";
 import path from "node:path";
+import { createRuntime } from "./runtime.js";
+import { registerIpc } from "./ipc.js";
 
 export const DESKTOP_APP_NAME = "MarketPro POS";
 export const SYNC_INTERVAL_MS = 15_000;
 
+let mainWindow: BrowserWindow | null = null;
+
 function createWindow(): void {
-  const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    fullscreen: true,
+    autoHideMenuBar: true,
     title: DESKTOP_APP_NAME,
+    backgroundColor: "#0f1720",
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.js"),
       contextIsolation: true,
@@ -21,10 +28,12 @@ function createWindow(): void {
     },
   });
 
-  void win.loadFile(path.join(__dirname, "../renderer/index.html"));
+  void mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
 }
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
+  const runtime = await createRuntime();
+  registerIpc(runtime);
   createWindow();
 
   app.on("activate", () => {

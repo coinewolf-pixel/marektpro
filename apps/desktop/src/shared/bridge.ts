@@ -1,0 +1,47 @@
+import type {
+  CartLine,
+  CheckoutInput,
+  CheckoutResult,
+  ClassifierHit,
+  DesktopSettings,
+  HardwareStatus,
+  HeldQueueRecord,
+  ProductRecord,
+  ReceiptRecord,
+  ReturnInput,
+  SessionState,
+  SyncStatus,
+  UserRecord,
+} from "./types.js";
+
+export interface MarketProBridge {
+  getSession(): Promise<SessionState & { users: UserRecord[] }>;
+  login(userId: string, pin: string): Promise<UserRecord>;
+  listProducts(): Promise<ProductRecord[]>;
+  searchProducts(query: string): Promise<ProductRecord[]>;
+  scanBarcode(barcode: string): Promise<{ product: ProductRecord; qty: number; isWeight: boolean } | null>;
+  saveProduct(input: unknown): Promise<ProductRecord>;
+  deleteProduct(id: string): Promise<void>;
+  receiveStock(id: string, qty: number): Promise<ProductRecord>;
+  searchClassifiers(query: string): Promise<ClassifierHit[]>;
+  listQueues(): Promise<HeldQueueRecord[]>;
+  saveQueue(slot: number, items: CartLine[]): Promise<HeldQueueRecord>;
+  listReceipts(): Promise<ReceiptRecord[]>;
+  checkoutSale(input: CheckoutInput): Promise<CheckoutResult>;
+  previewReturn(input: ReturnInput): Promise<unknown>;
+  lookupReturn(crn: string, receiptId: string): Promise<unknown>;
+  commitReturn(input: ReturnInput): Promise<ReceiptRecord>;
+  getShift(): Promise<unknown>;
+  openShift(openingCashAmd: number): Promise<unknown>;
+  closeShift(closingCashAmd: number): Promise<unknown>;
+  printXReport(): Promise<void>;
+  cashOp(isCashIn: boolean, amountAmd: number, description: string): Promise<unknown>;
+  getSettings(): Promise<DesktopSettings>;
+  saveSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>;
+  getHardwareStatus(): Promise<HardwareStatus>;
+  readScaleWeight(): Promise<{ weightKg: number; stable: boolean }>;
+  printPriceTag(productId: string): Promise<void>;
+  testHdm(): Promise<{ ok: boolean; detail: string }>;
+  getSyncStatus(): Promise<SyncStatus>;
+  syncNow(): Promise<SyncStatus>;
+}

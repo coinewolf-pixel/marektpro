@@ -96,3 +96,24 @@ CREATE TABLE IF NOT EXISTS outbox_events (
   synced_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox_events(status, created_at);
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name_hy TEXT NOT NULL,
+  name_ru TEXT NOT NULL,
+  role TEXT NOT NULL,               -- cashier | manager | owner
+  pin TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS classifiers (
+  code TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,               -- goods | service
+  name_hy TEXT NOT NULL,
+  name_ru TEXT NOT NULL
+);
