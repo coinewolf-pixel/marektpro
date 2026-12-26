@@ -1,10 +1,10 @@
 import { ipcMain } from "electron";
-import { assertPermission, calculateCashTender, hasPermission, type Permission, type Role } from "@marketpro/shared";
+import { assertPermission, hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
-import { assertFiscalLines, resolveScan } from "./runtime.js";
+import { resolveScan } from "./runtime.js";
+import { executeFiscalSale, requireConfiguredHdm } from "./checkout.js";
 import { CloudAuthClient } from "./cloud-auth.js";
-import { cartTotalAmd, lineTotalAmd } from "../shared/money.js";
 import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
 import type { CartLine, CheckoutInput, DesktopSettings, ReturnInput, UserRecord } from "../shared/types.js";
 
@@ -200,71 +200,28 @@ export function registerIpc(runtime: DesktopRuntime): void {
 
   ipcMain.handle("checkout:sale", async (_e, input: CheckoutInput) => {
     const user = requirePerm("pos");
-    const settings = db.getSettings();
-    if (!db.getOpenShift()) throw new Error("SHIFT_CLOSED");
-    if (!input.items.length) throw new Error("EMPTY_CART");
-    const items = input.items.map((line) => ({
-      ...line,
-      lineTotalAmd: lineTotalAmd(line.qty, line.unitPriceAmd, line.discountPct),
-    }));
-    assertFiscalLines(items.map((line) => ({ adgCode: line.adgCode, dep: line.dep, productName: line.nameHy })));
-    const total = cartTotalAmd(items);
-    let cashAmd = input.cashAmd;
-    let cardAmd = input.cardAmd;
-    if (input.paymentMethod === "cash") {
-      cashAmd = total;
-      cardAmd = 0;
-    } else if (input.paymentMethod === "card" || input.paymentMethod === "idram") {
-      cashAmd = 0;
-      cardAmd = total;
-    }
-    if (cashAmd + cardAmd < total) throw new Error("PAYMENT");
-
-    const hdm = runtime.getHdm();
-    const fiscal = await hdm.printSale({
-      paidAmount: cashAmd,
-      paidAmountCard: cardAmd,
-      partnerTin: input.partnerTin ?? null,
-      items: items.map((line) => ({
-        dep: line.dep,
-        qty: line.qty,
-        price: line.unitPriceAmd,
-        productCode: line.sku,
-        productName: line.nameHy,
-        adgCode: line.adgCode,
-        unit: line.unit,
-        discount: line.discountPct > 0 ? line.discountPct : undefined,
-        discountType: line.discountPct > 0 ? 1 : undefined,
-      })),
-    });
-    await hdm.logout().catch(() => undefined);
-
-    const receipt = db.checkoutSale({
+    const result = await executeFiscalSale({
+      db,
       cashierId: user.id,
-      items,
-      cashAmd,
-      cardAmd,
-      useExtPOS: settings.useExtPOS,
-      fiscal,
+      input,
+      hdm: runtime.getHdm(),
     });
 
-    if (cashAmd > 0) {
+    if (result.receipt.cashAmd > 0) {
       await runtime.printer.openCashDrawer().catch(() => undefined);
     }
-    const tenderedAmd = input.tenderedAmd || cashAmd;
-    const tender = calculateCashTender(cashAmd, tenderedAmd);
     await runtime.printer
       .printNonFiscalSlip([
-        `Receipt ${receipt.hdmRseq ?? ""}`,
-        ...receipt.items.map((i) => `${i.productName} ${i.qty} x ${i.unitPriceAmd} = ${i.lineTotalAmd}`),
-        `TOTAL ${receipt.totalAmd} AMD`,
-        `CASH ${receipt.cashAmd} AMD`,
-        `TENDERED ${tender.tenderedAmd} AMD`,
-        `CHANGE ${tender.changeAmd} AMD`,
+        `Receipt ${result.receipt.hdmRseq ?? ""}`,
+        ...result.receipt.items.map((i) => `${i.productName} ${i.qty} x ${i.unitPriceAmd} = ${i.lineTotalAmd}`),
+        `TOTAL ${result.receipt.totalAmd} AMD`,
+        `CASH ${result.receipt.cashAmd} AMD`,
+        `TENDERED ${result.tenderedAmd} AMD`,
+        `CHANGE ${result.changeAmd} AMD`,
       ])
       .catch(() => undefined);
 
-    return { receipt, tenderedAmd: tender.tenderedAmd, changeAmd: tender.changeAmd, fiscal };
+    return result;
   });
 
   ipcMain.handle("returns:preview", async (_e, input: ReturnInput) => {
@@ -274,6 +231,7 @@ export function registerIpc(runtime: DesktopRuntime): void {
 
   ipcMain.handle("returns:lookup", async (_e, crn: string, receiptId: string) => {
     requirePerm("pos_return");
+    requireConfiguredHdm(db.getSettings());
     const hdm = runtime.getHdm();
     const data = await hdm.lookupReturnableReceipt(crn, receiptId);
     await hdm.logout().catch(() => undefined);
@@ -283,6 +241,7 @@ export function registerIpc(runtime: DesktopRuntime): void {
   ipcMain.handle("returns:commit", async (_e, input: ReturnInput) => {
     requirePerm("pos_return");
     const settings = db.getSettings();
+    requireConfiguredHdm(settings);
     const preview = db.previewReturn(input.originalReceiptId, input.items, input.preferredMethod ?? "proportional");
     const original = preview.original;
     const hdm = runtime.getHdm();
@@ -321,6 +280,7 @@ export function registerIpc(runtime: DesktopRuntime): void {
 
   ipcMain.handle("shift:close", async (_e, closingCashAmd: number) => {
     requirePerm("shift_admin");
+    requireConfiguredHdm(db.getSettings());
     const hdm = runtime.getHdm();
     await hdm.printReport(2);
     await hdm.logout().catch(() => undefined);
@@ -329,6 +289,7 @@ export function registerIpc(runtime: DesktopRuntime): void {
 
   ipcMain.handle("shift:xReport", async () => {
     requirePerm("pos");
+    requireConfiguredHdm(db.getSettings());
     const hdm = runtime.getHdm();
     await hdm.printReport(1);
     await hdm.logout().catch(() => undefined);
@@ -336,6 +297,7 @@ export function registerIpc(runtime: DesktopRuntime): void {
 
   ipcMain.handle("shift:cash", async (_e, isCashIn: boolean, amountAmd: number, description: string) => {
     requirePerm("pos");
+    requireConfiguredHdm(db.getSettings());
     const hdm = runtime.getHdm();
     await hdm.cashInOut(amountAmd, isCashIn, description);
     await hdm.logout().catch(() => undefined);

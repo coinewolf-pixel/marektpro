@@ -2,8 +2,8 @@ import net from "node:net";
 import { describe, expect, it } from "vitest";
 import { HDM_OP, buildReturnPayload, buildSalePayload } from "@marketpro/hdm-protocol";
 import {
-  SimulatedHdmClient,
   TcpHdmClient,
+  assertConfirmedFiscalResponse,
   buildRequestHeader,
   buildResponseHeader,
   decodeSessionKey,
@@ -74,13 +74,14 @@ describe("Op 6 vs Op 10 and useExtPOS", () => {
   });
 
   it("rejects sale lines without a valid ԱՏԳ ԱԱ code before any TCP socket is opened", async () => {
-    const client = new SimulatedHdmClient({
+    const client = new TcpHdmClient({
       host: "127.0.0.1",
       port: 1,
       password: "x",
       cashierId: 3,
       cashierPin: "1",
       terminalConfig: { useExtPOS: false },
+      timeoutMs: 200,
     });
     await expect(
       client.printSale({
@@ -88,7 +89,12 @@ describe("Op 6 vs Op 10 and useExtPOS", () => {
         paidAmountCard: 0,
         items: [{ dep: 1, qty: 1, price: 100, productCode: "1", productName: "X", adgCode: "", unit: "հատ" }],
       })
-    ).rejects.toThrow();
+    ).rejects.toThrow(/ԱՏԳ ԱԱ|ԱԴԳՏ/);
+  });
+
+  it("rejects a ՀԴՄ sale response that has no real fiscal number", () => {
+    expect(() => assertConfirmedFiscalResponse({ rseq: 0, crn: "", fiscal: "" })).toThrow("HDM_MISSING_FISCAL");
+    expect(() => assertConfirmedFiscalResponse({ total: 520 })).toThrow("HDM_MISSING_FISCAL");
   });
 });
 

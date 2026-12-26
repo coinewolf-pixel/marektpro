@@ -2,15 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import { matchProductByBarcode } from "@marketpro/shared";
-import { isValidClassifierCode } from "@marketpro/hdm-protocol";
-import { SimulatedHdmClient, TcpHdmClient, type HdmClient, type HdmConnectionConfig } from "../devices/hdm-client.js";
+import { TcpHdmClient, isHdmEndpointConfigured, type HdmClient } from "../devices/hdm-client.js";
 import { discoverHdmOnLan } from "../devices/hdm-discover.js";
 import { getLocalNetworkInfo } from "../shared/local-network.js";
 import { SerialScales } from "../devices/scales.js";
 import { EscPosThermalPrinter } from "../devices/thermal-printer.js";
 import { openDatabase, type MarketProDb } from "./db.js";
+import { assertFiscalLines, hdmConfigFromSettings } from "./checkout.js";
 import { SyncWorker } from "./sync-worker.js";
-import type { DesktopSettings, HardwareStatus, HdmDiscoverHit, HdmTestResult, LocalNetworkInfo } from "../shared/types.js";
+import type { HardwareStatus, HdmDiscoverHit, HdmTestResult, LocalNetworkInfo } from "../shared/types.js";
+
+export { assertFiscalLines, hdmConfigFromSettings };
 
 export interface DesktopRuntime {
   db: MarketProDb;
@@ -36,17 +38,6 @@ export function resolveClassifiersDir(): string {
     if (fs.existsSync(path.join(dir, "atg_aa_2026_official.json"))) return dir;
   }
   return candidates[candidates.length - 1] ?? "";
-}
-
-export function hdmConfigFromSettings(settings: DesktopSettings): HdmConnectionConfig {
-  return {
-    host: settings.hdmHost,
-    port: settings.hdmPort,
-    password: settings.hdmPassword,
-    cashierId: settings.hdmCashier,
-    cashierPin: settings.hdmPin,
-    terminalConfig: { useExtPOS: settings.useExtPOS },
-  };
 }
 
 export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
@@ -76,8 +67,7 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
 
   const getHdm = (): HdmClient => {
     const settings = db.getSettings();
-    const config = hdmConfigFromSettings(settings);
-    return settings.hdmSimulation ? new SimulatedHdmClient(config) : new TcpHdmClient(config);
+    return new TcpHdmClient(hdmConfigFromSettings(settings));
   };
 
   const reloadDevices = async () => {
@@ -100,14 +90,10 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
 
   const hardwareStatus = async (): Promise<HardwareStatus> => {
     const settings = db.getSettings();
-    let hdm: HardwareStatus["hdm"] = settings.hdmSimulation ? "simulation" : "offline";
-    if (!settings.hdmSimulation) {
-      if (!settings.hdmHost.trim()) {
-        hdm = "offline";
-      } else {
-        const ping = await getHdm().ping();
-        hdm = ping.ok ? "ready" : "offline";
-      }
+    let hdm: HardwareStatus["hdm"] = "offline";
+    if (isHdmEndpointConfigured(settings.hdmHost, settings.hdmPort)) {
+      const ping = await getHdm().ping();
+      hdm = ping.ok ? "ready" : "offline";
     }
     return {
       scanner: "ready",
@@ -123,10 +109,6 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     const port = Number(target?.port ?? settings.hdmPort) || 1025;
     if (!host) {
       return { ok: false, code: "empty_host", detail: "" };
-    }
-    if (settings.hdmSimulation) {
-      const ping = await new SimulatedHdmClient(hdmConfigFromSettings(settings)).ping();
-      return { ok: ping.ok, code: ping.ok ? "simulation" : "error", detail: ping.detail };
     }
     const client = new TcpHdmClient({
       ...hdmConfigFromSettings(settings),
@@ -173,12 +155,4 @@ export function resolveScan(db: MarketProDb, barcode: string) {
     weightPlu: p.weightPlu,
   }));
   return matchProductByBarcode(barcode, products);
-}
-
-export function assertFiscalLines(items: Array<{ adgCode: string; dep: number; productName: string }>): void {
-  for (const item of items) {
-    if (!isValidClassifierCode(item.adgCode) || !Number.isInteger(item.dep) || item.dep <= 0) {
-      throw new Error("MISSING_ATG");
-    }
-  }
 }

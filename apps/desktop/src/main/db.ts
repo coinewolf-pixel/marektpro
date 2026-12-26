@@ -41,9 +41,8 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   hdmPassword: "",
   hdmCashier: 3,
   hdmPin: "3233",
-  hdmCrn: "31008940",
+  hdmCrn: "",
   useExtPOS: false,
-  hdmSimulation: true,
   scalesComPort: "COM3",
   scalesBaudRate: 9600,
   scalesSimulation: true,
@@ -638,6 +637,14 @@ export class MarketProDb {
     const shift = this.getOpenShift();
     if (!shift) throw new Error("No open shift");
     if (input.items.length === 0) throw new Error("Cart is empty");
+    if (
+      !Number.isInteger(input.fiscal.rseq) ||
+      input.fiscal.rseq <= 0 ||
+      !String(input.fiscal.crn ?? "").trim() ||
+      !String(input.fiscal.fiscal ?? "").trim()
+    ) {
+      throw new Error("HDM_MISSING_FISCAL");
+    }
 
     const receiptId = generateIdempotencyKey();
     const idempotencyKey = generateIdempotencyKey();
@@ -750,6 +757,14 @@ export class MarketProDb {
   }
 
   commitReturn(input: ReturnInput & { fiscal: { rseq: number; crn: string; fiscal: string }; useExtPOS: boolean }): ReceiptRecord {
+    if (
+      !Number.isInteger(input.fiscal.rseq) ||
+      input.fiscal.rseq <= 0 ||
+      !String(input.fiscal.crn ?? "").trim() ||
+      !String(input.fiscal.fiscal ?? "").trim()
+    ) {
+      throw new Error("HDM_MISSING_FISCAL");
+    }
     const preview = this.previewReturn(input.originalReceiptId, input.items, input.preferredMethod ?? "proportional");
     const shift = this.getOpenShift();
     if (!shift) throw new Error("No open shift");
