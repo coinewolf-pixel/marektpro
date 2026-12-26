@@ -2,6 +2,8 @@ import { DomainError, loginUser } from "./domain";
 import { mutateDb, readDb } from "./persistence";
 import { hashPassword } from "./password";
 import { newId } from "./ids";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { sessionSecret } from "./session";
 
 export function googleConfigured(): boolean {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
@@ -44,8 +46,8 @@ export async function exchangeGoogleCode(code: string): Promise<{ googleId: stri
     headers: { authorization: `Bearer ${tokens.access_token}` },
   });
   if (!profileRes.ok) throw new DomainError("google_oauth_failed", 401);
-  const profile = (await profileRes.json()) as { id?: string; email?: string; name?: string };
-  if (!profile.id || !profile.email) throw new DomainError("google_oauth_failed", 401);
+  const profile = (await profileRes.json()) as { id?: string; email?: string; name?: string; verified_email?: boolean };
+  if (!profile.id || !profile.email || profile.verified_email === false) throw new DomainError("google_oauth_failed", 401);
   return { googleId: profile.id, email: profile.email.toLowerCase(), name: profile.name || profile.email };
 }
 
@@ -85,15 +87,34 @@ export function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
+const GOOGLE_PENDING_TTL_MS = 30 * 60 * 1000;
+
+function pendingSignature(body: string): string {
+  return createHmac("sha256", sessionSecret()).update(`google-pending:${body}`).digest("base64url");
+}
+
+/** Подписанное значение cookie: подделать данные Google-регистрации без ключа сервера нельзя. */
+export function signGooglePending(profile: { googleId: string; email: string; name: string }): string {
+  const body = Buffer.from(JSON.stringify({ ...profile, exp: Date.now() + GOOGLE_PENDING_TTL_MS })).toString("base64url");
+  return `${body}.${pendingSignature(body)}`;
+}
+
 export function readGooglePending(request: Request): { googleId: string; email: string; name: string } | null {
   const raw = readCookie(request, "mp_google_pending");
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as {
+    const [body, sig] = raw.split(".");
+    if (!body || !sig) return null;
+    const expected = Buffer.from(pendingSignature(body));
+    const actual = Buffer.from(sig);
+    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as {
       googleId?: string;
       email?: string;
       name?: string;
+      exp?: number;
     };
+    if (!parsed.exp || parsed.exp < Date.now()) return null;
     if (!parsed.googleId || !parsed.email) return null;
     return {
       googleId: parsed.googleId,

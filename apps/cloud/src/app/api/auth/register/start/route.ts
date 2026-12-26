@@ -2,6 +2,7 @@ import { handleDomain, ok, readJson } from "@/lib/api";
 import { isValidEmail, normalizeEmail } from "@/lib/email";
 import { sendEmailOtp } from "@/lib/otp";
 import { readDb } from "@/lib/persistence";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
   try {
@@ -19,6 +20,7 @@ export async function POST(request: Request) {
       allIndustries?: boolean;
     }>(request);
 
+    rateLimit(`otp-send-ip:${clientIp(request)}`, 20, 60 * 60 * 1000);
     if (!body.consent) {
       return new Response(JSON.stringify({ error: "consent_required" }), { status: 400 });
     }

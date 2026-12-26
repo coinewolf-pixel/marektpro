@@ -20,6 +20,7 @@ function mapError(code: string | undefined, t: (key: CloudI18nKey) => string): s
     invalid_email: "auth.invalidEmail",
     otp_invalid: "auth.otpInvalid",
     otp_required: "auth.otpRequired",
+    rate_limited: "auth.rateLimited",
   };
   return t(map[code || ""] || "common.error");
 }

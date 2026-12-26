@@ -3,12 +3,13 @@ import { DomainError, getStore, listStoreBranches, listStoreTerminals } from "./
 import { mutateDb, readDb } from "./persistence";
 import { evaluateSubscription } from "./billing";
 import { newId, nowIso } from "./ids";
+import { sessionSecret } from "./session";
 import type { TariffPlan } from "./types";
 
 export const ADMIN_COOKIE = "mp_admin";
 
 function adminSecret(): string {
-  return process.env.SESSION_SECRET || "marketpro-dev-session-secret";
+  return sessionSecret();
 }
 
 export function superAdminEmails(): string[] {

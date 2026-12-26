@@ -12,6 +12,7 @@ function errorKey(code: string | undefined): CloudI18nKey {
   if (code === "invalid_email") return "auth.invalidEmail";
   if (code === "email_not_registered") return "auth.emailNotRegistered";
   if (code === "otp_invalid") return "auth.otpInvalid";
+  if (code === "rate_limited") return "auth.rateLimited";
   return "auth.error";
 }
 

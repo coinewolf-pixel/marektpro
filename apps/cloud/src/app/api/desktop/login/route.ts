@@ -1,6 +1,7 @@
 import { getStore, listStoreBranches, listStoreTerminals, loginUser } from "@/lib/domain";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { isValidEmail } from "@/lib/email";
+import { clientIp, rateLimit, rateLimitClear } from "@/lib/rate-limit";
 import { signSession } from "@/lib/session";
 
 export async function POST(request: Request) {
@@ -13,7 +14,10 @@ export async function POST(request: Request) {
         headers: { "content-type": "application/json" },
       });
     }
+    rateLimit(`login-ip:${clientIp(request)}`, 60, 10 * 60 * 1000);
+    rateLimit(`login:${loginId.toLowerCase()}`, 10, 10 * 60 * 1000);
     const user = await loginUser(loginId, body.password);
+    rateLimitClear(`login:${loginId.toLowerCase()}`);
     const store = await getStore(user.storeId);
     if (!store) {
       return new Response(JSON.stringify({ error: "store_missing" }), {

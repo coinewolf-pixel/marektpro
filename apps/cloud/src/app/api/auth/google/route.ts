@@ -1,3 +1,4 @@
+import { redirectWithCookies } from "@/lib/api";
 import { googleAuthUrl, googleConfigured } from "@/lib/google-oauth";
 
 export async function GET() {
@@ -8,7 +9,7 @@ export async function GET() {
     });
   }
   const state = crypto.randomUUID();
-  const response = Response.redirect(googleAuthUrl(state), 302);
-  response.headers.append("set-cookie", `mp_oauth_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600`);
-  return response;
+  return redirectWithCookies(googleAuthUrl(state), [
+    `mp_oauth_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${process.env.NODE_ENV === "production" ? "; Secure" : ""}`,
+  ]);
 }
