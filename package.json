@@ -10,7 +10,8 @@
   "scripts": {
     "typecheck": "tsc -p packages/hdm-protocol/tsconfig.json --noEmit && tsc -p packages/shared/tsconfig.json --noEmit && tsc -p apps/desktop/tsconfig.json --noEmit && tsc -p apps/cloud/tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "postinstall": "prisma generate --schema apps/cloud/prisma/schema.prisma"
   },
   "engines": {
     "node": ">=20.0.0"

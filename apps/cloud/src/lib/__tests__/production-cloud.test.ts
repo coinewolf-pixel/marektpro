@@ -39,6 +39,8 @@ describe("Production DATABASE_URL enforcement", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("DATABASE_URL", "");
     expect(() => assertProductionDatabase()).toThrow(/DATABASE_URL/);
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+    expect(() => assertProductionDatabase()).not.toThrow();
     vi.stubEnv("NODE_ENV", prevEnv ?? "test");
     if (prevUrl) vi.stubEnv("DATABASE_URL", prevUrl);
     else vi.unstubAllEnvs();
