@@ -80,7 +80,7 @@ export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Pr
     client.subscription.findMany(),
     client.billingPayment.findMany(),
     client.consentRecord.findMany(),
-    client.emailOtp.findMany(),
+    client.emailOtp.findMany({ orderBy: { createdAt: "desc" } }),
     client.masterCatalogItem.findMany(),
     client.tariffPlan.findMany(),
   ]);

@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "typecheck": "tsc -p packages/hdm-protocol/tsconfig.json --noEmit && tsc -p packages/shared/tsconfig.json --noEmit && tsc -p apps/desktop/tsconfig.json --noEmit && tsc -p apps/cloud/tsconfig.json --noEmit",
+    "build": "npm --workspace @marketpro/cloud run build",
     "test": "vitest run",
     "test:watch": "vitest",
     "postinstall": "prisma generate --schema apps/cloud/prisma/schema.prisma"

@@ -147,6 +147,15 @@ describe("Super-Admin RBAC, tariffs, catalog, OTP", () => {
   });
 
   it("verifies a 6-digit email OTP and rejects a wrong code", async () => {
+    await registerStore({
+      storeName: "OTP Shop",
+      ownerName: "Owner",
+      email: "otp@shop.am",
+      password: "secret1",
+      taxRegime: "turnover",
+      defaultDep: 1,
+      consent: true,
+    });
     await sendEmailOtp("otp@shop.am", "login");
     const sent = peekLastTestOtp();
     expect(sent?.code).toMatch(/^\d{6}$/);
@@ -163,6 +172,7 @@ describe("Super-Admin RBAC, tariffs, catalog, OTP", () => {
     const warehouse = await addStaff(registered.organizationId, registered.storeId, {
       name: "Warehouse",
       phone: "099111004",
+      email: "warehouse@shop.am",
       password: "secret1",
       role: "warehouse",
       branchId: branch.id,
@@ -170,6 +180,7 @@ describe("Super-Admin RBAC, tariffs, catalog, OTP", () => {
     const cashier = await addStaff(registered.organizationId, registered.storeId, {
       name: "Cashier",
       phone: "099111005",
+      email: "cashier-prod@shop.am",
       password: "secret1",
       role: "cashier",
       branchId: branch.id,
