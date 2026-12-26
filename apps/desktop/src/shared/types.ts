@@ -144,6 +144,7 @@ export interface CheckoutInput {
 
 export interface CheckoutResult {
   receipt: ReceiptRecord;
+  tenderedAmd: number;
   changeAmd: number;
   fiscal: {
     rseq: number;

@@ -13,7 +13,7 @@ const shared = {
   format: "cjs",
   target: "node20",
   sourcemap: true,
-  external: ["electron", "better-sqlite3", "serialport"],
+  external: ["electron", "better-sqlite3", "serialport", "@serialport/*"],
   alias: {
     "@marketpro/hdm-protocol": path.resolve(root, "../../packages/hdm-protocol/src/index.ts"),
     "@marketpro/shared": path.resolve(root, "../../packages/shared/src/index.ts"),
