@@ -1,5 +1,5 @@
 import { ipcMain } from "electron";
-import { assertPermission, hasPermission, type Permission, type Role } from "@marketpro/shared";
+import { assertPermission, calculateCashTender, hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
 import { assertFiscalLines, resolveScan } from "./runtime.js";
@@ -155,16 +155,20 @@ export function registerIpc(runtime: DesktopRuntime): void {
     if (cashAmd > 0) {
       await runtime.printer.openCashDrawer().catch(() => undefined);
     }
+    const tenderedAmd = input.tenderedAmd || cashAmd;
+    const tender = calculateCashTender(cashAmd, tenderedAmd);
     await runtime.printer
       .printNonFiscalSlip([
         `Receipt ${receipt.hdmRseq ?? ""}`,
         ...receipt.items.map((i) => `${i.productName} ${i.qty} x ${i.unitPriceAmd} = ${i.lineTotalAmd}`),
         `TOTAL ${receipt.totalAmd} AMD`,
+        `CASH ${receipt.cashAmd} AMD`,
+        `TENDERED ${tender.tenderedAmd} AMD`,
+        `CHANGE ${tender.changeAmd} AMD`,
       ])
       .catch(() => undefined);
 
-    const changeAmd = Math.max(0, (input.tenderedAmd || cashAmd) - cashAmd);
-    return { receipt, changeAmd, fiscal };
+    return { receipt, tenderedAmd: tender.tenderedAmd, changeAmd: tender.changeAmd, fiscal };
   });
 
   ipcMain.handle("returns:preview", async (_e, input: ReturnInput) => {

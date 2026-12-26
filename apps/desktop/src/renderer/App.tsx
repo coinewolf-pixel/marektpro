@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { hasPermission, type Locale, type Role } from "@marketpro/shared";
+import {
+  AMD_BANKNOTES,
+  addBanknote,
+  applyTenderKey,
+  calculateCashTender,
+  cashDueForPayment,
+  effectiveTenderedAmd,
+  formatAmdAmount,
+  hasPermission,
+  parseTenderInput,
+  type Locale,
+  type Role,
+} from "@marketpro/shared";
 import { HidKeyboardWedgeScanner } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
 import type {
@@ -18,7 +30,7 @@ import { dt } from "./i18n";
 
 type Tab = "pos" | "receipts" | "shift" | "products" | "hardware";
 
-const BANKNOTES = [1000, 2000, 5000, 10000, 20000];
+const NUMPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫", "C"] as const;
 
 function productName(locale: Locale, p: { nameHy: string; nameRu: string }): string {
   return locale === "hy" ? p.nameHy : p.nameRu;
@@ -33,6 +45,7 @@ function roleLabel(locale: Locale, role: Role): string {
 export function App() {
   const api = window.marketpro;
   const scanRef = useRef<HTMLInputElement>(null);
+  const tenderRef = useRef<HTMLInputElement>(null);
   const scanner = useMemo(() => new HidKeyboardWedgeScanner(), []);
   const [locale, setLocale] = useState<Locale>("hy");
   const [tab, setTab] = useState<Tab>("pos");
@@ -44,9 +57,8 @@ export function App() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [query, setQuery] = useState("");
   const [payment, setPayment] = useState<PaymentMethod>("cash");
-  const [tendered, setTendered] = useState(0);
+  const [tenderInput, setTenderInput] = useState("");
   const [cashPart, setCashPart] = useState(0);
-  const [numpad, setNumpad] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<CheckoutResult | null>(null);
   const [sync, setSync] = useState<SyncStatus | null>(null);
@@ -59,8 +71,13 @@ export function App() {
   const [showLogin, setShowLogin] = useState(false);
 
   const total = cartTotalAmd(cart);
-  const cashDue = payment === "cash" ? total : payment === "mixed" ? cashPart : 0;
-  const change = Math.max(0, (tendered || cashDue) - cashDue);
+  const tendered = parseTenderInput(tenderInput);
+  const cashDue = cashDueForPayment(payment, total, cashPart);
+  const tender = calculateCashTender(cashDue, tendered);
+  const readoutLabel = tender.status === "short" ? dt(locale, "pay.remaining") : dt(locale, "pay.changeLive");
+  const readoutAmount = tender.status === "short" ? tender.remainingAmd : tender.changeAmd;
+  const readoutClass =
+    tender.status === "short" ? "short" : tender.status === "change" || tender.status === "exact" ? "ok" : "neutral";
 
   const refreshCatalog = useCallback(async () => {
     setProducts(await api.listProducts());
@@ -167,20 +184,23 @@ export function App() {
   const checkout = async () => {
     setError(null);
     try {
-      const cashAmd = payment === "cash" ? total : payment === "mixed" ? cashPart : 0;
+      if ((payment === "cash" || payment === "mixed") && tender.status === "short") {
+        setError(dt(locale, "error.payment"));
+        return;
+      }
+      const cashAmd = payment === "cash" ? total : payment === "mixed" ? cashDue : 0;
       const cardAmd = total - cashAmd;
       const result = await api.checkoutSale({
         items: cart,
         paymentMethod: payment,
         cashAmd,
         cardAmd,
-        tenderedAmd: tendered || cashAmd,
+        tenderedAmd: payment === "cash" || payment === "mixed" ? effectiveTenderedAmd(tendered, cashDue) : 0,
       });
       setConfirm(result);
       await persistCart([]);
       await refreshCatalog();
-      setTendered(0);
-      setNumpad("");
+      setTenderInput("");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -356,7 +376,7 @@ export function App() {
 
           <section className="panel">
             <div className="muted">{dt(locale, "pay.total")}</div>
-            <div className="total">{total} ֏</div>
+            <div className="total">{formatAmdAmount(total)} ֏</div>
             <div className="paygrid">
               <button className={payment === "cash" ? "tab active" : "tab"} onClick={() => setPayment("cash")}>{dt(locale, "pos.cash")}</button>
               <button className={payment === "card" ? "tab active" : "tab"} onClick={() => setPayment("card")}>{dt(locale, "pos.card")}</button>
@@ -365,27 +385,44 @@ export function App() {
             </div>
             {payment === "mixed" && (
               <label className="muted">{dt(locale, "pay.cashPart")}
-                <input type="number" value={cashPart} onChange={(e) => setCashPart(Number(e.target.value) || 0)} />
+                <input
+                  className="tender-input"
+                  inputMode="numeric"
+                  value={cashPart || ""}
+                  onChange={(e) => setCashPart(parseTenderInput(e.target.value))}
+                />
               </label>
             )}
-            <div className="notes">
-              {BANKNOTES.map((n) => (
-                <button key={n} onClick={() => setTendered((v) => v + n)}>{n} ֏</button>
-              ))}
-              <button onClick={() => setTendered(cashDue)}>{dt(locale, "pay.exact")}</button>
+            <div className="tender-panel">
+              <label className="tender-field">
+                {dt(locale, "pay.tendered")}
+                <input
+                  ref={tenderRef}
+                  id="tendered-input"
+                  className="tender-input"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={tenderInput}
+                  onChange={(e) => setTenderInput(e.target.value.replace(/\D/g, "").slice(0, 9))}
+                />
+              </label>
+              <div className={`change-readout ${readoutClass}`} aria-live="polite">
+                <span>{readoutLabel}</span>
+                <strong>{formatAmdAmount(readoutAmount)} ֏</strong>
+              </div>
             </div>
-            <div className="row">
-              <span>{dt(locale, "pay.tendered")}: {tendered || cashDue} ֏</span>
-              <span className="change">{dt(locale, "pay.change")}: {change} ֏</span>
+            <div className="notes">
+              {AMD_BANKNOTES.map((n) => (
+                <button key={n} onClick={() => setTenderInput(String(addBanknote(tendered, n) || ""))}>+{formatAmdAmount(n)}</button>
+              ))}
+              <button onClick={() => setTenderInput(cashDue > 0 ? String(cashDue) : "")}>{dt(locale, "pay.exact")}</button>
+              <button onClick={() => setTenderInput("")}>{dt(locale, "pay.clearTender")}</button>
             </div>
             <div className="numpad">
-              {["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"].map((k) => (
+              {NUMPAD_KEYS.map((k) => (
                 <button key={k} onClick={() => {
-                  if (k === "C") { setNumpad(""); setTendered(0); return; }
-                  if (k === "⌫") { const next = numpad.slice(0, -1); setNumpad(next); setTendered(Number(next) || 0); return; }
-                  const next = `${numpad}${k}`;
-                  setNumpad(next);
-                  setTendered(Number(next) || 0);
+                  setTenderInput((prev) => applyTenderKey(prev, k));
+                  tenderRef.current?.focus();
                 }}>{k}</button>
               ))}
             </div>
@@ -428,7 +465,7 @@ export function App() {
                 ))}
               </tbody>
             </table>
-            <p>{dt(locale, "pay.total")}: {confirm.receipt.totalAmd} ֏ · {dt(locale, "pay.change")}: {confirm.changeAmd} ֏</p>
+            <p>{dt(locale, "pay.total")}: {formatAmdAmount(confirm.receipt.totalAmd)} ֏ · {dt(locale, "pay.tendered")}: {formatAmdAmount(confirm.tenderedAmd)} ֏ · {dt(locale, "pay.changeLive")}: {formatAmdAmount(confirm.changeAmd)} ֏</p>
             <button className="primary" onClick={() => setConfirm(null)}>{dt(locale, "pay.close")}</button>
           </div>
         </div>

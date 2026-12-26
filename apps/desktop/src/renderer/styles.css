@@ -59,9 +59,25 @@ button { cursor: pointer; }
 .notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
 .numpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .numpad button, .notes button, .paygrid button { padding: 12px 8px; }
+.numpad button:last-child { grid-column: 1 / -1; }
 .primary { background: #1f7a4d; border-color: #2ea36a; font-weight: 700; width: 100%; padding: 14px; margin-top: 8px; }
 .muted { color: var(--muted); }
 .change { font-size: 22px; text-align: right; }
+.tender-panel { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 8px; margin: 8px 0; }
+.tender-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 700; }
+.tender-input {
+  width: 100%; background: #0d1520; color: var(--text); border: 2px solid #3d6488; border-radius: 10px;
+  padding: 10px 12px; font-size: 28px; font-weight: 800;
+}
+.change-readout {
+  border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: center;
+  background: #1e2c3d; min-height: 84px;
+}
+.change-readout span { font-size: 13px; font-weight: 700; }
+.change-readout strong { font-size: 32px; line-height: 1.1; }
+.change-readout.ok { background: #143d2c; color: #3dd68c; }
+.change-readout.short { background: #4a2222; color: #ff8a7a; }
+.change-readout.neutral { background: #1e2c3d; color: var(--muted); }
 .view { padding: 12px; overflow: auto; flex: 1; }
 .formgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .formgrid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }

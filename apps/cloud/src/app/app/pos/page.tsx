@@ -1,7 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { matchProductByBarcode } from "@marketpro/shared";
+import {
+  AMD_BANKNOTES,
+  addBanknote,
+  applyTenderKey,
+  calculateCashTender,
+  cashDueForPayment,
+  effectiveTenderedAmd,
+  fiscalPaymentSplit,
+  formatAmdAmount,
+  matchProductByBarcode,
+  parseTenderInput,
+} from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { BranchFilter, branchQuery, readStoredBranch } from "@/components/BranchFilter";
 
@@ -24,11 +35,12 @@ interface Line {
   discountPct: number;
 }
 
-const NOTES = [1000, 2000, 5000, 10000, 20000];
+const NUMPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫", "C"] as const;
 
 export default function PosPage() {
   const { t, locale } = useLocale();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const tenderRef = useRef<HTMLInputElement | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [query, setQuery] = useState("");
   const [slot, setSlot] = useState(1);
@@ -36,7 +48,9 @@ export default function PosPage() {
   const [lines, setLines] = useState<Line[]>([]);
   const [shiftOpen, setShiftOpen] = useState(false);
   const [preview, setPreview] = useState<{ ok: boolean; total: number; error?: string; payload?: unknown } | null>(null);
-  const [cash, setCash] = useState(0);
+  const [tenderInput, setTenderInput] = useState("");
+  const [cashPart, setCashPart] = useState(0);
+  const [payMethod, setPayMethod] = useState<"cash" | "card" | "idram" | "mixed">("cash");
   const [message, setMessage] = useState("");
   const [branchId, setBranchId] = useState("all");
 
@@ -63,6 +77,19 @@ export default function PosPage() {
     inputRef.current?.focus();
   }, [load]);
 
+  const total = useMemo(() => {
+    return lines.reduce((sum, line) => {
+      const product = products.find((p) => p.id === line.productId);
+      if (!product) return sum;
+      const gross = product.salePriceAmd * line.qty;
+      return sum + Math.round(gross - (gross * line.discountPct) / 100);
+    }, 0);
+  }, [lines, products]);
+
+  const tenderedAmd = parseTenderInput(tenderInput);
+  const cashDue = cashDueForPayment(payMethod, total, cashPart);
+  const tender = calculateCashTender(cashDue, tenderedAmd);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "F2") {
@@ -77,15 +104,6 @@ export default function PosPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-
-  const total = useMemo(() => {
-    return lines.reduce((sum, line) => {
-      const product = products.find((p) => p.id === line.productId);
-      if (!product) return sum;
-      const gross = product.salePriceAmd * line.qty;
-      return sum + Math.round(gross - (gross * line.discountPct) / 100);
-    }, 0);
-  }, [lines, products]);
 
   function addProduct(product: Product, qty = 1) {
     if (!shiftOpen) {
@@ -154,25 +172,42 @@ export default function PosPage() {
     setPreview(await res.json());
   }
 
+  function setTenderedAmount(amount: number) {
+    setTenderInput(amount > 0 ? String(Math.round(amount)) : "");
+  }
+
+  function onNumpad(key: string) {
+    setTenderInput((prev) => applyTenderKey(prev, key));
+    tenderRef.current?.focus();
+  }
+
   async function pay(method: "cash" | "card" | "idram" | "mixed") {
     if (!shiftOpen) {
       setMessage(t("pos.needShift"));
       return;
     }
-    if (method === "cash" && cash > 0 && cash < total) {
+    setPayMethod(method);
+    const due = cashDueForPayment(method, total, cashPart);
+    const live = calculateCashTender(due, tenderedAmd);
+    if ((method === "cash" || method === "mixed") && live.status === "short") {
       setMessage(t("pos.needCash"));
       return;
     }
-    const tendered = method === "cash" ? (cash > 0 ? cash : total) : cash;
-    const cashAmd = method === "cash" ? total : method === "mixed" ? Math.min(Math.max(tendered, 0), total) : 0;
-    const cardAmd = method === "card" ? total : method === "mixed" ? Math.max(0, total - cashAmd) : 0;
-    const idramAmd = method === "idram" ? total : 0;
-    const change = method === "cash" ? Math.max(0, tendered - total) : 0;
-    await refreshPreview(cashAmd, cardAmd, idramAmd);
+    const split = fiscalPaymentSplit(method, total, cashPart);
+    const tendered = method === "cash" || method === "mixed" ? effectiveTenderedAmd(tenderedAmd, due) : 0;
+    const settled = calculateCashTender(due, tendered);
+    await refreshPreview(split.cashAmd, split.cardAmd, split.idramAmd);
     const res = await fetch("/api/pos", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "sale", lines, cashAmd, cardAmd, idramAmd, branchId }),
+      body: JSON.stringify({
+        action: "sale",
+        lines,
+        cashAmd: split.cashAmd,
+        cardAmd: split.cardAmd,
+        idramAmd: split.idramAmd,
+        branchId,
+      }),
     });
     const data = (await res.json()) as { error?: string };
     if (!res.ok) {
@@ -180,8 +215,12 @@ export default function PosPage() {
       return;
     }
     setLines([]);
-    setCash(0);
-    setMessage(`${t("pos.paid")} · ${t("pos.change")}: ${change}`);
+    setTenderInput("");
+    setCashPart(0);
+    setPayMethod("cash");
+    setMessage(
+      `${t("pos.paid")} · ${t("pos.tendered")}: ${formatAmdAmount(tendered)} ${t("common.amd")} · ${t("pos.changeLive")}: ${formatAmdAmount(settled.changeAmd)} ${t("common.amd")}`
+    );
     await persistQueue(slot, []);
     await load();
   }
@@ -194,6 +233,11 @@ export default function PosPage() {
     });
     setShiftOpen(true);
   }
+
+  const readoutLabel = tender.status === "short" ? t("pos.remaining") : t("pos.changeLive");
+  const readoutAmount = tender.status === "short" ? tender.remainingAmd : tender.changeAmd;
+  const readoutClass =
+    tender.status === "short" ? "short" : tender.status === "change" || tender.status === "exact" ? "ok" : "neutral";
 
   return (
     <div>
@@ -286,46 +330,104 @@ export default function PosPage() {
           </table>
           {lines.length === 0 ? <p>{t("pos.empty")}</p> : null}
           <h3>
-            {t("hero.total")}: {total} {t("common.amd")}
+            {t("hero.total")}: {formatAmdAmount(total)} {t("common.amd")}
           </h3>
         </div>
         <div className="card">
           <h3>{t("pos.numpad")}</h3>
+          <div className="tender-panel">
+            <label className="tender-field">
+              {t("pos.tendered")}
+              <input
+                ref={tenderRef}
+                id="tendered-input"
+                className="tender-input"
+                inputMode="numeric"
+                autoComplete="off"
+                value={tenderInput}
+                onChange={(e: any) => setTenderInput(String((e.target as HTMLInputElement).value).replace(/\D/g, "").slice(0, 9))}
+              />
+            </label>
+            <div className={`change-readout ${readoutClass}`} aria-live="polite">
+              <span>{readoutLabel}</span>
+              <strong>
+                {formatAmdAmount(readoutAmount)} {t("common.amd")}
+              </strong>
+            </div>
+          </div>
+          {payMethod === "mixed" ? (
+            <label className="tender-field" style={{ marginBottom: 10 }}>
+              {t("pos.cashPart")}
+              <input
+                className="tender-input"
+                inputMode="numeric"
+                value={cashPart || ""}
+                onChange={(e: any) => setCashPart(parseTenderInput(String((e.target as HTMLInputElement).value)))}
+              />
+            </label>
+          ) : null}
           <div className="numpad">
-            {["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "00", "C"].map((key) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => {
-                  if (key === "C") setCash(0);
-                  else setCash((prev) => Number(`${prev}${key}`));
-                }}
-              >
+            {NUMPAD_KEYS.map((key) => (
+              <button key={key} type="button" onClick={() => onNumpad(key)}>
                 {key}
               </button>
             ))}
           </div>
-          <p>
-            {t("pos.payCash")}: {cash} · {t("pos.change")}: {Math.max(0, cash - total)}
-          </p>
           <div className="notes">
-            {NOTES.map((n) => (
-              <button key={n} type="button" onClick={() => setCash(n)}>
-                {n} ֏
+            {AMD_BANKNOTES.map((n) => (
+              <button key={n} type="button" onClick={() => setTenderedAmount(addBanknote(tenderedAmd, n))}>
+                +{formatAmdAmount(n)}
               </button>
             ))}
+            <button type="button" onClick={() => setTenderedAmount(cashDue)}>
+              {t("pos.exact")}
+            </button>
+            <button type="button" onClick={() => setTenderInput("")}>
+              {t("pos.clearTender")}
+            </button>
           </div>
           <div className="paygrid" style={{ marginTop: 10 }}>
-            <button type="button" onClick={() => void pay("cash")}>
+            <button
+              type="button"
+              className={payMethod === "cash" ? "active" : ""}
+              onClick={() => {
+                setPayMethod("cash");
+                void pay("cash");
+              }}
+            >
               {t("pos.payCash")}
             </button>
-            <button type="button" onClick={() => void pay("card")}>
+            <button
+              type="button"
+              className={payMethod === "card" ? "active" : ""}
+              onClick={() => {
+                setPayMethod("card");
+                void pay("card");
+              }}
+            >
               {t("pos.payCard")}
             </button>
-            <button type="button" onClick={() => void pay("idram")}>
+            <button
+              type="button"
+              className={payMethod === "idram" ? "active" : ""}
+              onClick={() => {
+                setPayMethod("idram");
+                void pay("idram");
+              }}
+            >
               {t("pos.payIdram")}
             </button>
-            <button type="button" onClick={() => void pay("mixed")}>
+            <button
+              type="button"
+              className={payMethod === "mixed" ? "active" : ""}
+              onClick={() => {
+                if (payMethod !== "mixed") {
+                  setPayMethod("mixed");
+                  return;
+                }
+                void pay("mixed");
+              }}
+            >
               {t("pos.payMixed")}
             </button>
             <button type="button" onClick={() => void hold()}>
@@ -345,7 +447,14 @@ export default function PosPage() {
               );
             })}
             <div>
-              {t("hero.total")}: {total}
+              {t("hero.total")}: {formatAmdAmount(total)} {t("common.amd")}
+            </div>
+            <div>
+              {t("pos.tendered")}: {formatAmdAmount(tenderedAmd)} {t("common.amd")}
+            </div>
+            <div>
+              {tender.status === "short" ? t("pos.remaining") : t("pos.changeLive")}:{" "}
+              {formatAmdAmount(tender.status === "short" ? tender.remainingAmd : tender.changeAmd)} {t("common.amd")}
             </div>
           </div>
           {message ? <p className="banner">{message}</p> : null}

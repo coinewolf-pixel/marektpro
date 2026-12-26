@@ -130,7 +130,24 @@ h1 { font-size: clamp(34px, 5vw, 58px); line-height: 1.05; margin: 10px 0 16px; 
 .numpad button, .paygrid button, .notes button {
   border: 1px solid var(--line); background: white; border-radius: 12px; padding: 12px; font-weight: 700;
 }
+.numpad button:last-child { grid-column: 1 / -1; }
+.paygrid button.active { background: var(--navy); color: white; }
 .paygrid, .notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tender-panel { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 10px; margin-bottom: 10px; align-items: stretch; }
+.tender-field { display: flex; flex-direction: column; gap: 6px; font-weight: 700; font-size: 13px; color: var(--ink-soft); }
+.tender-input {
+  width: 100%; border: 2px solid var(--navy); border-radius: 12px; padding: 12px 14px;
+  font-size: 28px; font-weight: 800; letter-spacing: 0.02em; background: white; color: var(--ink);
+}
+.change-readout {
+  border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: center;
+  background: #efe4d2; min-height: 84px;
+}
+.change-readout span { font-size: 13px; font-weight: 700; }
+.change-readout strong { font-size: 32px; line-height: 1.1; letter-spacing: -0.03em; }
+.change-readout.ok { background: #d9f3e6; color: #146c43; }
+.change-readout.short { background: #f8ddd4; color: #a33b32; }
+.change-readout.neutral { background: #efe4d2; color: var(--ink-soft); }
 .receipt-preview { background: #fff; border: 1px dashed #b9aa93; padding: 14px; font-family: ui-monospace, monospace; font-size: 13px; }
 .banner { padding: 12px 14px; border-radius: 12px; background: #efe4d2; margin-bottom: 14px; }
 .banner.warn { background: #f3d6c8; }
@@ -139,7 +156,7 @@ h1 { font-size: clamp(34px, 5vw, 58px); line-height: 1.05; margin: 10px 0 16px; 
 .hidden { display: none; }
 
 @media (max-width: 900px) {
-  .hero, .grid-3, .grid-2, .trust, .stats, .pos-layout, .app-shell { grid-template-columns: 1fr; }
+  .hero, .grid-3, .grid-2, .trust, .stats, .pos-layout, .app-shell, .tender-panel { grid-template-columns: 1fr; }
   .nav { display: flex; flex-wrap: wrap; gap: 10px; font-size: 14px; }
   .nav a[href="#law"], .nav a[href="#pricing"], .nav a[href="#faq"], .nav a[href="#contacts"] { display: none; }
   .sidebar { display: flex; flex-direction: row; gap: 8px; overflow: auto; min-height: auto; position: static; padding-bottom: 16px; }
