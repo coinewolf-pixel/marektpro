@@ -1,5 +1,6 @@
 "use client";
 
+import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { useEffect, useState } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
@@ -41,6 +42,7 @@ export default function ShiftsPage() {
   useEffect(() => {
     void load();
   }, [branchId, terminalId]);
+  useAutoRefresh(load);
 
   async function post(body: Record<string, unknown>) {
     await fetch("/api/shifts", {

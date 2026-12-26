@@ -1,0 +1,238 @@
+import { unzipSync, strFromU8 } from "fflate";
+import { isOfficialClassifierCode } from "./classifiers";
+
+export interface ImportRow {
+  sku: string;
+  nameHy: string;
+  nameRu: string;
+  adgCode: string;
+  price: number;
+  barcode?: string;
+  unit?: string;
+  qty?: number;
+  costPrice?: number | null;
+}
+
+export interface ImportRowError {
+  /** Номер строки в файле (как в Excel: заголовок = 1). */
+  line: number;
+  reason: "name_required" | "classifier_invalid" | "price_invalid" | "qty_invalid";
+}
+
+export interface ParsedImport {
+  rows: ImportRow[];
+  errors: ImportRowError[];
+}
+
+type Table = string[][];
+
+const ALIASES: Record<string, string[]> = {
+  sku: ["sku", "артикул", "код", "код товара", "կոդ", "article"],
+  name: ["name", "наименование", "название", "товар", "անվանում", "namehy", "name_hy", "название hy"],
+  nameRu: ["nameru", "name_ru", "название ru", "наименование ru"],
+  adg: ["adg", "adgcode", "atg", "atgcode", "атг", "атг аа", "ատգ", "ատգ աա", "classifier", "классификатор"],
+  price: ["price", "saleprice", "цена", "цена продажи", "розничная цена", "գին"],
+  cost: ["cost", "costprice", "себестоимость", "закупка", "закупочная цена", "ինքնարժեք"],
+  barcode: ["barcode", "ean", "штрихкод", "штрих-код", "շտրիխկոդ"],
+  unit: ["unit", "ед", "ед.", "ед изм", "единица", "միավոր"],
+  qty: ["qty", "stock", "quantity", "остаток", "количество", "кол-во", "кол", "քանակ"],
+};
+
+function normalizeHeader(value: string): string {
+  return value.replace(/^\uFEFF/, "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** Читает CSV/TSV: разделитель , ; или табуляция определяется по первой строке, кавычки и переносы внутри кавычек поддерживаются. */
+export function readDelimited(text: string): Table {
+  const src = text.replace(/^\uFEFF/, "");
+  const firstLine = src.split(/\r?\n/, 1)[0] ?? "";
+  const counts = { ";": 0, "\t": 0, ",": 0 };
+  for (const ch of firstLine) if (ch in counts) counts[ch as keyof typeof counts]++;
+  const delimiter = (Object.entries(counts).sort((a, b) => b[1] - a[1])[0]![1] > 0
+    ? Object.entries(counts).sort((a, b) => b[1] - a[1])[0]![0]
+    : ",") as string;
+  const table: Table = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]!;
+    if (quoted) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else cell += ch;
+      continue;
+    }
+    if (ch === '"') quoted = true;
+    else if (ch === delimiter) {
+      row.push(cell.trim());
+      cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && src[i + 1] === "\n") i++;
+      row.push(cell.trim());
+      table.push(row);
+      row = [];
+      cell = "";
+    } else cell += ch;
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell.trim());
+    table.push(row);
+  }
+  return table;
+}
+
+function decodeXml(value: string): string {
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&amp;/g, "&");
+}
+
+function textOf(xml: string): string {
+  return [...xml.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((m) => decodeXml(m[1] ?? "")).join("");
+}
+
+function columnIndex(ref: string): number {
+  const letters = /^[A-Z]+/i.exec(ref)?.[0].toUpperCase() ?? "A";
+  let n = 0;
+  for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+/** Читает первый лист .xlsx; колонки определяются по адресу ячейки (пустые ячейки не сдвигают столбцы). */
+export function readXlsx(buffer: Buffer): Table {
+  const files = unzipSync(new Uint8Array(buffer));
+  const get = (name: string) => (files[name] ? strFromU8(files[name]!) : "");
+  const shared = [...get("xl/sharedStrings.xml").matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => textOf(m[1] ?? ""));
+  let sheetName = "xl/worksheets/sheet1.xml";
+  if (!files[sheetName]) sheetName = Object.keys(files).filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort()[0] ?? "";
+  const sheet = get(sheetName);
+  const table: Table = [];
+  for (const rowMatch of sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+    const rowXml = rowMatch[1] ?? "";
+    const rowNumber = Number(/\br="(\d+)"/.exec(rowMatch[0])?.[1] ?? table.length + 1);
+    const cells: string[] = [];
+    let auto = 0;
+    for (const cellMatch of rowXml.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const attrs = cellMatch[1] ?? "";
+      const inner = cellMatch[2] ?? "";
+      const ref = /\br="([A-Z]+\d+)"/i.exec(attrs)?.[1];
+      const col = ref ? columnIndex(ref) : auto;
+      auto = col + 1;
+      const type = /\bt="([^"]+)"/.exec(attrs)?.[1];
+      let value = "";
+      if (type === "inlineStr") value = textOf(inner);
+      else {
+        const v = /<v>([\s\S]*?)<\/v>/.exec(inner)?.[1] ?? "";
+        value = type === "s" ? (shared[Number(v)] ?? "") : decodeXml(v);
+      }
+      cells[col] = value.trim();
+    }
+    while (table.length < rowNumber - 1) table.push([]);
+    table[rowNumber - 1] = Array.from(cells, (c) => c ?? "");
+  }
+  return table;
+}
+
+function toNumber(value: string | undefined): number | null {
+  if (value === undefined || value.trim() === "") return null;
+  const cleaned = value.replace(/\s|\u00a0/g, "").replace(/(amd|դր\.?|драм|руб|₽|֏)$/i, "").replace(",", ".");
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/** Excel любит превращать код `0401` в число 401 и штрихкод в 4.85E+12: возвращаем 4-значный код, если это возможно. */
+function normalizeAtg(value: string): string {
+  const v = value.trim().replace(/\.0+$/, "");
+  if (/^\d{1,3}$/.test(v)) return v.padStart(4, "0");
+  return v;
+}
+
+function normalizeBarcode(value: string | undefined): string {
+  const v = (value ?? "").trim();
+  if (!v) return "";
+  if (/^\d+(\.0+)?$/.test(v)) return v.replace(/\.0+$/, "");
+  const sci = /^(\d+(?:\.\d+)?)e\+?(\d+)$/i.exec(v);
+  if (sci) return BigInt(Math.round(Number(v))).toString();
+  return v;
+}
+
+export function mapTable(table: Table): ParsedImport {
+  const headerIndex = table.findIndex((row) => row.some((c) => c.trim() !== ""));
+  if (headerIndex < 0) return { rows: [], errors: [] };
+  const header = table[headerIndex]!.map(normalizeHeader);
+  const find = (key: string) => {
+    const exact = header.findIndex((h) => ALIASES[key]!.includes(h));
+    // «Код ԱՏԳ ԱԱ», «ATG code» и т.п.: колонка классификатора находится по ключевому слову
+    if (exact < 0 && key === "adg") return header.findIndex((h) => /(атг|ատգ|atg|adg|ադգտ)/i.test(h));
+    return exact;
+  };
+  const col = {
+    sku: find("sku"),
+    name: find("name"),
+    nameRu: find("nameRu"),
+    adg: find("adg"),
+    price: find("price"),
+    cost: find("cost"),
+    barcode: find("barcode"),
+    unit: find("unit"),
+    qty: find("qty"),
+  };
+  const rows: ImportRow[] = [];
+  const errors: ImportRowError[] = [];
+  for (let r = headerIndex + 1; r < table.length; r++) {
+    const cells = table[r] ?? [];
+    if (cells.every((c) => !c || c.trim() === "")) continue;
+    const line = r + 1;
+    const pick = (i: number) => (i >= 0 ? (cells[i] ?? "").trim() : "");
+    const nameHy = pick(col.name) || pick(col.nameRu);
+    const nameRu = pick(col.nameRu) || nameHy;
+    const adgCode = normalizeAtg(pick(col.adg));
+    const price = toNumber(pick(col.price));
+    const qty = col.qty >= 0 ? toNumber(pick(col.qty)) : null;
+    const cost = col.cost >= 0 ? toNumber(pick(col.cost)) : null;
+    const barcode = normalizeBarcode(pick(col.barcode));
+    if (!nameHy) {
+      errors.push({ line, reason: "name_required" });
+      continue;
+    }
+    if (!isOfficialClassifierCode(adgCode)) {
+      errors.push({ line, reason: "classifier_invalid" });
+      continue;
+    }
+    if (price === null || Number.isNaN(price) || price < 0) {
+      errors.push({ line, reason: "price_invalid" });
+      continue;
+    }
+    if ((qty !== null && (Number.isNaN(qty) || qty < 0)) || (cost !== null && (Number.isNaN(cost) || cost < 0))) {
+      errors.push({ line, reason: "qty_invalid" });
+      continue;
+    }
+    rows.push({
+      sku: pick(col.sku) || barcode || `IMP-${line}`,
+      nameHy,
+      nameRu,
+      adgCode,
+      price,
+      barcode: barcode || undefined,
+      unit: pick(col.unit) || undefined,
+      qty: qty ?? undefined,
+      costPrice: cost,
+    });
+  }
+  return { rows, errors };
+}
+
+export function parseProductFile(fileName: string, buffer: Buffer): ParsedImport {
+  const lower = fileName.toLowerCase();
+  const table = lower.endsWith(".xlsx") ? readXlsx(buffer) : readDelimited(buffer.toString("utf8"));
+  return mapTable(table);
+}

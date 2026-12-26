@@ -1269,6 +1269,7 @@ export async function ingestSyncEvents(
         receivedAt: nowIso(),
       });
       applyProductSyncEvent(db, storeId, event, branchId);
+      applyOperationalSyncEvent(db, storeId, event, branchId, eventTerminalId);
       if (event.eventType === "PRODUCT_UPSERTED") {
         const payload = (event.payload ?? {}) as Record<string, unknown>;
         contributeAnonymousCatalogInDb(db, storeId, {
@@ -1285,6 +1286,180 @@ export async function ingestSyncEvents(
     }
     return { acceptedKeys, duplicateKeys };
   });
+}
+
+/**
+ * Превращает события кассы (смена, продажа, возврат, внесение/изъятие) в чеки, остатки и смены,
+ * которые владелец видит на сайте. Всё привязано к магазину и точке, из которых пришло событие,
+ * и безопасно к повторам: чек, смена и операция с тем же id второй раз не создаются.
+ */
+function applyOperationalSyncEvent(
+  db: Awaited<ReturnType<typeof readDb>>,
+  storeId: string,
+  event: OutboxEvent,
+  branchId: string,
+  terminalId: string
+): void {
+  const p = (event.payload ?? {}) as Record<string, unknown>;
+  const num = (v: unknown, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  const at = typeof p.createdAt === "string" ? p.createdAt : typeof p.openedAt === "string" ? p.openedAt : nowIso();
+  switch (event.eventType) {
+    case "SHIFT_OPENED": {
+      const id = String(p.shiftId ?? "");
+      if (!id || db.shifts.some((s) => s.id === id)) return;
+      db.shifts.push({
+        id,
+        storeId,
+        branchId,
+        terminalId,
+        cashierId: String(p.cashierId ?? ""),
+        openedAt: String(p.openedAt ?? at),
+        closedAt: null,
+        openingCashAmd: num(p.openingCashAmd),
+        closingCashAmd: null,
+        expectedCashAmd: null,
+        zReportFiscal: null,
+      });
+      return;
+    }
+    case "SHIFT_CLOSED": {
+      const shift = db.shifts.find((s) => s.id === String(p.shiftId ?? "") && s.storeId === storeId);
+      if (!shift || shift.closedAt) return;
+      shift.expectedCashAmd = expectedCash(db, shift);
+      shift.closedAt = String(p.closedAt ?? at);
+      shift.closingCashAmd = num(p.closingCashAmd);
+      shift.zReportFiscal = p.zReportFiscal == null ? null : String(p.zReportFiscal);
+      return;
+    }
+    case "CASH_OP_RECORDED": {
+      const id = String(p.cashOpId ?? "");
+      const shift = db.shifts.find((s) => s.id === String(p.shiftId ?? "") && s.storeId === storeId);
+      if (!id || !shift || db.cashOps.some((c) => c.id === id)) return;
+      db.cashOps.push({
+        id,
+        idempotencyKey: event.idempotencyKey,
+        storeId,
+        branchId: shift.branchId,
+        terminalId: shift.terminalId,
+        shiftId: shift.id,
+        isCashIn: Boolean(p.isCashIn),
+        amountAmd: num(p.amountAmd),
+        description: p.description == null ? null : String(p.description),
+        createdAt: at,
+      });
+      return;
+    }
+    case "SALE_COMPLETED": {
+      const receiptId = String(p.receiptId ?? "");
+      const shift = db.shifts.find((s) => s.id === String(p.shiftId ?? "") && s.storeId === storeId);
+      if (!receiptId || !shift || db.receipts.some((r) => r.id === receiptId)) return;
+      const fiscal = (p.fiscal ?? {}) as Record<string, unknown>;
+      const rawItems = Array.isArray(p.items) ? (p.items as Array<Record<string, unknown>>) : [];
+      const items: ReceiptItem[] = rawItems.map((raw, idx) => {
+        const product = db.products.find((x) => x.id === String(raw.productId ?? "") && x.storeId === storeId);
+        const qty = num(raw.qty);
+        const lineTotal = num(raw.lineTotalAmd);
+        if (product) {
+          const row = stockRow(db, shift.branchId, product.id);
+          row.stockQty -= qty;
+          product.updatedAt = nowIso();
+          syncCatalogStockMirror(db, product);
+        }
+        return {
+          id: newId(),
+          receiptId,
+          rpid: raw.rpid === undefined ? idx : num(raw.rpid),
+          productId: String(raw.productId ?? ""),
+          productName: String(raw.productName ?? product?.nameHy ?? ""),
+          adgCode: String(raw.adgCode ?? product?.adgCode ?? ""),
+          dep: num(raw.dep, product?.dep ?? 1),
+          unit: String(raw.unit ?? product?.unit ?? ""),
+          qty,
+          unitPriceAmd: raw.unitPriceAmd === undefined ? (qty > 0 ? Math.round(lineTotal / qty) : 0) : num(raw.unitPriceAmd),
+          discountAmd: num(raw.discountAmd),
+          lineTotalAmd: lineTotal,
+        };
+      });
+      db.receipts.push({
+        id: receiptId,
+        idempotencyKey: event.idempotencyKey,
+        storeId,
+        branchId: shift.branchId,
+        terminalId: shift.terminalId,
+        shiftId: shift.id,
+        type: "sale",
+        originalReceiptId: null,
+        totalAmd: num(p.totalAmd),
+        cashAmd: num(p.cashAmd),
+        cardAmd: num(p.cardAmd),
+        idramAmd: 0,
+        useExtPOS: Boolean(p.useExtPOS),
+        hdmCrn: fiscal.crn == null ? null : String(fiscal.crn),
+        hdmRseq: fiscal.rseq == null ? null : num(fiscal.rseq),
+        hdmFiscal: fiscal.fiscal == null ? null : String(fiscal.fiscal),
+        createdAt: at,
+        items,
+      });
+      return;
+    }
+    case "RETURN_COMPLETED": {
+      const receiptId = String(p.receiptId ?? "");
+      const original = db.receipts.find((r) => r.id === String(p.originalReceiptId ?? "") && r.storeId === storeId && r.type === "sale");
+      if (!receiptId || !original || db.receipts.some((r) => r.id === receiptId)) return;
+      const fiscal = (p.fiscal ?? {}) as Record<string, unknown>;
+      const split = (p.split ?? {}) as Record<string, unknown>;
+      const rawItems = Array.isArray(p.items) ? (p.items as Array<Record<string, unknown>>) : [];
+      const items: ReceiptItem[] = [];
+      for (const raw of rawItems) {
+        const line = original.items.find((i) => i.rpid === num(raw.rpid, -1));
+        if (!line) continue;
+        const qty = num(raw.quantity);
+        const product = db.products.find((x) => x.id === line.productId && x.storeId === storeId);
+        if (product) {
+          stockRow(db, original.branchId, product.id).stockQty += qty;
+          product.updatedAt = nowIso();
+          syncCatalogStockMirror(db, product);
+        }
+        items.push({
+          id: newId(),
+          receiptId,
+          rpid: line.rpid,
+          productId: line.productId,
+          productName: line.productName,
+          adgCode: line.adgCode,
+          dep: line.dep,
+          unit: line.unit,
+          qty,
+          unitPriceAmd: line.unitPriceAmd,
+          discountAmd: line.qty > 0 ? Math.round(line.discountAmd * (qty / line.qty)) : 0,
+          lineTotalAmd: num(raw.lineRefundAmd),
+        });
+      }
+      db.receipts.push({
+        id: receiptId,
+        idempotencyKey: event.idempotencyKey,
+        storeId,
+        branchId: original.branchId,
+        terminalId: original.terminalId,
+        shiftId: String(p.shiftId ?? original.shiftId),
+        type: "return",
+        originalReceiptId: original.id,
+        totalAmd: num(p.refundAmount),
+        cashAmd: num(split.cashAmountForReturn),
+        cardAmd: num(split.cardAmountForReturn),
+        idramAmd: 0,
+        useExtPOS: original.useExtPOS,
+        hdmCrn: fiscal.crn == null ? null : String(fiscal.crn),
+        hdmRseq: fiscal.rseq == null ? null : num(fiscal.rseq),
+        hdmFiscal: fiscal.fiscal == null ? null : String(fiscal.fiscal),
+        createdAt: at,
+        items,
+      });
+      return;
+    }
+    default:
+      return;
+  }
 }
 
 function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: string, event: OutboxEvent, branchId: string): void {
@@ -1401,7 +1576,7 @@ export async function desktopBootstrap(storeId: string, deviceId?: string) {
 
 export async function importProducts(
   storeId: string,
-  rows: Array<{ sku: string; nameHy: string; nameRu: string; adgCode: string; price: number; barcode?: string; unit?: string; qty?: number }>,
+  rows: Array<{ sku: string; nameHy: string; nameRu: string; adgCode: string; price: number; barcode?: string; unit?: string; qty?: number; costPrice?: number | null }>,
   branchId?: string | null
 ) {
   const created = [];
@@ -1417,6 +1592,7 @@ export async function importProducts(
         unit: row.unit ?? "հատ",
         barcodes: row.barcode ? [row.barcode] : [],
         stockQty: row.qty ?? 0,
+        ...(row.costPrice != null ? { costPriceAmd: row.costPrice } : {}),
         dep: (await getStore(storeId))?.defaultDep ?? 1,
       },
       branchId

@@ -1,7 +1,7 @@
 import { applyStockMove, importProducts, listProducts, listStoreBranches, transferStock } from "@/lib/domain";
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
 import { requirePermission, stripCost } from "@/lib/rbac-http";
-import { parseCsv, parseXlsx } from "@/lib/csv";
+import { parseProductFile } from "@/lib/product-import";
 import type { StockMoveType } from "@/lib/types";
 
 export async function GET(request: Request) {
@@ -26,9 +26,11 @@ export async function POST(request: Request) {
         return new Response(JSON.stringify({ error: "file_required" }), { status: 400 });
       }
       const buf = Buffer.from(await file.arrayBuffer());
-      const rows = file.name.toLowerCase().endsWith(".xlsx") ? parseXlsx(buf) : parseCsv(buf.toString("utf8"));
+      const { rows, errors } = parseProductFile(file.name, buf);
+      // файл с ошибками не импортируется наполовину: сначала владелец исправляет строки по списку
+      if (errors.length > 0) return ok({ imported: 0, errors: errors.slice(0, 50), errorCount: errors.length });
       const products = await importProducts(session.storeId, rows, String(form.get("branchId") || "") || null);
-      return ok({ imported: products.length });
+      return ok({ imported: products.length, errors: [], errorCount: 0 });
     }
     const body = await readJson<{
       productId: string;
