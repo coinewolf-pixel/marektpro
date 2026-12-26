@@ -5,7 +5,8 @@ if [ -z "${DATABASE_URL:-}" ]; then
   exit 1
 fi
 cd /app/apps/cloud
-npx prisma migrate deploy
+# Runner image has no node_modules/.bin, so invoke the Prisma CLI by path.
+node /app/node_modules/prisma/build/index.js migrate deploy
 cd /app
 if [ -f apps/cloud/server.js ]; then
   exec node apps/cloud/server.js

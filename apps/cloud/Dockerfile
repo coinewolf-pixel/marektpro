@@ -18,21 +18,24 @@ WORKDIR /app/apps/cloud
 RUN npx prisma generate
 WORKDIR /app
 RUN npm --workspace @marketpro/cloud run build
+# Stage Prisma CLI + engines + @prisma/config runtime deps for the slim runner.
+# Next.js standalone tracing does not include the migrate CLI.
+RUN node apps/cloud/scripts/stage-prisma-cli.mjs /prisma-cli /app
 
 FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3100
 ENV HOSTNAME=0.0.0.0
-RUN apk add --no-cache openssl
+RUN apk add --no-cache openssl libc6-compat
 COPY --from=builder /app/apps/cloud/.next/standalone ./
 COPY --from=builder /app/apps/cloud/.next/static ./apps/cloud/.next/static
 COPY --from=builder /app/apps/cloud/public ./apps/cloud/public
 COPY --from=builder /app/apps/cloud/prisma ./apps/cloud/prisma
 COPY --from=builder /app/apps/cloud/package.json ./apps/cloud/package.json
-COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
-COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
-COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
+# Overlay Prisma CLI, engines, generated client, and CLI runtime deps.
+# prisma is a cloud devDependency and is absent from Next standalone traces.
+COPY --from=builder /prisma-cli/node_modules ./node_modules
 COPY --from=builder /app/data ./data
 COPY apps/cloud/docker-entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
