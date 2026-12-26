@@ -1,0 +1,115 @@
+export interface ParsedWeightBarcode {
+  raw: string;
+  prefix: string;
+  /** 5-digit PLU / internal scale product code (digits 2..6). */
+  pluCode: string;
+  /** Weight in grams (digits 7..11). */
+  weightGrams: number;
+  /** Weight in kilograms (weightGrams / 1000). */
+  weightKg: number;
+}
+
+/**
+ * Verifies the standard EAN-13 check digit (13th digit).
+ */
+export function verifyEan13CheckDigit(barcode: string): boolean {
+  if (!/^\d{13}$/.test(barcode)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    const digit = barcode.charCodeAt(i) - 48;
+    sum += i % 2 === 0 ? digit : digit * 3;
+  }
+  const expected = (10 - (sum % 10)) % 10;
+  const actual = barcode.charCodeAt(12) - 48;
+  return expected === actual;
+}
+
+/**
+ * Computes a valid EAN-13 check digit for a 12-digit payload (useful for label generation & tests).
+ */
+export function computeEan13CheckDigit(twelveDigits: string): string {
+  if (!/^\d{12}$/.test(twelveDigits)) {
+    throw new Error("Expected exactly 12 digits to compute EAN-13 check digit");
+  }
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    const digit = twelveDigits.charCodeAt(i) - 48;
+    sum += i % 2 === 0 ? digit : digit * 3;
+  }
+  return String((10 - (sum % 10)) % 10);
+}
+
+/**
+ * Parses standard retail EAN-13 weight-embedded barcodes with prefix 20–29.
+ * Format: PP PPPPP WWWWW C
+ * - PP    (2 digits): weight prefix 20..29
+ * - PPPPP (5 digits): PLU / product code
+ * - WWWWW (5 digits): weight in grams (00001..99999 -> 0.001..99.999 kg)
+ * - C     (1 digit) : EAN-13 check digit
+ *
+ * Returns null if not a valid weight barcode.
+ */
+export function parseWeightBarcode(barcode: string): ParsedWeightBarcode | null {
+  const trimmed = barcode.trim();
+  if (!/^2\d{12}$/.test(trimmed)) return null;
+  if (!verifyEan13CheckDigit(trimmed)) return null;
+
+  const prefix = trimmed.slice(0, 2);
+  const pluCode = trimmed.slice(2, 7);
+  const weightGrams = Number.parseInt(trimmed.slice(7, 12), 10);
+  if (!Number.isFinite(weightGrams) || weightGrams <= 0) return null;
+
+  return {
+    raw: trimmed,
+    prefix,
+    pluCode,
+    weightGrams,
+    weightKg: weightGrams / 1000,
+  };
+}
+
+export interface MultiBarcodeProduct {
+  id: string;
+  barcodes: string[];
+  weightPlu?: string | null;
+}
+
+export interface BarcodeMatchResult<T extends MultiBarcodeProduct> {
+  product: T;
+  qty: number;
+  isWeight: boolean;
+}
+
+/**
+ * Matches a scanned barcode against a catalog supporting multiple barcodes per product
+ * as well as EAN-13 weight-embedded barcodes (prefixes 20–29).
+ */
+export function matchProductByBarcode<T extends MultiBarcodeProduct>(
+  scanned: string,
+  products: readonly T[]
+): BarcodeMatchResult<T> | null {
+  const clean = scanned.trim();
+  if (!clean) return null;
+
+  // 1. Exact match against any of a product's barcodes
+  for (const product of products) {
+    if (product.barcodes.includes(clean)) {
+      return { product, qty: 1, isWeight: false };
+    }
+  }
+
+  // 2. Weight barcode match by PLU
+  const parsed = parseWeightBarcode(clean);
+  if (parsed) {
+    const normalizedPlu = parsed.pluCode.replace(/^0+/, "") || "0";
+    for (const product of products) {
+      if (!product.weightPlu) continue;
+      const prodPlu = product.weightPlu.trim().replace(/^0+/, "") || "0";
+      if (prodPlu === normalizedPlu) {
+        return { product, qty: parsed.weightKg, isWeight: true };
+      }
+    }
+  }
+
+  return null;
+}

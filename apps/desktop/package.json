@@ -1,0 +1,26 @@
+{
+  "name": "@marketpro/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MarketPro Windows .exe offline-first retail till (Electron + Vite + React + SQLite + Hardware Peripherals)",
+  "author": "MarketPro",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.main.json && vite build",
+    "dist:win": "electron-builder --win nsis --config electron-builder.yml"
+  },
+  "dependencies": {
+    "@marketpro/hdm-protocol": "*",
+    "@marketpro/shared": "*",
+    "better-sqlite3": "^11.7.0",
+    "serialport": "^12.0.0"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "vite": "^6.0.0"
+  }
+}

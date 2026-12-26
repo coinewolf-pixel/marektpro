@@ -1,0 +1,10 @@
+# Cursor Rules — MarketPro
+Follow all rules in `CLAUDE.md` at the repository root strictly.
+Summary of non-negotiable invariants:
+1. Retail shops only (no salons/restaurants).
+2. Every UI string must have both `hy` and `ru` keys in `packages/shared/src/i18n.ts`.
+3. Fiscal receipts require `mode: 2` and valid 4-digit ԱՏԳ ԱԱ or ԱԴԳՏ code + `dep` on every item.
+4. SRC ՀԴՄ TCP: 3DES/ECB/PKCS7 only; Op 6 = print return, Op 10 = read-only lookup; `useExtPOS` from terminal config; mixed refunds via `calculateRefundSplit()`.
+5. Enforce RBAC (`hasPermission`) on both backend/IPC and UI.
+6. Local SQLite + `outbox_events` with UUID `idempotencyKey` for offline-first Windows `.exe`.
+7. Work on feature branches (`feat/...`, `fix/...`); run `npm run typecheck && npm test` before every commit.

@@ -1,0 +1,87 @@
+# MarketPro Architecture (`marketpro.am`)
+
+MarketPro is an **offline-first retail POS & warehouse SaaS** designed specifically for Armenian shops and markets (grocery, minimarkets, supermarkets, apparel, hardware, auto parts).
+
+---
+
+## 1. High-Level Topology
+
+```text
+┌────────────────────────────────────────────────────────────────────┐
+│  SHOP LAN (Works 100% Offline)                                     │
+│                                                                    │
+│  ┌────────────────────────────────────┐    TCP (3DES/ECB/PKCS7)    │
+│  │  apps/desktop (Windows .exe)       │ ─────────────────────────► │ Physical ՀԴՄ
+│  │  Electron + Vite + React           │                            │ (SRC Integration Mode)
+│  │  ├─ SQLite (better-sqlite3, WAL)   │    USB HID / Serial        │
+│  │  ├─ Local Barcode & Queue Engine   │ ◄───────────────────────── │ Barcode Scanner / Scale
+│  │  └─ Background Sync Worker         │                            │
+│  └───────────────┬────────────────────┘                            │
+└──────────────────┼─────────────────────────────────────────────────┘
+                   │ HTTPS (Idempotent Outbox Push / Catalog Pull)
+                   ▼
+┌────────────────────────────────────────────────────────────────────┐
+│  CLOUD (apps/cloud — Next.js App Router + PostgreSQL / Prisma)     │
+│  ├─ Multi-tenant Organizations, Stores, Terminals, Users (RBAC)    │
+│  ├─ /api/sync/push  — Idempotent outbox ingestion                  │
+│  ├─ /api/sync/pull  — Delta catalog, prices, classifiers, RBAC     │
+│  └─ Owner Backoffice — Inventory, Suppliers, Margin, Analytics     │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Monorepo Packages
+
+### `packages/hdm-protocol` (`@marketpro/hdm-protocol`)
+Single source of truth for Armenia SRC ՀԴՄ fiscal logic shared by desktop and cloud:
+- **`constants.ts`**: Verified wire operation codes (`HDM_OP`), protocol magic header (`D5 80 D4 B4 D5 84`), and receipt modes (`mode: 2` itemized).
+- **`refund.ts`**: `calculateRefundSplit()` — exact AMD rounding for cash, card, and proportional mixed-payment refunds with remaining-balance caps.
+- **`payload.ts`**: `buildSalePayload()` and `buildReturnPayload()` — enforces valid 4-digit `ԱՏԳ ԱԱ` or `ԱԴԳՏ` code, positive `dep`, config-driven `useExtPOS`, and omits zero-value discount fields.
+
+### `packages/shared` (`@marketpro/shared`)
+Shared domain rules across desktop and cloud:
+- **`barcode.ts`**: EAN-13 weight barcode parser (prefixes `20–29`, PLU extraction, kg weight conversion, EAN-13 check digit verification) and multi-barcode product matcher.
+- **`rbac.ts`**: `ROLE_PERMISSIONS` and `hasPermission()` for `cashier`, `manager`, and `owner`.
+- **`sync.ts`**: `OutboxEvent` contract and UUID v4 `idempotencyKey` generator.
+- **`i18n.ts`**: Strictly typed Armenian (`hy`) and Russian (`ru`) dictionary with automated key-parity tests.
+
+---
+
+## 3. Desktop Till (`apps/desktop`)
+- **Runtime:** Electron main process + sandboxed preload IPC bridge + Vite/React renderer.
+- **Packaging:** `electron-builder` targeting Windows NSIS installer (`.exe`, x64).
+- **Storage:** Local SQLite (`better-sqlite3` in WAL mode). Schema in `apps/desktop/db/schema.sql`:
+  - `products`, `product_barcodes` (supports multiple barcodes per SKU + weight PLUs)
+  - `shifts`, `receipts`, `receipt_items`, `cash_ops`
+  - `held_queues` (multi-queue / parked customer baskets)
+  - `outbox_events` (durable sync queue with `idempotency_key`, `status`, `attempts`, `last_error`)
+- **Fiscal Printing:** Direct LAN TCP connection from Electron main process to the shop's physical ՀԴՄ via 3DES/ECB/PKCS7 framing — zero cloud round-trip required at checkout.
+- **Offline Guarantee:** If internet drops, checkout, returns, held queues, and ՀԴՄ printing continue uninterrupted. `outbox_events` drains automatically with exponential backoff once connectivity returns.
+
+---
+
+## 4. Cloud SaaS (`apps/cloud`)
+- **Runtime:** Next.js App Router + TypeScript + PostgreSQL + Prisma ORM (`apps/cloud/prisma/schema.prisma`).
+- **Multi-tenancy:** Every table is scoped by `organizationId` and `storeId`.
+- **Idempotent Sync (`/api/sync/push`):** Accepts batches of `OutboxEvent` records from desktop tills, deduplicating strictly on `idempotencyKey` (`@unique`) so retries never double-count revenue or stock deductions.
+- **Security & RBAC:** Every route handler and server action checks `hasPermission(session.role, requiredPermission)`. Cashiers never receive cost prices or supplier invoices in API payloads.
+
+---
+
+## 5. Official Classifiers (`data/classifiers/`)
+- `atg_aa_2026_official.json` — 1,228 official 4-digit `ԱՏԳ ԱԱ` goods headings (HY + RU, SRC ExIm / EAEU TN VED 2026).
+- `adgt_services_official.json` — 571 `ԱԴԳՏ` classes (322 `kind: "service"` classes, RA Minister of Economy Order N 875-N).
+Bundled directly into both desktop SQLite seed and cloud database so offline classifier search works immediately.
+
+---
+
+## 6. Retail Hardware Peripheral Layer (`apps/desktop/src/devices/`)
+
+| Peripheral | Module | Transport / Protocol | Purpose |
+|---|---|---|---|
+| **Barcode Scanner** | `src/devices/scanner.ts` | USB HID keyboard-wedge (global listener + auto-focus) | Fast SKU & weight label scanning without losing focus |
+| **Electronic Scales** | `src/devices/scales.ts` | RS-232 / USB-Serial COM port (`serialport`) + EAN-13 `20–29` labels | Live weight reading at till + pre-weighed barcode labels |
+| **Thermal Printer** | `src/devices/thermal-printer.ts` | ESC/POS over USB or LAN TCP (`:9100`) | Non-fiscal slips, shift summaries, shelf price tags |
+| **ՀԴՄ Fiscal Printer** | `src/devices/hdm-client.ts` | Local LAN TCP, `3DES/ECB/PKCS7`, Ops `4/6/9/10/11` | Armenia 2027 itemized fiscal receipts, returns, X/Z reports |
+| **Bank POS Terminal** | `HdmTerminalConfig.useExtPOS` | Built-in ՀԴՄ (`useExtPOS: false`) or External Bank POS (`useExtPOS: true`) | Cashless card payments per terminal configuration |
