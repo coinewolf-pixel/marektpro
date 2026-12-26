@@ -73,9 +73,11 @@ describe("Cloud desktop auth endpoints", () => {
     expect(bootRes.status).toBe(200);
     const boot = (await bootRes.json()) as {
       products: unknown[];
+      masterCatalog?: unknown[];
       staff: Array<{ role: string; pinHash: string | null }>;
     };
-    expect(boot.products.length).toBeGreaterThan(0);
+    expect(boot.products).toHaveLength(0);
+    expect(boot.masterCatalog?.length ?? 0).toBeGreaterThanOrEqual(120);
     expect(boot.staff.some((s) => s.role === "owner" && s.pinHash)).toBe(true);
     expect(boot.staff.some((s) => s.role === "cashier" && s.pinHash)).toBe(true);
   });

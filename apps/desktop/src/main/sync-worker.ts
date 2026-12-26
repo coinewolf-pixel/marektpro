@@ -9,6 +9,7 @@ export interface SyncPushResponse {
 
 export interface SyncPullResponse {
   products?: Array<Partial<ProductRecord> & { id: string }>;
+  masterCatalog?: import("../shared/types.js").MasterCatalogHit[];
   staff?: BootstrapStaff[];
   serverTime?: string;
   store?: { id?: string; publicId?: string };
@@ -255,6 +256,9 @@ export class SyncWorker {
     const body = (await res.json()) as SyncPullResponse;
     if (Array.isArray(body.products) && body.products.length > 0) {
       this.options.db.applyCatalogPull(body.products);
+    }
+    if (Array.isArray(body.masterCatalog) && body.masterCatalog.length > 0) {
+      this.options.db.replaceMasterCatalog(body.masterCatalog);
     }
     if (Array.isArray(body.staff) && body.staff.length > 0) {
       this.options.db.replaceStaff(body.staff);

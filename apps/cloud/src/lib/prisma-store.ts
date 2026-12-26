@@ -179,6 +179,7 @@ export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Pr
     minStockQty: num(row.minStockQty),
     weightPlu: row.weightPlu,
     isActive: row.isActive,
+    isQuickTile: Boolean(row.isQuickTile),
     barcodes: barcodes.filter((b) => b.productId === row.id).map((b) => b.barcode),
     updatedAt: isoReq(row.updatedAt),
   }));
@@ -331,12 +332,15 @@ export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Pr
   }));
   db.masterCatalog = masterCatalog.map((row) => ({
     id: row.id,
-    barcode: row.barcode,
+    barcode: row.barcode ?? "",
     nameHy: row.nameHy,
     nameRu: row.nameRu,
     unit: row.unit,
     atgCode: row.atgCode,
     category: row.category,
+    categoryHy: row.categoryHy || row.category,
+    categoryRu: row.categoryRu || row.category,
+    defaultQuickTile: Boolean(row.defaultQuickTile),
     updatedAt: isoReq(row.updatedAt),
   }));
   db.tariffPlans = tariffPlans.map((row) => ({
@@ -599,6 +603,7 @@ export async function persistDatabaseToPrisma(db: DatabaseShape, client: Tx = ge
         minStockQty: row.minStockQty,
         weightPlu: row.weightPlu,
         isActive: row.isActive,
+        isQuickTile: Boolean(row.isQuickTile),
         updatedAt: new Date(row.updatedAt),
       },
       update: {
@@ -614,6 +619,7 @@ export async function persistDatabaseToPrisma(db: DatabaseShape, client: Tx = ge
         minStockQty: row.minStockQty,
         weightPlu: row.weightPlu,
         isActive: row.isActive,
+        isQuickTile: Boolean(row.isQuickTile),
       },
     });
     await client.productBarcode.deleteMany({ where: { productId: row.id } });
@@ -870,14 +876,29 @@ export async function persistDatabaseToPrisma(db: DatabaseShape, client: Tx = ge
   for (const row of snapshot.masterCatalog) {
     await client.masterCatalogItem.upsert({
       where: { id: row.id },
-      create: { ...row, updatedAt: new Date(row.updatedAt) },
-      update: {
-        barcode: row.barcode,
+      create: {
+        id: row.id,
+        barcode: row.barcode || null,
         nameHy: row.nameHy,
         nameRu: row.nameRu,
         unit: row.unit,
         atgCode: row.atgCode,
         category: row.category,
+        categoryHy: row.categoryHy,
+        categoryRu: row.categoryRu,
+        defaultQuickTile: Boolean(row.defaultQuickTile),
+        updatedAt: new Date(row.updatedAt),
+      },
+      update: {
+        barcode: row.barcode || null,
+        nameHy: row.nameHy,
+        nameRu: row.nameRu,
+        unit: row.unit,
+        atgCode: row.atgCode,
+        category: row.category,
+        categoryHy: row.categoryHy,
+        categoryRu: row.categoryRu,
+        defaultQuickTile: Boolean(row.defaultQuickTile),
       },
     });
   }

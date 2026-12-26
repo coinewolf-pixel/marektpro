@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit } from "@marketpro/hdm-protocol";
-import { generateIdempotencyKey, isRole, type OutboxEventType, type Role } from "@marketpro/shared";
+import { generateIdempotencyKey, isRole, suggestQuickTile, type OutboxEventType, type Role } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundAmd } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
@@ -10,6 +10,7 @@ import type {
   CartLine,
   ClassifierHit,
   DesktopSettings,
+  MasterCatalogHit,
   HeldQueueRecord,
   ProductRecord,
   ReceiptRecord,
@@ -85,6 +86,7 @@ interface ProductRow {
   stock_qty: number;
   weight_plu: string | null;
   is_active: number;
+  is_quick_tile: number;
   updated_at: string;
 }
 
@@ -233,6 +235,7 @@ export class MarketProDb {
       printerPort?: number | null;
     };
     products?: Array<Partial<ProductRecord> & { id: string }>;
+    masterCatalog?: MasterCatalogHit[];
     staff?: BootstrapStaff[];
     settings?: Partial<DesktopSettings>;
   }): DesktopSettings {
@@ -241,6 +244,7 @@ export class MarketProDb {
       this.sqlite.prepare("UPDATE products SET is_active = 0").run();
       this.applyCatalogPull(payload.products);
     }
+    if (payload.masterCatalog) this.replaceMasterCatalog(payload.masterCatalog);
     const terminal = payload.terminal;
     const branch = payload.branch;
     return this.saveSettings({
@@ -339,18 +343,24 @@ export class MarketProDb {
     stockQty?: number;
     weightPlu?: string | null;
     barcodes: string[];
+    isQuickTile?: boolean;
+    isActive?: boolean;
+    enqueueSync?: boolean;
   }): ProductRecord {
     const id = input.id ?? generateIdempotencyKey();
     const updatedAt = nowIso();
+    const barcodes = input.barcodes.map((b) => b.trim()).filter(Boolean);
+    const isQuickTile = input.isQuickTile ?? suggestQuickTile(barcodes);
     const tx = this.sqlite.transaction(() => {
       this.sqlite
         .prepare(
-          `INSERT INTO products (id, sku, name_hy, name_ru, adg_code, dep, unit, sale_price_amd, cost_price_amd, stock_qty, weight_plu, is_active, updated_at)
-           VALUES (@id, @sku, @name_hy, @name_ru, @adg_code, @dep, @unit, @sale_price_amd, @cost_price_amd, @stock_qty, @weight_plu, 1, @updated_at)
+          `INSERT INTO products (id, sku, name_hy, name_ru, adg_code, dep, unit, sale_price_amd, cost_price_amd, stock_qty, weight_plu, is_active, is_quick_tile, updated_at)
+           VALUES (@id, @sku, @name_hy, @name_ru, @adg_code, @dep, @unit, @sale_price_amd, @cost_price_amd, @stock_qty, @weight_plu, @is_active, @is_quick_tile, @updated_at)
            ON CONFLICT(id) DO UPDATE SET
              sku=excluded.sku, name_hy=excluded.name_hy, name_ru=excluded.name_ru, adg_code=excluded.adg_code,
              dep=excluded.dep, unit=excluded.unit, sale_price_amd=excluded.sale_price_amd, cost_price_amd=excluded.cost_price_amd,
-             stock_qty=excluded.stock_qty, weight_plu=excluded.weight_plu, is_active=1, updated_at=excluded.updated_at`
+             stock_qty=excluded.stock_qty, weight_plu=excluded.weight_plu, is_active=excluded.is_active,
+             is_quick_tile=excluded.is_quick_tile, updated_at=excluded.updated_at`
         )
         .run({
           id,
@@ -364,12 +374,20 @@ export class MarketProDb {
           cost_price_amd: input.costPriceAmd ?? null,
           stock_qty: input.stockQty ?? 0,
           weight_plu: input.weightPlu ?? null,
+          is_active: input.isActive === false ? 0 : 1,
+          is_quick_tile: isQuickTile ? 1 : 0,
           updated_at: updatedAt,
         });
       this.sqlite.prepare("DELETE FROM product_barcodes WHERE product_id = ?").run(id);
       const insertBarcode = this.sqlite.prepare("INSERT INTO product_barcodes(barcode, product_id) VALUES (?, ?)");
-      for (const barcode of input.barcodes.map((b) => b.trim()).filter(Boolean)) {
+      for (const barcode of barcodes) {
         insertBarcode.run(barcode, id);
+      }
+      if (input.enqueueSync !== false) {
+        const saved = this.getProduct(id);
+        if (saved) {
+          this.insertOutbox(generateIdempotencyKey(), "PRODUCT_UPSERTED", { ...saved });
+        }
       }
     });
     tx();
@@ -383,6 +401,7 @@ export class MarketProDb {
 
   deleteProduct(productId: string): void {
     this.sqlite.prepare("UPDATE products SET is_active = 0, updated_at = ? WHERE id = ?").run(nowIso(), productId);
+    this.insertOutbox(generateIdempotencyKey(), "PRODUCT_DELETED", { id: productId, productId });
   }
 
   applyCatalogPull(products: Array<Partial<ProductRecord> & { id: string }>): number {
@@ -403,12 +422,72 @@ export class MarketProDb {
           stockQty: existing ? existing.stockQty : (remote.stockQty ?? 0),
           weightPlu: remote.weightPlu ?? existing?.weightPlu ?? null,
           barcodes: remote.barcodes ?? existing?.barcodes ?? [],
+          isQuickTile: remote.isQuickTile ?? existing?.isQuickTile ?? false,
+          isActive: remote.isActive ?? true,
+          enqueueSync: false,
         });
         updated += 1;
       }
     });
     tx();
     return updated;
+  }
+
+  replaceMasterCatalog(items: MasterCatalogHit[]): void {
+    const tx = this.sqlite.transaction(() => {
+      this.sqlite.prepare("DELETE FROM master_catalog").run();
+      const insert = this.sqlite.prepare(
+        `INSERT INTO master_catalog (id, barcode, name_hy, name_ru, unit, atg_code, category_hy, category_ru, default_quick_tile, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const item of items) {
+        insert.run(
+          item.id,
+          item.barcode || null,
+          item.nameHy,
+          item.nameRu,
+          item.unit,
+          item.atgCode,
+          item.categoryHy ?? "",
+          item.categoryRu ?? "",
+          item.defaultQuickTile ? 1 : 0,
+          new Date().toISOString()
+        );
+      }
+    });
+    tx();
+  }
+
+  searchMasterCatalog(query: string, limit = 20): MasterCatalogHit[] {
+    const q = `%${query.trim()}%`;
+    const rows = this.sqlite
+      .prepare(
+        `SELECT * FROM master_catalog
+         WHERE barcode LIKE ? OR name_hy LIKE ? OR name_ru LIKE ? OR atg_code LIKE ? OR category_hy LIKE ? OR category_ru LIKE ?
+         ORDER BY name_hy LIMIT ?`
+      )
+      .all(q, q, q, q, q, q, limit) as Array<{
+      id: string;
+      barcode: string | null;
+      name_hy: string;
+      name_ru: string;
+      unit: string;
+      atg_code: string;
+      category_hy: string;
+      category_ru: string;
+      default_quick_tile: number;
+    }>;
+    return rows.map((row) => ({
+      id: row.id,
+      barcode: row.barcode ?? "",
+      nameHy: row.name_hy,
+      nameRu: row.name_ru,
+      unit: row.unit,
+      atgCode: row.atg_code,
+      categoryHy: row.category_hy,
+      categoryRu: row.category_ru,
+      defaultQuickTile: row.default_quick_tile === 1,
+    }));
   }
 
   getOpenShift(): ShiftRecord | null {
@@ -893,6 +972,7 @@ export class MarketProDb {
       stockQty: row.stock_qty,
       weightPlu: row.weight_plu,
       isActive: row.is_active === 1,
+      isQuickTile: row.is_quick_tile === 1,
       barcodes,
       updatedAt: row.updated_at,
     };
@@ -915,6 +995,10 @@ export class MarketProDb {
     const columns = this.sqlite.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>;
     if (!columns.some((c) => c.name === "pin_hash")) {
       this.sqlite.exec("ALTER TABLE users ADD COLUMN pin_hash TEXT");
+    }
+    const productColumns = this.sqlite.prepare("PRAGMA table_info(products)").all() as Array<{ name: string }>;
+    if (!productColumns.some((c) => c.name === "is_quick_tile")) {
+      this.sqlite.exec("ALTER TABLE products ADD COLUMN is_quick_tile INTEGER NOT NULL DEFAULT 0");
     }
   }
 

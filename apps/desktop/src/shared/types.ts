@@ -29,8 +29,21 @@ export interface ProductRecord {
   stockQty: number;
   weightPlu: string | null;
   isActive: boolean;
+  isQuickTile: boolean;
   barcodes: string[];
   updatedAt: string;
+}
+
+export interface MasterCatalogHit {
+  id: string;
+  barcode: string;
+  nameHy: string;
+  nameRu: string;
+  unit: string;
+  atgCode: string;
+  categoryHy: string;
+  categoryRu: string;
+  defaultQuickTile: boolean;
 }
 
 export interface UserRecord {

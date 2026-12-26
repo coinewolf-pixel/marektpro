@@ -170,6 +170,14 @@ export function registerIpc(runtime: DesktopRuntime): void {
     return db.searchClassifiers(query);
   });
 
+  ipcMain.handle("catalog:search", async (_e, query: string) => {
+    const user = requireUser();
+    if (!hasPermission(user.role, "pos") && !hasPermission(user.role, "stock")) {
+      throw new Error("Forbidden");
+    }
+    return db.searchMasterCatalog(query);
+  });
+
   ipcMain.handle("queues:list", async () => {
     requirePerm("pos");
     return db.listHeldQueues();

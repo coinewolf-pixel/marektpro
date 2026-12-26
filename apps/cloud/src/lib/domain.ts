@@ -4,7 +4,7 @@ import {
   calculateRefundSplit,
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
-import { matchProductByBarcode, type OutboxEvent, type Role } from "@marketpro/shared";
+import { matchProductByBarcode, suggestQuickTile, type OutboxEvent, type Role } from "@marketpro/shared";
 import { evaluateSubscription, planPrice } from "./billing";
 import {
   assertBranchCapacity,
@@ -26,12 +26,12 @@ import {
   assertTerminalCapacity,
 } from "./chain";
 import { isOfficialClassifierCode } from "./classifiers";
+import { listMasterCatalog } from "./master-catalog";
 import { mutateDb, readDb } from "./persistence";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
 import { hashPassword, verifyPassword } from "./password";
 import { hashPin, isValidCashierPin } from "./pin";
-import { demoProducts } from "./seed-products";
 import type {
   Branch,
   BranchFilter,
@@ -190,9 +190,6 @@ export async function registerStore(input: {
       privacyAccepted: true,
       acceptedAt: createdAt,
     });
-    const seeded = demoProducts(storeId, input.defaultDep || 1);
-    db.products.push(...seeded);
-    for (const product of seeded) seedBranchStockForProduct(db, storeId, product, branch.id);
     return {
       user: publicUser(user),
       storeId,
@@ -282,6 +279,7 @@ export async function upsertProduct(
       existing.minStockQty = input.minStockQty ?? existing.minStockQty;
       existing.weightPlu = input.weightPlu ?? existing.weightPlu;
       if (input.barcodes) existing.barcodes = input.barcodes;
+      if (input.isQuickTile !== undefined) existing.isQuickTile = Boolean(input.isQuickTile);
       existing.updatedAt = nowIso();
       const row = stockRow(db, targetBranch, existing.id);
       if (input.minStockQty !== undefined) row.minStockQty = input.minStockQty;
@@ -307,6 +305,7 @@ export async function upsertProduct(
       minStockQty: input.minStockQty ?? 0,
       weightPlu: input.weightPlu ?? null,
       isActive: true,
+      isQuickTile: input.isQuickTile ?? suggestQuickTile(input.barcodes ?? []),
       barcodes: input.barcodes ?? [],
       updatedAt: nowIso(),
     };
@@ -1245,10 +1244,73 @@ export async function ingestSyncEvents(
         payload: (event.payload ?? {}) as Record<string, unknown>,
         receivedAt: nowIso(),
       });
+      applyProductSyncEvent(db, storeId, event, branchId);
       acceptedKeys.push(event.idempotencyKey);
     }
     return { acceptedKeys, duplicateKeys };
   });
+}
+
+function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: string, event: OutboxEvent, branchId: string): void {
+  if (event.eventType !== "PRODUCT_UPSERTED" && event.eventType !== "PRODUCT_DELETED") return;
+  const payload = (event.payload ?? {}) as Record<string, unknown>;
+  const productId = String(payload.id ?? payload.productId ?? "");
+  if (!productId) return;
+  if (event.eventType === "PRODUCT_DELETED") {
+    const product = db.products.find((p) => p.id === productId && p.storeId === storeId);
+    if (!product) return;
+    product.isActive = false;
+    product.updatedAt = nowIso();
+    return;
+  }
+  const sku = String(payload.sku ?? productId);
+  const nameHy = String(payload.nameHy ?? "");
+  const nameRu = String(payload.nameRu ?? nameHy);
+  const adgCode = String(payload.adgCode ?? "");
+  if (!nameHy || !isOfficialClassifierCode(adgCode)) return;
+  const barcodes = Array.isArray(payload.barcodes) ? payload.barcodes.map((b) => String(b)) : [];
+  const existing = db.products.find((p) => p.id === productId && p.storeId === storeId)
+    ?? db.products.find((p) => p.storeId === storeId && p.sku === sku);
+  if (existing) {
+    existing.sku = sku;
+    existing.nameHy = nameHy;
+    existing.nameRu = nameRu;
+    existing.adgCode = adgCode;
+    existing.dep = Number(payload.dep ?? existing.dep) || existing.dep;
+    existing.unit = String(payload.unit ?? existing.unit);
+    existing.salePriceAmd = Number(payload.salePriceAmd ?? existing.salePriceAmd);
+    if (payload.costPriceAmd !== undefined) existing.costPriceAmd = payload.costPriceAmd == null ? null : Number(payload.costPriceAmd);
+    if (payload.weightPlu !== undefined) existing.weightPlu = payload.weightPlu == null ? null : String(payload.weightPlu);
+    existing.barcodes = barcodes.length ? barcodes : existing.barcodes;
+    existing.isQuickTile = payload.isQuickTile === undefined ? existing.isQuickTile : Boolean(payload.isQuickTile);
+    existing.isActive = payload.isActive === undefined ? true : Boolean(payload.isActive);
+    existing.updatedAt = nowIso();
+    seedBranchStockForProduct(db, storeId, existing);
+    syncCatalogStockMirror(db, existing);
+    return;
+  }
+  const product: Product = {
+    id: productId,
+    storeId,
+    sku,
+    nameHy,
+    nameRu,
+    adgCode,
+    dep: Number(payload.dep ?? 1) || 1,
+    unit: String(payload.unit ?? "հատ"),
+    salePriceAmd: Number(payload.salePriceAmd ?? 0),
+    costPriceAmd: payload.costPriceAmd == null ? null : Number(payload.costPriceAmd),
+    stockQty: Number(payload.stockQty ?? 0),
+    minStockQty: Number(payload.minStockQty ?? 0),
+    weightPlu: payload.weightPlu == null ? null : String(payload.weightPlu),
+    isActive: true,
+    isQuickTile: payload.isQuickTile === undefined ? suggestQuickTile(barcodes) : Boolean(payload.isQuickTile),
+    barcodes,
+    updatedAt: nowIso(),
+  };
+  db.products.push(product);
+  seedBranchStockForProduct(db, storeId, product, branchId);
+  syncCatalogStockMirror(db, product);
 }
 
 export async function pullCatalog(storeId: string, since?: string, meta?: { deviceId?: string; branchId?: string; terminalId?: string }) {
@@ -1262,7 +1324,9 @@ export async function pullCatalog(storeId: string, since?: string, meta?: { devi
     }
   }
   const branchId = terminal?.branchId ?? (meta?.branchId ? operationalBranchId(db, storeId, meta.branchId) : defaultBranch(db, storeId)?.id);
-  const products = (await listProducts(storeId, branchId)).filter((p) => !since || p.updatedAt > since);
+  const products = db.products
+    .filter((p) => p.storeId === storeId && (!since || p.updatedAt > since))
+    .map((p) => overlayProduct(db, p, branchId ?? "all"));
   const store = await getStore(storeId);
   const branch = branchId ? getBranch(db, storeId, branchId) : defaultBranch(db, storeId);
   const resolvedTerminal = terminal ?? (branch ? db.terminals.find((t) => t.branchId === branch.id) : await getTerminal(storeId));
@@ -1273,6 +1337,7 @@ export async function pullCatalog(storeId: string, since?: string, meta?: { devi
     terminal: resolvedTerminal ? { ...resolvedTerminal, useExtPOS: resolvedTerminal.useExtPOS } : null,
     products,
     staff: db.users.filter((u) => u.storeId === storeId).map(desktopStaff),
+    masterCatalog: await listMasterCatalog(),
     serverTime: nowIso(),
   };
 }

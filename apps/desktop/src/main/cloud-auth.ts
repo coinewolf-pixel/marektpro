@@ -120,6 +120,7 @@ export class CloudAuthClient {
         printerPort?: number | null;
       };
       products?: Array<Partial<ProductRecord> & { id: string }>;
+      masterCatalog?: import("../shared/types.js").MasterCatalogHit[];
       staff?: BootstrapStaff[];
       syncToken?: string;
     };

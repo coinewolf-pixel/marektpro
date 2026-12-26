@@ -23,10 +23,20 @@ export async function POST(request: Request) {
   try {
     const contentType = request.headers.get("content-type") ?? "";
     if (contentType.includes("text/csv") || contentType.includes("text/plain")) {
-      return ok({ imported: await importMasterCatalogCsv(await request.text()) });
+      return ok(await importMasterCatalogCsv(await request.text()));
     }
-    const body = await readJson<Partial<MasterCatalogItem> & { barcode: string; nameHy: string; nameRu: string; unit: string; atgCode: string; category: string; csv?: string }>(request);
-    if (body.csv) return ok({ imported: await importMasterCatalogCsv(body.csv) });
+    const body = await readJson<
+      Partial<MasterCatalogItem> & {
+        barcode?: string;
+        nameHy: string;
+        nameRu: string;
+        unit: string;
+        atgCode: string;
+        category?: string;
+        csv?: string;
+      }
+    >(request);
+    if (body.csv) return ok(await importMasterCatalogCsv(body.csv));
     return ok({ item: await upsertMasterCatalogItem(body) });
   } catch (error) {
     return handleDomain(error);

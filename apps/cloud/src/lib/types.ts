@@ -110,6 +110,7 @@ export interface Product {
   minStockQty: number;
   weightPlu: string | null;
   isActive: boolean;
+  isQuickTile: boolean;
   barcodes: string[];
   updatedAt: string;
 }
@@ -286,6 +287,9 @@ export interface MasterCatalogItem {
   unit: string;
   atgCode: string;
   category: string;
+  categoryHy: string;
+  categoryRu: string;
+  defaultQuickTile: boolean;
   updatedAt: string;
 }
 

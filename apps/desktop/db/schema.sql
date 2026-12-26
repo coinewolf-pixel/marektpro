@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS products (
   stock_qty REAL NOT NULL DEFAULT 0,
   weight_plu TEXT,                  -- 5-digit PLU for EAN-13 prefix 20-29 scales
   is_active INTEGER NOT NULL DEFAULT 1,
+  is_quick_tile INTEGER NOT NULL DEFAULT 0, -- POS bottom quick-access tile
   updated_at TEXT NOT NULL
 );
 
@@ -118,3 +119,18 @@ CREATE TABLE IF NOT EXISTS classifiers (
   name_hy TEXT NOT NULL,
   name_ru TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS master_catalog (
+  id TEXT PRIMARY KEY,
+  barcode TEXT,
+  name_hy TEXT NOT NULL,
+  name_ru TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  atg_code TEXT NOT NULL,
+  category_hy TEXT NOT NULL DEFAULT '',
+  category_ru TEXT NOT NULL DEFAULT '',
+  default_quick_tile INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_master_catalog_barcode ON master_catalog(barcode);
+
