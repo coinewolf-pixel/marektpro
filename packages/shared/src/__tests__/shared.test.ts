@@ -102,3 +102,27 @@ describe("HY / RU i18n Parity", () => {
     }
   });
 });
+
+import { generateInternalBarcode, isCrowdCatalogBarcode as crowdEligible, isInternalBarcode, parseWeightBarcode as parseWeight, verifyEan13CheckDigit as verifyEan } from "../barcode";
+
+describe("internal store barcodes for goods without their own barcode", () => {
+  it("generates valid EAN-13 codes with the reserved in-store prefix", () => {
+    for (let i = 0; i < 50; i++) {
+      const code = generateInternalBarcode();
+      expect(code).toMatch(/^04\d{11}$/);
+      expect(verifyEan(code)).toBe(true);
+      expect(isInternalBarcode(code)).toBe(true);
+      expect(parseWeight(code)).toBeNull();
+    }
+  });
+
+  it("is deterministic for given digits and never looks like a real manufacturer code", () => {
+    expect(generateInternalBarcode("1234567890")).toBe(generateInternalBarcode("1234567890"));
+    expect(isInternalBarcode("4850001000013")).toBe(false);
+  });
+
+  it("internal codes are not contributed to the shared catalog", () => {
+    expect(crowdEligible(generateInternalBarcode())).toBe(false);
+    expect(crowdEligible("4850001000013")).toBe(true);
+  });
+});

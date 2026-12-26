@@ -334,7 +334,7 @@ export function registerIpc(runtime: DesktopRuntime): void {
     if (!product) throw new Error("Product not found");
     await runtime.printer.printPriceTag({
       productName: product.nameHy,
-      barcode: product.barcodes[0] ?? product.sku,
+      barcode: product.barcodes[0] ?? "",
       priceAmd: product.salePriceAmd,
       unit: product.unit,
       adgCode: product.adgCode,

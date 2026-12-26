@@ -8,6 +8,7 @@ import {
   effectiveTenderedAmd,
   filterQuickTileProducts,
   formatAmdAmount,
+  generateInternalBarcode,
   hasPermission,
   parseTenderInput,
   suggestQuickTile,
@@ -702,6 +703,18 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
             setForm({ ...form, barcodes, isQuickTile: form.id ? form.isQuickTile : suggestQuickTile(list) });
             void lookupCatalog(list[0] ?? barcodes);
           }} /></label>
+          <button
+            type="button"
+            className="ghost"
+            title={dt(locale, "products.internalBarcodeHint")}
+            onClick={() => {
+              const existing = form.barcodes.split(",").map((s) => s.trim()).filter(Boolean);
+              if (existing.length > 0) return;
+              setForm({ ...form, barcodes: generateInternalBarcode() });
+            }}
+          >
+            {dt(locale, "products.internalBarcode")}
+          </button>
           <label>
             <input type="checkbox" checked={form.isQuickTile} onChange={(e) => setForm({ ...form, isQuickTile: e.target.checked })} /> {dt(locale, "products.quickTile")}
           </label>

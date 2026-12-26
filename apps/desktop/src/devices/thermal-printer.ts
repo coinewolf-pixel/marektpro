@@ -67,6 +67,22 @@ export function buildNonFiscalSlip(lines: string[]): Buffer {
   return Buffer.concat(parts);
 }
 
+/**
+ * Настоящий (сканируемый) штрихкод ESC/POS: EAN-13, EAN-8 или CODE128 для остальных цифровых кодов,
+ * с цифрами под штрихами. Раньше код печатался только текстом, и сканер его не читал.
+ */
+export function buildBarcode(barcode: string): Buffer {
+  const code = barcode.trim();
+  const setup = Buffer.from([GS, 0x68, 80, GS, 0x77, 2, GS, 0x48, 2, GS, 0x66, 0]); // высота 80, ширина 2, цифры снизу
+  if (/^\d{13}$/.test(code)) return Buffer.concat([setup, Buffer.from([GS, 0x6b, 67, 13]), Buffer.from(code, "ascii"), Buffer.from("\n")]);
+  if (/^\d{8}$/.test(code)) return Buffer.concat([setup, Buffer.from([GS, 0x6b, 68, 8]), Buffer.from(code, "ascii"), Buffer.from("\n")]);
+  if (/^[\x20-\x7e]{1,40}$/.test(code)) {
+    const data = Buffer.from(`{B${code}`, "ascii");
+    return Buffer.concat([setup, Buffer.from([GS, 0x6b, 73, data.length]), data, Buffer.from("\n")]);
+  }
+  return encodeEscPosText(`${code}\n`);
+}
+
 export function buildPriceTag(tag: PriceTagJob, paperWidthMm: 58 | 80): Buffer {
   const width = paperWidthMm === 80 ? 42 : 32;
   const price = `${tag.priceAmd} AMD / ${tag.unit}`;
@@ -78,7 +94,7 @@ export function buildPriceTag(tag: PriceTagJob, paperWidthMm: 58 | 80): Buffer {
     buildBold(false),
     encodeEscPosText(`${price}\n`),
     encodeEscPosText(`ԱՏԳ ԱԱ ${tag.adgCode}\n`),
-    encodeEscPosText(`${tag.barcode}\n`),
+    ...(tag.barcode.trim() ? [buildBarcode(tag.barcode)] : []),
     encodeEscPosText("-".repeat(width) + "\n\n"),
     buildCut(),
   ];

@@ -69,6 +69,30 @@ export function parseWeightBarcode(barcode: string): ParsedWeightBarcode | null 
 }
 
 /**
+ * Внутренний штрихкод магазина для товара, у которого нет своего (хлеб, выпечка, весовой товар без этикетки).
+ * Префикс 04 по правилам GS1 закреплён за внутренним использованием в магазине, поэтому совпасть
+ * с кодом реального товара не может. Остальные 10 цифр случайные, последняя цифра контрольная.
+ */
+export const INTERNAL_BARCODE_PREFIX = "04";
+
+export function generateInternalBarcode(randomTenDigits?: string): string {
+  let digits = randomTenDigits ?? "";
+  if (!/^\d{10}$/.test(digits)) {
+    digits = "";
+    const bytes = new Uint8Array(10);
+    globalThis.crypto.getRandomValues(bytes);
+    for (const byte of bytes) digits += String(byte % 10);
+  }
+  const twelve = `${INTERNAL_BARCODE_PREFIX}${digits}`;
+  return twelve + computeEan13CheckDigit(twelve);
+}
+
+export function isInternalBarcode(barcode: string): boolean {
+  const clean = barcode.trim();
+  return clean.length === 13 && clean.startsWith(INTERNAL_BARCODE_PREFIX) && verifyEan13CheckDigit(clean);
+}
+
+/**
  * Barcodes eligible for anonymous Master Catalog crowd-enrichment.
  * Accepts EAN-8 / UPC / EAN-13 / GTIN-14 and other numeric codes of 6–14 digits.
  * Internal scale labels (EAN-13 prefixes 20–29) are excluded.
@@ -77,6 +101,7 @@ export function isCrowdCatalogBarcode(barcode: string): boolean {
   const clean = barcode.trim();
   if (!/^\d{6,14}$/.test(clean)) return false;
   if (parseWeightBarcode(clean)) return false;
+  if (isInternalBarcode(clean)) return false;
   if (clean.length === 13 && !verifyEan13CheckDigit(clean)) return false;
   return true;
 }

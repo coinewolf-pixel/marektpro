@@ -1,6 +1,6 @@
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { resetFileStoreForTestsAsync } from "../file-store";
+import { mutateDb, readDb, resetFileStoreForTestsAsync } from "../file-store";
 import { emptyDatabase } from "../types";
 import { parseCatalogCsv, parseCatalogUpload } from "../catalog-import";
 import {
@@ -36,8 +36,29 @@ describe("Master catalog seed and official ԱՏԳ ԱԱ codes", () => {
     const items = await listMasterCatalog();
     expect(items.length).toBeGreaterThanOrEqual(120);
     const milk = MASTER_CATALOG_SEED.find((row) => row.nameHy === "Կաթ 1 լ")!;
-    expect((await lookupMasterCatalog(milk.barcode))?.atgCode).toBe("0401");
+    expect(milk.barcode).toBe("");
+    expect((await searchMasterCatalog("Կաթ 1 լ")).find((item) => item.nameHy === "Կաթ 1 լ")?.atgCode).toBe("0401");
+    expect(MASTER_CATALOG_SEED.every((row) => row.barcode === "")).toBe(true);
     expect((await searchMasterCatalog("Կանաչի")).some((item) => item.nameHy === "Կանաչի")).toBe(true);
+  });
+
+  it("removes legacy invented 4850003 barcodes from seeded goods but keeps the goods and their ԱՏԳ ԱԱ codes", async () => {
+    await ensureMasterCatalogSeeded();
+    const milk = MASTER_CATALOG_SEED.find((row) => row.nameHy === "Կաթ 1 լ")!;
+    await mutateDb((db) => {
+      const row = db.masterCatalog.find((item) => item.nameHy === milk.nameHy)!;
+      row.barcode = "4850003000127";
+      // реальный товар магазина с настоящим штрихкодом не должен пострадать
+      db.masterCatalog.push({ ...row, id: "real-1", barcode: "5449000000996", nameHy: "Իրական ապրանք", nameRu: "Реальный товар" });
+    });
+    await ensureMasterCatalogSeeded();
+    const db = await readDb();
+    const milkRows = db.masterCatalog.filter((item) => item.nameHy === milk.nameHy);
+    expect(milkRows).toHaveLength(1);
+    expect(milkRows[0]!.barcode).toBe("");
+    expect(milkRows[0]!.atgCode).toBe("0401");
+    expect(db.masterCatalog.some((item) => item.barcode === "5449000000996")).toBe(true);
+    expect(db.masterCatalog.some((item) => /^4850003\d{6}$/.test(item.barcode ?? "") && item.nameHy === milk.nameHy)).toBe(false);
   });
 
   it("does not copy master catalog items into a newly registered store inventory", async () => {
