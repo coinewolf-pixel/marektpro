@@ -2,6 +2,7 @@ export interface MailMessage {
   to: string;
   subject: string;
   text: string;
+  html?: string;
 }
 
 export async function sendMail(message: MailMessage): Promise<void> {
@@ -17,6 +18,7 @@ export async function sendMail(message: MailMessage): Promise<void> {
         to: [message.to],
         subject: message.subject,
         text: message.text,
+        ...(message.html ? { html: message.html } : {}),
       }),
     });
     if (!response.ok) {
@@ -40,6 +42,7 @@ export async function sendMail(message: MailMessage): Promise<void> {
       to: message.to,
       subject: message.subject,
       text: message.text,
+      ...(message.html ? { html: message.html } : {}),
     });
     return;
   }

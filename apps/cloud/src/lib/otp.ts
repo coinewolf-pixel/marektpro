@@ -2,10 +2,11 @@ import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { DomainError } from "./domain";
 import { newId, nowIso } from "./ids";
 import { sendMail } from "./mailer";
+import { OTP_EMAIL_TTL_MINUTES, renderOtpEmail } from "./otp-email";
 import { mutateDb, readDb } from "./persistence";
 import type { OtpPurpose } from "./types";
 
-const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_TTL_MS = OTP_EMAIL_TTL_MINUTES * 60 * 1000;
 let lastTestCode: { email: string; code: string; purpose: OtpPurpose } | null = null;
 
 function hashCode(email: string, code: string): string {
@@ -34,10 +35,12 @@ export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promi
     });
   });
   lastTestCode = { email, code, purpose };
+  const message = renderOtpEmail(code);
   await sendMail({
     to: email,
-    subject: "MarketPro OTP",
-    text: `MarketPro code: ${code}`,
+    subject: message.subject,
+    text: message.text,
+    html: message.html,
   });
   return { ok: true };
 }
