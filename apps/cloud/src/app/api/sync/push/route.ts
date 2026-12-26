@@ -16,10 +16,10 @@ export interface SyncPushResponse {
   duplicateKeys: string[];
 }
 
-function storeIdFromRequest(request: Request): string | null {
+async function storeIdFromRequest(request: Request): Promise<string | null> {
   const auth = request.headers.get("authorization") ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : request.headers.get("x-store-token");
-  if (token) return getStoreByToken(token)?.id ?? null;
+  if (token) return (await getStoreByToken(token))?.id ?? null;
   return sessionFromRequest(request)?.storeId ?? null;
 }
 
@@ -30,7 +30,7 @@ function storeIdFromRequest(request: Request): string | null {
  */
 export async function POST(request: Request): Promise<Response> {
   try {
-    const storeId = storeIdFromRequest(request);
+    const storeId = await storeIdFromRequest(request);
     if (!storeId) {
       return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
     }

@@ -1,0 +1,198 @@
+import { LEGAL, planBranchLimit, planSeatLimit } from "./legal-config";
+import { newId, newPublicId, newSyncToken, nowIso } from "./ids";
+import type {
+  Branch,
+  BranchStock,
+  DatabaseShape,
+  Store,
+  Subscription,
+  TariffPlan,
+  Terminal,
+  User,
+} from "./types";
+
+export const DEFAULT_TARIFF_PLANS: Array<Omit<TariffPlan, "id" | "createdAt" | "updatedAt">> = [
+  {
+    code: "start",
+    nameHy: "1 խանութ, 1 դրամարկղ",
+    nameRu: "1 магазин, 1 касса",
+    priceAmd: 3000,
+    maxBranches: 1,
+    maxTerminals: 1,
+    isActive: true,
+    sortOrder: 1,
+    featuresJson: { shops: 1, tills: 1 },
+  },
+  {
+    code: "pro",
+    nameHy: "1 խանութ, մի քանի դրամարկղ",
+    nameRu: "1 магазин, несколько касс",
+    priceAmd: 7000,
+    maxBranches: 1,
+    maxTerminals: 3,
+    isActive: true,
+    sortOrder: 2,
+    featuresJson: { shops: 1, tills: 3 },
+  },
+  {
+    code: "network",
+    nameHy: "Խանութների ցանց + մի քանի դրամարկղ",
+    nameRu: "Сеть магазинов + несколько касс",
+    priceAmd: 15000,
+    maxBranches: 5,
+    maxTerminals: 10,
+    isActive: true,
+    sortOrder: 3,
+    featuresJson: { shops: 5, tills: 10 },
+  },
+];
+
+export function seedTariffPlans(db: DatabaseShape): void {
+  db.tariffPlans ??= [];
+  const stamp = nowIso();
+  for (const plan of DEFAULT_TARIFF_PLANS) {
+    if (db.tariffPlans.some((row) => row.code === plan.code)) continue;
+    db.tariffPlans.push({
+      ...plan,
+      id: newId(),
+      createdAt: stamp,
+      updatedAt: stamp,
+    });
+  }
+}
+
+export function tariffFor(db: DatabaseShape, planId: string): TariffPlan | undefined {
+  seedTariffPlans(db);
+  return db.tariffPlans.find((plan) => plan.code === planId);
+}
+
+export function limitsForStore(db: DatabaseShape, storeId: string): { maxBranches: number; maxTerminals: number; planId: string } {
+  seedTariffPlans(db);
+  const store = db.stores.find((s) => s.id === storeId);
+  const sub = store ? db.subscriptions.find((s) => s.organizationId === store.organizationId) : undefined;
+  const plan = tariffFor(db, sub?.planId ?? "start");
+  return {
+    planId: sub?.planId ?? "start",
+    maxBranches: sub?.maxBranches ?? plan?.maxBranches ?? planBranchLimit(sub?.planId ?? "start"),
+    maxTerminals: sub?.maxTerminals ?? plan?.maxTerminals ?? sub?.seatLimit ?? planSeatLimit(sub?.planId ?? "start"),
+  };
+}
+
+function fillStore(store: Store): void {
+  if (!store.publicId) store.publicId = store.code || newPublicId("ST");
+  if (!store.code) store.code = store.publicId;
+  if (!store.taxRegime) store.taxRegime = "turnover";
+  if (!store.status) store.status = "active";
+}
+
+function fillBranch(branch: Branch): void {
+  if (!branch.publicId) branch.publicId = branch.code || newPublicId("BR");
+  if (!branch.code) branch.code = branch.publicId;
+  if (branch.hdmUseExtPOS === undefined) branch.hdmUseExtPOS = Boolean(branch.useExtPOS);
+  if (branch.useExtPOS === undefined) branch.useExtPOS = Boolean(branch.hdmUseExtPOS);
+}
+
+function fillTerminal(terminal: Terminal, fallbackBranchId: string): void {
+  if (!terminal.publicId) terminal.publicId = terminal.code || newPublicId("TM");
+  if (!terminal.code) terminal.code = terminal.publicId;
+  if (!terminal.branchId) terminal.branchId = fallbackBranchId;
+  if (!terminal.bindToken) terminal.bindToken = newSyncToken();
+  if (terminal.deviceId === undefined) terminal.deviceId = null;
+  if (!terminal.status) terminal.status = terminal.deviceId ? "bound" : "unbound";
+  if (terminal.boundAt === undefined) terminal.boundAt = null;
+  if (terminal.lastSeenAt === undefined) terminal.lastSeenAt = null;
+  if (terminal.lastSyncAt === undefined) terminal.lastSyncAt = terminal.lastSeenAt;
+  if (terminal.hdmConfig === undefined) {
+    terminal.hdmConfig = {
+      hdmHost: terminal.hdmHost,
+      hdmPort: terminal.hdmPort,
+      hdmCrn: terminal.hdmCrn,
+      useExtPOS: terminal.useExtPOS,
+    };
+  }
+}
+
+function fillUser(user: User): void {
+  if (user.branchId === undefined) user.branchId = null;
+  if (user.terminalId === undefined) user.terminalId = null;
+  if (user.googleId === undefined) user.googleId = null;
+  if (user.emailVerified === undefined) user.emailVerified = Boolean(user.email);
+}
+
+function fillStock(row: BranchStock): void {
+  if (row.quantity === undefined) row.quantity = row.stockQty;
+  if (row.stockQty === undefined) row.stockQty = row.quantity;
+  if (row.priceOverride === undefined) row.priceOverride = row.salePriceAmd;
+  if (row.salePriceAmd === undefined) row.salePriceAmd = row.priceOverride;
+}
+
+function fillSubscription(sub: Subscription, storeId: string): void {
+  if (!sub.storeId) sub.storeId = storeId;
+  if (sub.seatLimit == null) sub.seatLimit = planSeatLimit(sub.planId);
+  if (sub.maxBranches === undefined) sub.maxBranches = null;
+  if (sub.maxTerminals === undefined) sub.maxTerminals = null;
+}
+
+export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
+  db.organizations ??= [];
+  db.stores ??= [];
+  db.branches ??= [];
+  db.terminals ??= [];
+  db.users ??= [];
+  db.products ??= [];
+  db.branchStock ??= [];
+  db.shifts ??= [];
+  db.receipts ??= [];
+  db.cashOps ??= [];
+  db.queues ??= [];
+  db.stockMoves ??= [];
+  db.syncEvents ??= [];
+  db.subscriptions ??= [];
+  db.invoices ??= [];
+  db.consents ??= [];
+  db.emailOtps ??= [];
+  db.masterCatalog ??= [];
+  db.tariffPlans ??= [];
+  seedTariffPlans(db);
+
+  for (const store of db.stores) {
+    fillStore(store);
+    const org = db.organizations.find((o) => o.id === store.organizationId);
+    if (org && !store.taxRegime) store.taxRegime = org.taxRegime;
+  }
+  for (const branch of db.branches) fillBranch(branch);
+  for (const store of db.stores) {
+    const branch = db.branches.find((b) => b.storeId === store.id && b.isDefault) ?? db.branches.find((b) => b.storeId === store.id);
+    for (const terminal of db.terminals.filter((t) => t.storeId === store.id)) {
+      fillTerminal(terminal, branch?.id ?? "");
+    }
+    const sub = db.subscriptions.find((s) => s.organizationId === store.organizationId);
+    if (sub) fillSubscription(sub, store.id);
+  }
+  for (const user of db.users) fillUser(user);
+  for (const row of db.branchStock) fillStock(row);
+  for (const receipt of db.receipts) {
+    if (!receipt.terminalId) {
+      const shift = db.shifts.find((s) => s.id === receipt.shiftId);
+      receipt.terminalId = shift?.terminalId ?? db.terminals.find((t) => t.storeId === receipt.storeId)?.id ?? "till-1";
+    }
+  }
+  for (const op of db.cashOps) {
+    if (!op.terminalId) {
+      const shift = db.shifts.find((s) => s.id === op.shiftId);
+      op.terminalId = shift?.terminalId ?? db.terminals.find((t) => t.storeId === op.storeId)?.id ?? "till-1";
+    }
+  }
+  for (const queue of db.queues) {
+    if (!queue.terminalId) {
+      queue.terminalId = db.terminals.find((t) => t.storeId === queue.storeId && t.branchId === queue.branchId)?.id ?? "till-1";
+    }
+  }
+  for (const invoice of db.invoices) {
+    if (!invoice.storeId) {
+      invoice.storeId = db.stores.find((s) => s.organizationId === invoice.organizationId)?.id ?? "";
+    }
+  }
+  void LEGAL;
+  return db;
+}

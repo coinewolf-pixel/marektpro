@@ -5,7 +5,7 @@ export async function POST(request: Request) {
   try {
     const auth = request.headers.get("authorization") ?? "";
     const token = auth.startsWith("Bearer ") ? auth.slice(7) : request.headers.get("x-store-token");
-    const store = token ? getStoreByToken(token) : undefined;
+    const store = token ? await getStoreByToken(token) : undefined;
     if (!store) {
       return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
     }
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     return ok({
       store: { id: store.id, publicId: store.publicId, name: store.name },
       terminal,
-      branches: listStoreBranches(store.id),
+      branches: await listStoreBranches(store.id),
     });
   } catch (error) {
     return handleDomain(error);

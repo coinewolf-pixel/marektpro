@@ -22,14 +22,14 @@ export async function GET(request: Request) {
   const branchId = branchParam(request);
   const barcode = url.searchParams.get("barcode");
   if (barcode) {
-    return ok({ match: lookupBarcode(session.storeId, barcode, branchId) });
+    return ok({ match: await lookupBarcode(session.storeId, barcode, branchId) });
   }
   return ok({
-    products: listProducts(session.storeId, branchId).map((p) => stripCost(session.role, p)),
-    queues: getQueues(session.storeId, branchId),
-    shift: currentShift(session.storeId, branchId) ?? null,
-    terminal: getTerminal(session.storeId, branchId ?? undefined) ?? null,
-    branches: listStoreBranches(session.storeId),
+    products: (await listProducts(session.storeId, branchId)).map((p) => stripCost(session.role, p)),
+    queues: await getQueues(session.storeId, branchId),
+    shift: await currentShift(session.storeId, branchId) ?? null,
+    terminal: await getTerminal(session.storeId, branchId ?? undefined) ?? null,
+    branches: await listStoreBranches(session.storeId),
   });
 }
 
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
     }
     if (body.action === "preview") {
       return ok(
-        previewSale(
+        await previewSale(
           session.storeId,
           body.lines ?? [],
           {

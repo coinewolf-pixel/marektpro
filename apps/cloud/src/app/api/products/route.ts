@@ -10,8 +10,8 @@ export async function GET(request: Request) {
   if (!hasPermission(session.role, "pos") && !hasPermission(session.role, "stock")) {
     return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
   }
-  const products = listProducts(session.storeId, branchParam(request)).map((p) => stripCost(session.role, p));
-  return ok({ products, branches: listStoreBranches(session.storeId) });
+  const products = (await listProducts(session.storeId, branchParam(request))).map((p) => stripCost(session.role, p));
+  return ok({ products, branches: await listStoreBranches(session.storeId) });
 }
 
 export async function POST(request: Request) {

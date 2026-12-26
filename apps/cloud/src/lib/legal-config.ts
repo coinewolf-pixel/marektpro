@@ -23,13 +23,13 @@ export const LEGAL = {
   trialDays: 14,
   graceDays: 3,
   plans: {
-    start: { id: "start" as const, priceAmd: 3000, stores: 1, tills: 1, branches: 5 },
-    pro: { id: "pro" as const, priceAmd: 7000, stores: 1, tills: 2, branches: 10 },
-    network: { id: "network" as const, priceAmd: 15000, stores: 10, tills: 5, branches: 20 },
+    start: { id: "start" as const, priceAmd: 3000, stores: 1, tills: 1, branches: 1 },
+    pro: { id: "pro" as const, priceAmd: 7000, stores: 1, tills: 3, branches: 1 },
+    network: { id: "network" as const, priceAmd: 15000, stores: 5, tills: 10, branches: 5 },
   },
 } as const;
 
-export type PlanId = keyof typeof LEGAL.plans;
+export type PlanId = string;
 
 /** Public Telegram chat URL derived from LEGAL.telegram so every button updates with the handle. */
 export function telegramUrl(handle: string = LEGAL.telegram): string {
@@ -38,9 +38,11 @@ export function telegramUrl(handle: string = LEGAL.telegram): string {
 }
 
 export function planSeatLimit(planId: PlanId): number {
-  return LEGAL.plans[planId].tills;
+  const known = LEGAL.plans[planId as keyof typeof LEGAL.plans];
+  return known?.tills ?? LEGAL.plans.start.tills;
 }
 
 export function planBranchLimit(planId: PlanId): number {
-  return LEGAL.plans[planId].branches;
+  const known = LEGAL.plans[planId as keyof typeof LEGAL.plans];
+  return known?.branches ?? LEGAL.plans.start.branches;
 }

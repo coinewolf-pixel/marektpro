@@ -4,15 +4,16 @@ import { isPlanId } from "@/lib/billing";
 import { requireOwner } from "@/lib/rbac-http";
 import { idramConfig, IDRAM_PAYMENT_URL } from "@/lib/idram";
 import { LEGAL } from "@/lib/legal-config";
+import { listTariffPlans } from "@/lib/admin";
 
 export async function GET(request: Request) {
   const session = requireOwner(request);
   if (session instanceof Response) return session;
-  const bundle = getSettingsBundle(session.storeId);
+  const bundle = await getSettingsBundle(session.storeId);
   return ok({
-    subscription: getSubscription(session.organizationId),
-    invoices: listInvoices(session.organizationId),
-    plans: LEGAL.plans,
+    subscription: await getSubscription(session.organizationId),
+    invoices: await listInvoices(session.organizationId),
+    plans: await listTariffPlans(true),
     terminals: bundle.terminals,
     store: bundle.store,
     idram: { url: IDRAM_PAYMENT_URL, recAccount: idramConfig().recAccount },

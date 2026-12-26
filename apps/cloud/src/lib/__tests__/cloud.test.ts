@@ -4,7 +4,7 @@ import { hasPermission } from "@marketpro/shared";
 import { CLOUD_I18N } from "../i18n";
 import { buildIdramChecksum, verifyIdramChecksum } from "../idram";
 import { evaluateSubscription } from "../billing";
-import { resetFileStoreForTests } from "../file-store";
+import { resetFileStoreForTestsAsync } from "../file-store";
 import { ingestSyncEvents, registerStore } from "../domain";
 import { requirePermission, stripCost } from "../rbac-http";
 import { signSession, SESSION_COOKIE } from "../session";
@@ -109,9 +109,9 @@ describe("RBAC API enforcement helpers", () => {
 });
 
 describe("Sync idempotency", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     process.chdir(path.join(__dirname, "../../../../.."));
-    resetFileStoreForTests(emptyDatabase());
+    await resetFileStoreForTestsAsync(emptyDatabase());
   });
 
   it("accepts an event once and marks the retry as duplicate", async () => {
@@ -156,8 +156,12 @@ describe("Subscription grace", () => {
     const evaluated = evaluateSubscription({
       id: "s",
       organizationId: "o",
+      storeId: "s",
       planId: "start",
       status: "trial",
+      seatLimit: 1,
+      maxBranches: null,
+      maxTerminals: null,
       trialEndsAt,
       currentPeriodEnd: trialEndsAt,
       graceEndsAt: null,

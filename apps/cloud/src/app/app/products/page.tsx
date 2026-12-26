@@ -131,8 +131,31 @@ export default function ProductsPage() {
             ) : null}
             <label className="field">
               {t("products.barcodes")}
-              <input value={form.barcodes} onChange={(e: any) => setForm({ ...form, barcodes: (e.target as HTMLInputElement).value })} />
+              <input
+                value={form.barcodes}
+                onChange={(e: any) => {
+                  const value = (e.target as HTMLInputElement).value;
+                  setForm({ ...form, barcodes: value });
+                  const barcode = value.split(/[,\s]+/).filter(Boolean)[0];
+                  if (barcode && barcode.length >= 8) {
+                    void fetch(`/api/catalog/lookup?barcode=${encodeURIComponent(barcode)}`)
+                      .then((r) => r.json())
+                      .then((data: { item?: { nameHy: string; nameRu: string; unit: string; atgCode: string } | null }) => {
+                        if (!data.item) return;
+                        setForm((prev) => ({
+                          ...prev,
+                          nameHy: prev.nameHy || data.item!.nameHy,
+                          nameRu: prev.nameRu || data.item!.nameRu,
+                          unit: data.item!.unit || prev.unit,
+                          adgCode: prev.adgCode || data.item!.atgCode,
+                          sku: prev.sku || barcode,
+                        }));
+                      });
+                  }
+                }}
+              />
             </label>
+            <p className="muted">{t("products.fillFromCatalog")}</p>
             <label className="field">
               {t("products.plu")}
               <input value={form.weightPlu} onChange={(e: any) => setForm({ ...form, weightPlu: (e.target as HTMLInputElement).value })} />

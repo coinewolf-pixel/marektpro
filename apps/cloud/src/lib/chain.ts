@@ -1,6 +1,7 @@
-import { planBranchLimit, planSeatLimit, type PlanId } from "./legal-config";
+import { type PlanId } from "./legal-config";
 import { LICENSE_ERRORS } from "./license-errors";
 import { newId, newPublicId, newSyncToken, nowIso } from "./ids";
+import { limitsForStore, normalizeDatabase } from "./normalize";
 import type {
   Branch,
   BranchFilter,
@@ -24,15 +25,18 @@ export class ChainError extends Error {
 }
 
 export function ensureChainShape(db: DatabaseShape): DatabaseShape {
+  normalizeDatabase(db);
   db.branches ??= [];
   db.branchStock ??= [];
   for (const store of db.stores) {
     if (!store.publicId) store.publicId = newPublicId("ST");
     let branch = db.branches.find((b) => b.storeId === store.id && b.isDefault) ?? db.branches.find((b) => b.storeId === store.id);
     if (!branch) {
+      const branchCode = newPublicId("BR");
       branch = {
         id: newId(),
-        publicId: newPublicId("BR"),
+        publicId: branchCode,
+        code: branchCode,
         storeId: store.id,
         name: store.name,
         address: store.address || "ՀՀ",
@@ -41,11 +45,13 @@ export function ensureChainShape(db: DatabaseShape): DatabaseShape {
         hdmPort: 1025,
         hdmCrn: null,
         useExtPOS: false,
+        hdmUseExtPOS: false,
         isDefault: true,
         createdAt: store.createdAt,
       };
       db.branches.push(branch);
     }
+    if (!branch) continue;
     if (!branch.publicId) branch.publicId = newPublicId("BR");
     for (const terminal of db.terminals.filter((t) => t.storeId === store.id)) {
       if (!terminal.publicId) terminal.publicId = newPublicId("TM");
@@ -58,12 +64,15 @@ export function ensureChainShape(db: DatabaseShape): DatabaseShape {
     for (const product of db.products.filter((p) => p.storeId === store.id)) {
       for (const br of db.branches.filter((b) => b.storeId === store.id)) {
         if (!db.branchStock.some((row) => row.branchId === br.id && row.productId === product.id)) {
+          const qty = br.isDefault ? product.stockQty : 0;
           db.branchStock.push({
             branchId: br.id,
             productId: product.id,
-            stockQty: br.isDefault ? product.stockQty : 0,
+            stockQty: qty,
+            quantity: qty,
             minStockQty: product.minStockQty,
             salePriceAmd: null,
+            priceOverride: null,
           });
         }
       }
@@ -93,7 +102,7 @@ export function ensureChainShape(db: DatabaseShape): DatabaseShape {
     if (!event.branchId) event.branchId = defaultBranch(db, event.storeId)?.id ?? "";
     if (event.deviceId === undefined) event.deviceId = null;
   }
-  return db;
+  return normalizeDatabase(db);
 }
 
 export function defaultBranch(db: DatabaseShape, storeId: string): Branch | undefined {
@@ -125,7 +134,7 @@ export function operationalBranchId(db: DatabaseShape, storeId: string, raw?: st
 export function stockRow(db: DatabaseShape, branchId: string, productId: string): BranchStock {
   let row = db.branchStock.find((s) => s.branchId === branchId && s.productId === productId);
   if (!row) {
-    row = { branchId, productId, stockQty: 0, minStockQty: 0, salePriceAmd: null };
+    row = { branchId, productId, stockQty: 0, quantity: 0, minStockQty: 0, salePriceAmd: null, priceOverride: null };
     db.branchStock.push(row);
   }
   return row;
@@ -150,12 +159,15 @@ export function overlayProduct(db: DatabaseShape, product: Product, branchFilter
 export function seedBranchStockForProduct(db: DatabaseShape, storeId: string, product: Product, initialBranchId?: string): void {
   for (const branch of db.branches.filter((b) => b.storeId === storeId)) {
     if (db.branchStock.some((s) => s.branchId === branch.id && s.productId === product.id)) continue;
+    const qty = initialBranchId ? (branch.id === initialBranchId ? product.stockQty : 0) : branch.isDefault ? product.stockQty : 0;
     db.branchStock.push({
       branchId: branch.id,
       productId: product.id,
-      stockQty: initialBranchId ? (branch.id === initialBranchId ? product.stockQty : 0) : branch.isDefault ? product.stockQty : 0,
+      stockQty: qty,
+      quantity: qty,
       minStockQty: product.minStockQty,
       salePriceAmd: null,
+      priceOverride: null,
     });
   }
 }
@@ -167,8 +179,10 @@ export function seedStockForNewBranch(db: DatabaseShape, storeId: string, branch
       branchId,
       productId: product.id,
       stockQty: 0,
+      quantity: 0,
       minStockQty: product.minStockQty,
       salePriceAmd: null,
+      priceOverride: null,
     });
   }
 }
@@ -176,6 +190,9 @@ export function seedStockForNewBranch(db: DatabaseShape, storeId: string, branch
 export function syncCatalogStockMirror(db: DatabaseShape, product: Product): void {
   const storeBranches = new Set(db.branches.filter((b) => b.storeId === product.storeId).map((b) => b.id));
   product.stockQty = db.branchStock.filter((s) => s.productId === product.id && storeBranches.has(s.branchId)).reduce((sum, s) => sum + s.stockQty, 0);
+  for (const row of db.branchStock.filter((s) => s.productId === product.id)) {
+    row.quantity = row.stockQty;
+  }
 }
 
 export function activeBoundTerminals(db: DatabaseShape, storeId: string): Terminal[] {
@@ -193,9 +210,12 @@ export function createDefaultChain(
   store: Store,
   input: { defaultDep: number; createdAt: string }
 ): { branch: Branch; terminal: Terminal } {
+  const branchCode = newPublicId("BR");
+  const terminalCode = newPublicId("TM");
   const branch: Branch = {
     id: newId(),
-    publicId: newPublicId("BR"),
+    publicId: branchCode,
+    code: branchCode,
     storeId: store.id,
     name: store.name,
     address: store.address || "ՀՀ",
@@ -204,19 +224,23 @@ export function createDefaultChain(
     hdmPort: 1025,
     hdmCrn: null,
     useExtPOS: false,
+    hdmUseExtPOS: false,
     isDefault: true,
     createdAt: input.createdAt,
   };
   const terminal: Terminal = {
     id: newId(),
-    publicId: newPublicId("TM"),
+    publicId: terminalCode,
+    code: terminalCode,
     storeId: store.id,
     branchId: branch.id,
     name: "Till 1",
     bindToken: newSyncToken(),
     deviceId: null,
+    status: "unbound",
     boundAt: null,
     lastSeenAt: null,
+    lastSyncAt: null,
     hdmHost: "192.168.1.50",
     hdmPort: 1025,
     hdmCrn: null,
@@ -225,6 +249,7 @@ export function createDefaultChain(
     scalesEnabled: true,
     printerHost: null,
     printerPort: 9100,
+    hdmConfig: { hdmHost: "192.168.1.50", hdmPort: 1025, useExtPOS: false },
     createdAt: input.createdAt,
   };
   db.branches.push(branch);
@@ -234,14 +259,25 @@ export function createDefaultChain(
 }
 
 export function assertBranchCapacity(db: DatabaseShape, storeId: string): void {
-  const planId = planForStore(db, storeId);
-  const limit = planBranchLimit(planId);
+  const { maxBranches: limit } = limitsForStore(db, storeId);
   if (listBranches(db, storeId).length >= limit) {
     throw new ChainError(
       "branch_limit",
       409,
       `Այս սակագնով թույլատրվում է առավելագույնը ${limit} մասնաճյուղ։`,
       `На этом тарифе допускается не более ${limit} филиалов.`
+    );
+  }
+}
+
+export function assertTerminalCapacity(db: DatabaseShape, storeId: string): void {
+  const { maxTerminals: limit } = limitsForStore(db, storeId);
+  if (db.terminals.filter((t) => t.storeId === storeId).length >= limit) {
+    throw new ChainError(
+      "seat_limit",
+      409,
+      LICENSE_ERRORS.seat_limit.hy,
+      LICENSE_ERRORS.seat_limit.ru
     );
   }
 }
@@ -278,31 +314,35 @@ export function bindDeviceToSeat(
       db.terminals.find((t) => t.storeId === input.storeId && t.branchId === branch.id);
   }
 
-  const planId = planForStore(db, input.storeId);
-  const limit = planSeatLimit(planId);
+  const limit = limitsForStore(db, input.storeId).maxTerminals;
   const active = activeBoundTerminals(db, input.storeId);
 
   if (terminal?.deviceId && terminal.deviceId !== input.deviceId) {
     if (active.length >= limit) {
       throw new ChainError("seat_limit", 409, LICENSE_ERRORS.seat_limit.hy, LICENSE_ERRORS.seat_limit.ru);
     }
-    throw new ChainError("terminal_bound", 409, LICENSE_ERRORS.terminal_bound.hy, LICENSE_ERRORS.terminal_bound.ru);
+    terminal = undefined;
   }
 
   if (!terminal) {
     if (active.length >= limit) {
       throw new ChainError("seat_limit", 409, LICENSE_ERRORS.seat_limit.hy, LICENSE_ERRORS.seat_limit.ru);
     }
+    assertTerminalCapacity(db, input.storeId);
+    const code = newPublicId("TM");
     terminal = {
       id: newId(),
-      publicId: newPublicId("TM"),
+      publicId: code,
+      code,
       storeId: input.storeId,
       branchId: branch.id,
       name: `Till ${db.terminals.filter((t) => t.storeId === input.storeId).length + 1}`,
       bindToken: newSyncToken(),
       deviceId: null,
+      status: "unbound",
       boundAt: null,
       lastSeenAt: null,
+      lastSyncAt: null,
       hdmHost: branch.hdmHost,
       hdmPort: branch.hdmPort,
       hdmCrn: branch.hdmCrn,
@@ -311,6 +351,7 @@ export function bindDeviceToSeat(
       scalesEnabled: true,
       printerHost: null,
       printerPort: 9100,
+      hdmConfig: { hdmHost: branch.hdmHost, hdmPort: branch.hdmPort, hdmCrn: branch.hdmCrn, useExtPOS: branch.useExtPOS },
       createdAt: nowIso(),
     };
     db.terminals.push(terminal);
@@ -322,8 +363,10 @@ export function bindDeviceToSeat(
 
   terminal.branchId = branch.id;
   terminal.deviceId = input.deviceId;
+  terminal.status = "bound";
   terminal.boundAt = nowIso();
   terminal.lastSeenAt = terminal.boundAt;
+  terminal.lastSyncAt = terminal.boundAt;
   return terminal;
 }
 
@@ -333,8 +376,10 @@ export function unlinkTerminalSeat(db: DatabaseShape, storeId: string, terminalI
     throw new ChainError("not_found", 404, "Դրամարկղը չի գտնվել", "Касса не найдена");
   }
   terminal.deviceId = null;
+  terminal.status = "unbound";
   terminal.boundAt = null;
   terminal.lastSeenAt = null;
+  terminal.lastSyncAt = null;
   terminal.bindToken = newSyncToken();
   return terminal;
 }

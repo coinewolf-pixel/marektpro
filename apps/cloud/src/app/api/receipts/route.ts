@@ -1,13 +1,19 @@
 import { listReceipts, listStoreBranches, returnReceipt } from "@/lib/domain";
-import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
-import { requirePermission, requireSession } from "@/lib/rbac-http";
+import { branchParam, handleDomain, ok, readJson, terminalParam } from "@/lib/api";
+import { requirePermission, requireSession, scopedBranchId, scopedTerminalId } from "@/lib/rbac-http";
+import { listStoreTerminals } from "@/lib/domain";
 
 export async function GET(request: Request) {
   const session = requireSession(request);
   if (session instanceof Response) return session;
   return ok({
-    receipts: listReceipts(session.storeId, branchParam(request)),
-    branches: listStoreBranches(session.storeId),
+    receipts: await listReceipts(
+      session.storeId,
+      scopedBranchId(session, branchParam(request)),
+      scopedTerminalId(session, terminalParam(request))
+    ),
+    branches: await listStoreBranches(session.storeId),
+    terminals: await listStoreTerminals(session.storeId),
   });
 }
 

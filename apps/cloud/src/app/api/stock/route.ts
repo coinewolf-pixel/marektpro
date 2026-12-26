@@ -9,8 +9,8 @@ export async function GET(request: Request) {
   if (session instanceof Response) return session;
   const branchId = branchParam(request);
   return ok({
-    products: listProducts(session.storeId, branchId).map((p) => stripCost(session.role, p)),
-    branches: listStoreBranches(session.storeId),
+    products: (await listProducts(session.storeId, branchId)).map((p) => stripCost(session.role, p)),
+    branches: await listStoreBranches(session.storeId),
   });
 }
 

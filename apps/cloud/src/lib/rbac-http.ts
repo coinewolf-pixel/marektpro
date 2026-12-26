@@ -38,6 +38,22 @@ export function requireOwner(request: Request): SessionPayload | Response {
   return session;
 }
 
+export function requireStaffManager(request: Request): SessionPayload | Response {
+  return requirePermission(request, "staff");
+}
+
+export function scopedBranchId(session: SessionPayload, requested?: string | null): string | null {
+  if (session.role === "owner") return requested ?? "all";
+  if (session.branchId) return session.branchId;
+  return requested ?? null;
+}
+
+export function scopedTerminalId(session: SessionPayload, requested?: string | null): string | null {
+  if (session.role === "cashier" && session.terminalId) return session.terminalId;
+  if (session.role === "owner" || session.role === "manager") return requested ?? "all";
+  return requested ?? session.terminalId ?? "all";
+}
+
 export function stripCost<T extends { costPriceAmd?: number | null }>(
   role: Role,
   product: T

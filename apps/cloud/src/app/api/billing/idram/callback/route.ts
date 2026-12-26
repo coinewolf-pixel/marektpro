@@ -23,7 +23,7 @@ export async function POST(request: Request) {
   const fields = await parseFields(request);
   const cfg = idramConfig();
   const billNo = fields.EDP_BILL_NO ?? "";
-  const invoice = getInvoiceByBillNo(billNo);
+  const invoice = await getInvoiceByBillNo(billNo);
   if (!invoice) return plain("NO", 400);
   if (fields.EDP_REC_ACCOUNT && fields.EDP_REC_ACCOUNT !== cfg.recAccount) return plain("NO", 400);
   if (!fields.EDP_AMOUNT || !amountsMatch(fields.EDP_AMOUNT, invoice.amountAmd)) return plain("NO", 400);
