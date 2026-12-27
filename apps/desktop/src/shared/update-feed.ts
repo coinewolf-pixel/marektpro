@@ -16,4 +16,10 @@ export interface UpdateState {
   status: UpdateStatus;
   version: string | null;
   percent: number;
+  /** Версия установленной программы. */
+  current: string;
+  /** Причина, по которой последняя проверка не удалась (null = всё хорошо). */
+  error: string | null;
+  /** true после завершённой проверки без ошибок. */
+  checked: boolean;
 }

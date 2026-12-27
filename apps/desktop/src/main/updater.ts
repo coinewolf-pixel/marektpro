@@ -11,7 +11,7 @@ const FIRST_CHECK_DELAY_MS = 20_000;
  * установщик их не трогает. Нет интернета: проверка молча пропускается, касса работает как обычно.
  */
 export class AppUpdater {
-  private state: UpdateState = { status: "idle", version: null, percent: 0 };
+  private state: UpdateState = { status: "idle", version: null, percent: 0, current: app.getVersion(), error: null, checked: false };
   private timer: NodeJS.Timeout | null = null;
 
   constructor(private readonly getCloudUrl: () => string | undefined) {
@@ -20,10 +20,12 @@ export class AppUpdater {
     autoUpdater.allowPrerelease = false;
     autoUpdater.on("checking-for-update", () => this.set({ status: "checking" }));
     autoUpdater.on("update-available", (info) => this.set({ status: "downloading", version: info.version, percent: 0 }));
-    autoUpdater.on("update-not-available", () => this.set({ status: "idle", version: null, percent: 0 }));
+    autoUpdater.on("update-not-available", () => this.set({ status: "idle", version: null, percent: 0, error: null, checked: true }));
     autoUpdater.on("download-progress", (p) => this.set({ status: "downloading", percent: Math.round(p.percent) }));
     autoUpdater.on("update-downloaded", (info) => this.set({ status: "ready", version: info.version, percent: 100 }));
-    autoUpdater.on("error", () => this.set(this.state.status === "ready" ? {} : { status: "idle" }));
+    autoUpdater.on("error", (err) =>
+      this.set(this.state.status === "ready" ? {} : { status: "idle", error: String(err?.message ?? err).slice(0, 160) })
+    );
   }
 
   getState(): UpdateState {
@@ -43,11 +45,12 @@ export class AppUpdater {
 
   async check(): Promise<UpdateState> {
     if (!app.isPackaged || this.state.status === "downloading" || this.state.status === "ready") return this.state;
+    this.set({ error: null });
     try {
       autoUpdater.setFeedURL({ provider: "generic", url: updateFeedUrl(this.getCloudUrl()) });
       await autoUpdater.checkForUpdates();
-    } catch {
-      this.set({ status: "idle" });
+    } catch (err) {
+      this.set({ status: "idle", error: String((err as Error)?.message ?? err).slice(0, 160) });
     }
     return this.state;
   }
