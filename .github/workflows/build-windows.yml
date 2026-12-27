@@ -29,29 +29,18 @@ jobs:
         run: npm run build --workspace=@marketpro/desktop
 
       - name: Package Windows NSIS installer
-        run: npm run dist:win --workspace=@marketpro/desktop
+        run: npm run dist:win --workspace=@marketpro/desktop -- -c.extraMetadata.version=0.1.${{ github.run_number }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
-      - name: Copy installer to MarketPro-POS-Setup.exe
+      - name: Check release files
         shell: bash
         run: |
-          shopt -s nullglob
-          src=""
-          for file in apps/desktop/release/*.exe; do
-            base="$(basename "$file")"
-            if [ "$base" != "MarketPro-POS-Setup.exe" ]; then
-              src="$file"
-              break
-            fi
-          done
-          if [ -z "$src" ]; then
-            echo "No NSIS installer .exe found in apps/desktop/release"
-            ls -la apps/desktop/release || true
-            exit 1
-          fi
-          cp "$src" apps/desktop/release/MarketPro-POS-Setup.exe
           ls -la apps/desktop/release
+          for f in MarketPro-POS-Setup.exe MarketPro-POS-Setup.exe.blockmap latest.yml; do
+            test -f "apps/desktop/release/$f" || { echo "Missing $f"; exit 1; }
+          done
+          cat apps/desktop/release/latest.yml
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
@@ -70,10 +59,10 @@ jobs:
           else
             TAG="v0.1.0"
           fi
-          ASSET="apps/desktop/release/MarketPro-POS-Setup.exe"
+          ASSETS="apps/desktop/release/MarketPro-POS-Setup.exe apps/desktop/release/MarketPro-POS-Setup.exe.blockmap apps/desktop/release/latest.yml"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" --clobber
+            gh release upload "$TAG" $ASSETS --clobber
             gh release edit "$TAG" --latest
           else
-            gh release create "$TAG" "$ASSET" --title "MarketPro POS ${TAG}" --latest --generate-notes
+            gh release create "$TAG" $ASSETS --title "MarketPro POS ${TAG}" --latest --generate-notes
           fi

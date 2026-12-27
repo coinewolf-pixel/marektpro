@@ -1,3 +1,4 @@
+import type { AppUpdater } from "./updater.js";
 import { ipcMain, shell } from "electron";
 import { assertPermission, hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
@@ -42,7 +43,7 @@ function sessionPayload(runtime: DesktopRuntime) {
   };
 }
 
-export function registerIpc(runtime: DesktopRuntime): void {
+export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void {
   const { db } = runtime;
   currentUser = null;
   pendingLoginUserId = null;
@@ -77,6 +78,10 @@ export function registerIpc(runtime: DesktopRuntime): void {
     currentUser = null;
     return sessionPayload(runtime);
   });
+
+  ipcMain.handle("update:get", () => updater.getState());
+  ipcMain.handle("update:check", () => updater.check());
+  ipcMain.handle("update:install", () => updater.install());
 
   ipcMain.handle("app:openCloudPage", async (_event, page: string, cloudUrl?: string) => {
     await shell.openExternal(cloudPageUrl(page, cloudUrl));

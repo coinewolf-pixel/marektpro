@@ -33,6 +33,10 @@ export interface MarketProBridge {
     terminalId?: string;
   }): Promise<SessionState & { users: UserRecord[]; login?: DesktopLoginResult; needsChoice?: boolean }>;
   bindChoice(input: { branchId: string; terminalId?: string }): Promise<SessionState & { users: UserRecord[] }>;
+  getUpdateState(): Promise<import("./update-feed.js").UpdateState>;
+  checkUpdate(): Promise<import("./update-feed.js").UpdateState>;
+  installUpdate(): Promise<void>;
+  onUpdateState(listener: (state: import("./update-feed.js").UpdateState) => void): () => void;
   openCloudPage(page: "forgot" | "register", cloudUrl?: string): Promise<void>;
   listProducts(): Promise<ProductRecord[]>;
   searchProducts(query: string): Promise<ProductRecord[]>;
