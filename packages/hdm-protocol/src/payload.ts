@@ -123,7 +123,7 @@ export function buildCashProbePayloads(
   };
   const list: Array<{ label: string; build: (seq: number) => Record<string, unknown> }> = [
     { label: "top-dep", build: (s) => mk(s, { dep }) },
-    { label: "partial-as-cash", build: (s) => mk(s, { paidAmount: 0, partialAmount: 100 }) },
+    // partial-as-cash принят аппаратом, но печатается как «Փոխհատուցում», а не «Կանխիկ»: исключён из перебора
     { label: "x100", build: (s) => mk(s, { paidAmount: 10000 }) },
     { label: "str-100", build: (s) => mk(s, { paidAmount: "100" }) },
     { label: "str-100.00", build: (s) => mk(s, { paidAmount: "100.00" }) },
