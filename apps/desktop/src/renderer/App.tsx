@@ -486,7 +486,6 @@ export function App() {
             <div className="paygrid">
               <button className={payment === "cash" ? "tab active" : "tab"} onClick={() => setPayment("cash")}>{dt(locale, "pos.cash")}</button>
               <button className={payment === "card" ? "tab active" : "tab"} onClick={() => setPayment("card")}>{dt(locale, "pos.card")}</button>
-              <button className={payment === "idram" ? "tab active" : "tab"} onClick={() => setPayment("idram")}>{dt(locale, "pay.idram")}</button>
               <button className={payment === "mixed" ? "tab active" : "tab"} onClick={() => setPayment("mixed")}>{dt(locale, "pos.mixed")}</button>
             </div>
             {payment === "mixed" && (
