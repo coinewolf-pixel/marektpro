@@ -101,7 +101,7 @@ export async function executeFiscalSale(options: {
         dep: line.dep,
         qty: line.qty,
         price: line.unitPriceAmd,
-        productCode: line.sku,
+        productCode: (line.sku || line.productId || "").toString().trim().slice(0, 50) || line.adgCode,
         productName: line.nameHy,
         adgCode: line.adgCode,
         unit: line.unit,

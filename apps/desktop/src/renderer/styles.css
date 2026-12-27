@@ -265,3 +265,5 @@ table.data tr:hover td { background: rgba(47, 123, 255, .07); }
   .pos > .panel:last-child .numpad button { padding: 7px 4px; font-size: 18px; }
   .pos > .panel:last-child .total { font-size: 38px; }
 }
+
+.paygrid { grid-template-columns: repeat(3, 1fr); }

@@ -408,7 +408,7 @@ export class TcpHdmClient implements HdmClient {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
         const p = cmd.payload;
-        const lines = p.items.map((i) => `${i.qty}x${i.price}`).join(",");
+        const lines = p.items.map((i) => `${i.qty}x${i.price}/dep${i.dep}/adg${i.adgCode}/${i.unit}/code${i.productCode.length}/name${i.productName.length}`).join(",");
         tried.push(`v${variant}[cash=${p.paidAmount} card=${p.paidAmountCard ?? "-"} ext=${p.useExtPOS} items=${lines}]`);
         if (!/response code 188\b/.test(msg)) {
           throw new Error(`${msg} ${tried.join(" ")}`);
