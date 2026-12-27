@@ -95,6 +95,7 @@ export async function executeFiscalSale(options: {
     const printed = await hdm.printSale({
       paidAmount: cashAmd,
       paidAmountCard: cardAmd,
+      cashTendered: input.paymentMethod === "cash" ? input.tenderedAmd || input.cashAmd : undefined,
       partnerTin: input.partnerTin ?? null,
       items: items.map((line) => ({
         dep: line.dep,

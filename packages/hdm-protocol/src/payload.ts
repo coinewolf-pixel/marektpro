@@ -52,10 +52,13 @@ export interface BuildSalePayloadInput {
    * 0 = full (spec sample minus rrn/terminalId/PaymentSystem), 1 = omit zero partial/prepayment,
    * 2 = full + explicit null PaymentSystem/rrn/terminalId, 3 = both.
    */
-  wireVariant?: 0 | 1 | 2 | 3;
+  wireVariant?: 0 | 1 | 2 | 3 | 4 | 5;
+  /** Cash actually handed over by the customer (may exceed the bill); used by variant 4 only. */
+  cashTendered?: number;
 }
 
-export const SALE_WIRE_VARIANTS = [0, 1, 2, 3] as const;
+/** 4 = paidAmount is the tendered cash (device computes change); 5 = no paidAmountCard key when it is 0. */
+export const SALE_WIRE_VARIANTS = [0, 1, 2, 3, 4, 5] as const;
 
 export interface HdmSaleItemWire {
   dep: number;
@@ -73,7 +76,7 @@ export interface HdmSalePayload {
   seq: number;
   mode: typeof HDM_RECEIPT_MODE.ITEMIZED;
   paidAmount: number;
-  paidAmountCard: number;
+  paidAmountCard?: number;
   partialAmount?: number;
   prePaymentAmount?: number;
   useExtPOS: boolean;
@@ -149,17 +152,21 @@ export function buildSalePayload(
   const variant = input.wireVariant ?? 0;
   const partial = input.partialAmount ?? 0;
   const prepaid = input.prePaymentAmount ?? 0;
-  const compact = variant === 1 || variant === 3;
+  const compact = variant === 1 || variant === 3 || variant === 5;
   const withNulls = variant === 2 || variant === 3;
   const payload: HdmSalePayload = {
     seq: input.seq,
     mode: HDM_RECEIPT_MODE.ITEMIZED,
-    paidAmount: input.paidAmount,
+    paidAmount:
+      variant === 4 && input.paidAmountCard === 0 && (input.cashTendered ?? 0) > input.paidAmount
+        ? (input.cashTendered as number)
+        : input.paidAmount,
     paidAmountCard: input.paidAmountCard,
     useExtPOS: input.terminalConfig.useExtPOS,
     partnerTin: input.partnerTin ?? null,
     items,
   };
+  if (variant === 5 && input.paidAmountCard === 0) delete payload.paidAmountCard;
   if (!compact || partial > 0) payload.partialAmount = partial;
   if (!compact || prepaid > 0) payload.prePaymentAmount = prepaid;
   if (withNulls) {

@@ -37,3 +37,23 @@ describe("buildSalePayload wire variants", () => {
     expect(p.rrn).toBeNull();
   });
 });
+
+describe("buildSalePayload cash variants", () => {
+  const cash = {
+    seq: 1,
+    paidAmount: 200,
+    paidAmountCard: 0,
+    cashTendered: 500,
+    terminalConfig: { useExtPOS: false },
+    items: [{ dep: 1, qty: 2, price: 100, productCode: "A1", productName: "Cable", adgCode: "8544", unit: "pcs" }],
+  };
+  it("variant 4 sends tendered cash", () => {
+    expect(buildSalePayload({ ...cash, wireVariant: 4 }).payload.paidAmount).toBe(500);
+  });
+  it("variant 4 never touches card payments", () => {
+    expect(buildSalePayload({ ...cash, paidAmountCard: 200, paidAmount: 0, wireVariant: 4 }).payload.paidAmount).toBe(0);
+  });
+  it("variant 5 drops zero paidAmountCard", () => {
+    expect("paidAmountCard" in buildSalePayload({ ...cash, wireVariant: 5 }).payload).toBe(false);
+  });
+});
