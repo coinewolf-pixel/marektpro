@@ -822,7 +822,9 @@ function hdmTestMessage(locale: Locale, result: HdmTestResult): string {
   if (result.code === "simulation") return dt(locale, "hw.testSimulation");
   if (result.code === "empty_host") return dt(locale, "hw.testEmptyIp");
   if (result.code === "timeout") return dt(locale, "hw.testTimeout");
-  return dt(locale, "hw.testFail");
+  // причина показывается кассиру и в поддержке: код ошибки ՀԴՄ или сообщение сети (пароль и токены сюда не попадают)
+  const reason = result.detail.trim().slice(0, 160);
+  return reason ? `${dt(locale, "hw.testFail")} · ${reason}` : dt(locale, "hw.testFail");
 }
 
 function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings: DesktopSettings; onSaved: (s: DesktopSettings) => void }) {
