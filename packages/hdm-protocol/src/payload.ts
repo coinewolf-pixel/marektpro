@@ -52,7 +52,7 @@ export interface BuildSalePayloadInput {
    * 0 = full (spec sample minus rrn/terminalId/PaymentSystem), 1 = omit zero partial/prepayment,
    * 2 = full + explicit null PaymentSystem/rrn/terminalId, 3 = both.
    */
-  wireVariant?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+  wireVariant?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
   /** Cash actually handed over by the customer (may exceed the bill); used by variant 4 only. */
   cashTendered?: number;
 }
@@ -68,7 +68,11 @@ export interface BuildSalePayloadInput {
  * official manual samples; the caller serializes them with `toDecimalJson`.
  */
 /** 9 = variant 6 + explicit null PaymentSystem/rrn/terminalId; 10 = the same with decimal-point numbers. */
-export const SALE_WIRE_VARIANTS = [0, 7, 6, 8, 9, 10, 1, 2, 3, 4, 5] as const;
+/**
+ * 11/12 = cash-only receipt with useExtPOS=true and rrn/terminalId present (empty / zero-filled).
+ * The manual lists them next to useExtPOS=true; with a zero cashless amount they carry no payment data.
+ */
+export const SALE_WIRE_VARIANTS = [0, 7, 6, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5] as const;
 
 const DECIMAL_KEYS = new Set(["paidAmount", "paidAmountCard", "partialAmount", "prePaymentAmount", "price", "qty"]);
 
@@ -170,7 +174,7 @@ export function buildSalePayload(
   });
 
   const rawVariant = input.wireVariant ?? 0;
-  const variant = rawVariant === 7 ? 0 : rawVariant === 8 || rawVariant === 9 || rawVariant === 10 ? 6 : rawVariant;
+  const variant = rawVariant === 7 ? 0 : rawVariant >= 8 && rawVariant <= 12 ? 6 : rawVariant;
   const partial = input.partialAmount ?? 0;
   const prepaid = input.prePaymentAmount ?? 0;
   const compact = variant === 1 || variant === 3 || variant === 5;
@@ -190,6 +194,13 @@ export function buildSalePayload(
   if (variant === 5 && input.paidAmountCard === 0) delete payload.paidAmountCard;
   if (!compact || partial > 0) payload.partialAmount = partial;
   if (!compact || prepaid > 0) payload.prePaymentAmount = prepaid;
+  if (rawVariant === 11) {
+    payload.rrn = "";
+    payload.terminalId = "";
+  } else if (rawVariant === 12) {
+    payload.rrn = "000000000000";
+    payload.terminalId = "00000000";
+  }
   if (withNulls) {
     payload.PaymentSystem = null;
     payload.rrn = null;
