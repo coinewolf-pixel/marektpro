@@ -29,6 +29,7 @@ export interface DesktopRuntime {
   spyStart: () => Promise<{ running: boolean; port: number }>;
   spyStop: () => void;
   diagSimpleCash: () => Promise<string>;
+  diagCashMatrix: () => Promise<string>;
   spyState: () => { running: boolean; entries: Array<{ at: string; dir: string; op: number; code?: number; json: string }> };
 }
 
@@ -174,6 +175,7 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     },
     spyStop: () => spy.stop(),
     diagSimpleCash: async (): Promise<string> => sharedClient().diagnosticSimpleCash(1, 1),
+    diagCashMatrix: async (): Promise<string> => sharedClient().diagnosticCashMatrix(1, "8544", "հատ"),
     spyState: () => ({ running: spy.running, entries: spy.list().slice(-40) }),
   };
 }
