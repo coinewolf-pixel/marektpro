@@ -12,6 +12,6 @@ describe("desktop update feed", () => {
   });
   it("prefers an explicit base url and is off when nothing is configured", () => {
     expect(updateUpstreamUrl("latest.yml", { WINDOWS_UPDATE_BASE_URL: "https://x.test/u/" })).toBe("https://x.test/u/latest.yml");
-    expect(updateUpstreamUrl("latest.yml", {})).toBeNull();
+    expect(updateUpstreamUrl("latest.yml", {})).toBe("https://github.com/coinewolf-pixel/marektpro/releases/latest/download/latest.yml");
   });
 });
