@@ -52,13 +52,18 @@ export interface BuildSalePayloadInput {
    * 0 = full (spec sample minus rrn/terminalId/PaymentSystem), 1 = omit zero partial/prepayment,
    * 2 = full + explicit null PaymentSystem/rrn/terminalId, 3 = both.
    */
-  wireVariant?: 0 | 1 | 2 | 3 | 4 | 5;
+  wireVariant?: 0 | 1 | 2 | 3 | 4 | 5 | 6;
   /** Cash actually handed over by the customer (may exceed the bill); used by variant 4 only. */
   cashTendered?: number;
 }
 
 /** 4 = paidAmount is the tendered cash (device computes change); 5 = no paidAmountCard key when it is 0. */
-export const SALE_WIRE_VARIANTS = [0, 1, 2, 3, 4, 5] as const;
+/**
+ * 6 = cash-only receipt with useExtPOS=true. The official SRC manual shows cash-only samples with
+ * useExtPOS=true; for a receipt without any cashless amount the flag carries no payment meaning,
+ * but a device whose internal card program is enabled may reject the receipt (188) otherwise.
+ */
+export const SALE_WIRE_VARIANTS = [0, 6, 1, 2, 3, 4, 5] as const;
 
 export interface HdmSaleItemWire {
   dep: number;
@@ -162,7 +167,7 @@ export function buildSalePayload(
         ? (input.cashTendered as number)
         : input.paidAmount,
     paidAmountCard: input.paidAmountCard,
-    useExtPOS: input.terminalConfig.useExtPOS,
+    useExtPOS: variant === 6 && input.paidAmountCard === 0 ? true : input.terminalConfig.useExtPOS,
     partnerTin: input.partnerTin ?? null,
     items,
   };
