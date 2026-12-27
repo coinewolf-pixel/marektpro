@@ -376,7 +376,7 @@ export class TcpHdmClient implements HdmClient {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           log.push(`${labels[i]}: ${msg.replace(/^ՀԴՄ response /, "")}`);
-          if (!/response code 188\b/.test(msg) && !/code 188\b/.test(msg)) return log.join(" | ");
+          if (!/response code \d+/.test(msg)) return log.join(" | ");
         }
       }
       return log.join(" | ");
