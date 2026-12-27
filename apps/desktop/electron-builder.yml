@@ -24,7 +24,11 @@ win:
     - target: nsis
       arch:
         - x64
+publish:
+  - provider: generic
+    url: https://marketpro.am/api/desktop/updates
 nsis:
+  artifactName: MarketPro-POS-Setup.exe
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true

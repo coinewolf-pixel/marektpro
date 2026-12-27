@@ -16,6 +16,14 @@ const bridge: MarketProBridge = {
   unbindAccount: () => ipcRenderer.invoke("session:unbind"),
   activateAccount: (input) => ipcRenderer.invoke("session:activate", input),
   bindChoice: (input) => ipcRenderer.invoke("session:bindChoice", input),
+  getUpdateState: () => ipcRenderer.invoke("update:get"),
+  checkUpdate: () => ipcRenderer.invoke("update:check"),
+  installUpdate: () => ipcRenderer.invoke("update:install"),
+  onUpdateState: (listener) => {
+    const handler = (_event: unknown, state: Parameters<typeof listener>[0]) => listener(state);
+    ipcRenderer.on("update:state", handler);
+    return () => ipcRenderer.removeListener("update:state", handler);
+  },
   openCloudPage: (page, cloudUrl) => ipcRenderer.invoke("app:openCloudPage", page, cloudUrl),
   listProducts: () => ipcRenderer.invoke("products:list"),
   searchProducts: (query) => ipcRenderer.invoke("products:search", query),

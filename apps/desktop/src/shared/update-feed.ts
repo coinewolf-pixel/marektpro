@@ -1,0 +1,19 @@
+import { cloudPageUrl } from "./cloud-url.js";
+
+/**
+ * Адрес ленты обновлений: сервер MarketPro отдаёт latest.yml и установщик с GitHub Releases.
+ * Берётся из настроек облака кассы; допускается только https (или localhost для разработки).
+ */
+export function updateFeedUrl(cloudUrl?: string): string {
+  const base = cloudPageUrl("register", cloudUrl);
+  const url = new URL(base);
+  return `${url.origin}/api/desktop/updates`;
+}
+
+export type UpdateStatus = "idle" | "checking" | "downloading" | "ready" | "error";
+
+export interface UpdateState {
+  status: UpdateStatus;
+  version: string | null;
+  percent: number;
+}

@@ -144,3 +144,6 @@ table.data th, table.data td { border-bottom: 1px solid var(--line); padding: 8p
 }
 .hdm-test-badge.ok { background: #143d2c; color: #3dd68c; }
 .hdm-test-badge.fail { background: #4a2222; color: #ff8a7a; }
+
+.update-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: #14532d; color: #ecfdf5; font-size: 14px; }
+.update-actions { display: flex; gap: 8px; }

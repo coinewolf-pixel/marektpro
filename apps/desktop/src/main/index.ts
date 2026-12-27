@@ -7,6 +7,7 @@ import { app, BrowserWindow } from "electron";
 import path from "node:path";
 import { createRuntime } from "./runtime.js";
 import { registerIpc } from "./ipc.js";
+import { AppUpdater } from "./updater.js";
 
 export const DESKTOP_APP_NAME = "MarketPro POS";
 export const SYNC_INTERVAL_MS = 15_000;
@@ -33,8 +34,10 @@ function createWindow(): void {
 
 void app.whenReady().then(async () => {
   const runtime = await createRuntime();
-  registerIpc(runtime);
+  const updater = new AppUpdater(() => runtime.db.getSettings().cloudUrl);
+  registerIpc(runtime, updater);
   createWindow();
+  updater.start();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {

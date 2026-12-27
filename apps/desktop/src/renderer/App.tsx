@@ -1,3 +1,4 @@
+import { UpdateBanner } from "./UpdateBanner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AMD_BANKNOTES,
@@ -335,6 +336,7 @@ export function App() {
 
   return (
     <div className="app">
+      <UpdateBanner locale={locale} />
       <header className="topbar">
         <div className="brand">
           {dt(locale, "app.title")}
