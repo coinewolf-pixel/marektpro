@@ -327,6 +327,8 @@ export class TcpHdmClient implements HdmClient {
     // Аппараты по-разному разбирают необязательные поля. Код 188 = отказ до печати,
     // поэтому безопасно повторить с другим форматом запроса.
     for (const variant of SALE_WIRE_VARIANTS) {
+      // вариант 4 имеет смысл только если клиент дал больше суммы чека
+      if (variant === 4 && !((input.cashTendered ?? 0) > input.paidAmount && input.paidAmountCard === 0)) continue;
       await this.ensureSession();
       const cmd = buildSalePayload({
         ...input,
@@ -341,14 +343,15 @@ export class TcpHdmClient implements HdmClient {
         throw new Error("useExtPOS must come from terminal config");
       }
       try {
-        const response = await this.exchange(cmd.op, cmd.payload);
+        // оплата картой ждёт, пока покупатель приложит карту: нужен длинный таймаут
+        const response = await this.exchange(cmd.op, cmd.payload, (cmd.payload.paidAmountCard ?? 0) > 0 ? 120000 : undefined);
         return this.toFiscal(response);
       } catch (err) {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
         const p = cmd.payload;
         const lines = p.items.map((i) => `${i.qty}x${i.price}`).join(",");
-        tried.push(`v${variant}[cash=${p.paidAmount} card=${p.paidAmountCard} ext=${p.useExtPOS} items=${lines}]`);
+        tried.push(`v${variant}[cash=${p.paidAmount} card=${p.paidAmountCard ?? "-"} ext=${p.useExtPOS} items=${lines}]`);
         if (!/response code 188\b/.test(msg)) {
           throw new Error(`${msg} ${tried.join(" ")}`);
         }
@@ -450,12 +453,12 @@ export class TcpHdmClient implements HdmClient {
     return assertConfirmedFiscalResponse(response);
   }
 
-  private async exchange(op: number, payload: unknown): Promise<Record<string, unknown>> {
+  private async exchange(op: number, payload: unknown, timeoutOverrideMs?: number): Promise<Record<string, unknown>> {
     // Печать чека/отчёта аппарат делает дольше обычных запросов: короткий таймаут давал
     // "TCP timeout" при уже напечатанном чеке (риск дубля при повторе).
     const base = this.config.timeoutMs ?? 8000;
     const printOps: number[] = [HDM_OP.SALE_RECEIPT, HDM_OP.RETURN_RECEIPT, HDM_OP.REPORT, HDM_OP.CASH_IN_OUT];
-    const timeoutMs = printOps.includes(op) ? Math.max(base, 45000) : base;
+    const timeoutMs = timeoutOverrideMs ?? (printOps.includes(op) ? Math.max(base, 45000) : base);
     const { socket, reader } = await this.ensureSocket(timeoutMs);
     try {
       const key = usesPasswordKey(op) ? derivePasswordKey(this.config.password) : this.requireSessionKey();
