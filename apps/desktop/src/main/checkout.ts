@@ -32,6 +32,7 @@ export function hdmConfigFromSettings(settings: DesktopSettings, timeoutMs?: num
     cashierId: settings.hdmCashier,
     cashierPin: settings.hdmPin,
     terminalConfig: { useExtPOS: settings.useExtPOS },
+    cashViaPartial: Boolean(settings.cashViaPartial),
     timeoutMs,
   };
 }

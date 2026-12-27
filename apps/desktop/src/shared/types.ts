@@ -123,6 +123,8 @@ export interface DesktopSettings {
   hdmPin: string;
   hdmCrn: string;
   useExtPOS: boolean;
+  /** Наличные уходят в поле «частичная оплата» (для аппаратов, отклоняющих paidAmount кодом 188). По умолчанию выкл. */
+  cashViaPartial: boolean;
   scalesComPort: string;
   scalesBaudRate: number;
   scalesSimulation: boolean;

@@ -43,6 +43,7 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   hdmPin: "3233",
   hdmCrn: "",
   useExtPOS: false,
+  cashViaPartial: false,
   scalesComPort: "COM3",
   scalesBaudRate: 9600,
   scalesSimulation: false,
