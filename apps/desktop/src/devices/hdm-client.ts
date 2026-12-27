@@ -21,7 +21,7 @@ import {
  * - Encryption: 3DES/ECB/PKCS7 (HDM_CIPHER = 'des-ede3-ecb', NEVER AES)
  * - Magic header: D5 80 D4 B4 D5 84
  * - Op 4 = sale, Op 6 = print return, Op 9 = X/Z report, Op 10 = read-only lookup, Op 11 = cash in/out
- * - Op 13 = connection test / date-time ping (project HDM_OP.DATE_TIME)
+ * - Op 12 = connection test / date-time ping (project HDM_OP.DATE_TIME)
  * - useExtPOS comes strictly from HdmConnectionConfig.terminalConfig
  */
 export interface HdmConnectionConfig {

@@ -824,6 +824,12 @@ function hdmTestMessage(locale: Locale, result: HdmTestResult): string {
   if (result.code === "timeout") return dt(locale, "hw.testTimeout");
   // причина показывается кассиру и в поддержке: код ошибки ՀԴՄ или сообщение сети (пароль и токены сюда не попадают)
   const reason = result.detail.trim().slice(0, 160);
+  const codeMatch = /response code (\d+)/.exec(reason);
+  if (codeMatch) {
+    const key = `hdm.err.${codeMatch[1]}` as Parameters<typeof dt>[1];
+    const known = dt(locale, key);
+    if (known) return `${dt(locale, "hw.testFail")} · ${codeMatch[1]}. ${known}`;
+  }
   return reason ? `${dt(locale, "hw.testFail")} · ${reason}` : dt(locale, "hw.testFail");
 }
 
