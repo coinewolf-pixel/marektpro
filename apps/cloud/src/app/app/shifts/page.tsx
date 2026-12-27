@@ -2,7 +2,8 @@
 
 import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { useEffect, useState } from "react";
-import { hasPermission, type Role } from "@marketpro/shared";
+import { formatAmdAmount } from "@marketpro/shared";
+import { formatDateTime } from "@/lib/format";
 import { useLocale } from "@/components/LocaleProvider";
 import { BranchFilter, readStoredBranch } from "@/components/BranchFilter";
 import { TillFilter, readStoredTill, tillQuery } from "@/components/TillFilter";
@@ -18,13 +19,10 @@ interface Shift {
 
 export default function ShiftsPage() {
   const { t } = useLocale();
-  const [role, setRole] = useState<Role>("cashier");
   const [shifts, setShifts] = useState<Shift[]>([]);
-  const [current, setCurrent] = useState<Shift | null>(null);
-  const [cash, setCash] = useState(0);
+  const [loaded, setLoaded] = useState(false);
   const [branchId, setBranchId] = useState("all");
   const [terminalId, setTerminalId] = useState("all");
-  const admin = hasPermission(role, "shift_admin");
 
   useEffect(() => {
     setBranchId(readStoredBranch());
@@ -32,11 +30,9 @@ export default function ShiftsPage() {
   }, []);
 
   async function load() {
-    const me = (await fetch("/api/auth/me").then((r) => r.json())) as { user: { role: Role } };
-    setRole(me.user.role);
-    const data = (await fetch(`/api/shifts${tillQuery(branchId, terminalId)}`).then((r) => r.json())) as { shifts: Shift[]; current: Shift | null };
+    const data = (await fetch(`/api/shifts${tillQuery(branchId, terminalId)}`).then((r) => r.json())) as { shifts: Shift[] };
     setShifts(data.shifts);
-    setCurrent(data.current);
+    setLoaded(true);
   }
 
   useEffect(() => {
@@ -44,72 +40,52 @@ export default function ShiftsPage() {
   }, [branchId, terminalId]);
   useAutoRefresh(load);
 
-  async function post(body: Record<string, unknown>) {
-    await fetch("/api/shifts", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...body, branchId, terminalId: terminalId === "all" ? undefined : terminalId }),
-    });
-    await load();
-  }
+  const money = (n: number | null) => (n == null ? "—" : `${formatAmdAmount(n)} ${t("common.amd")}`);
 
   return (
-    <div>
-      <h1 style={{ fontSize: 32 }}>{t("app.shifts")}</h1>
-      <BranchFilter value={branchId} onChange={setBranchId} />
-      <TillFilter value={terminalId} branchId={branchId} onChange={setTerminalId} />
-      <div className="card">
-        <p>{current ? t("dash.shiftOpen") : t("dash.shiftClosed")}</p>
-        {!current ? (
-          <button className="btn btn-primary" type="button" onClick={() => void post({ action: "open", openingCashAmd: cash })}>
-            {t("shifts.open")}
-          </button>
-        ) : null}
-        {admin && current ? (
-          <div className="grid-2">
-            <label className="field">
-              {t("shifts.actual")}
-              <input type="number" value={cash} onChange={(e: any) => setCash(Number((e.target as HTMLInputElement).value))} />
-            </label>
-            <div className="paygrid">
-              <button type="button" onClick={() => void post({ action: "cash", isCashIn: true, amountAmd: cash })}>
-                {t("shifts.cashIn")}
-              </button>
-              <button type="button" onClick={() => void post({ action: "cash", isCashIn: false, amountAmd: cash })}>
-                {t("shifts.cashOut")}
-              </button>
-              <button type="button" onClick={() => void post({ action: "close", closingCashAmd: cash })}>
-                {t("shifts.close")}
-              </button>
-            </div>
-          </div>
-        ) : null}
-        {admin ? (
-          <p className="muted">
-            {t("shifts.x")} / {t("shifts.z")}
-          </p>
-        ) : null}
+    <div className="page">
+      <div className="page-head">
+        <h1>{t("app.shifts")}</h1>
+        <div className="filters">
+          <BranchFilter value={branchId} onChange={setBranchId} />
+          <TillFilter value={terminalId} branchId={branchId} onChange={setTerminalId} />
+        </div>
       </div>
-      <table className="table" style={{ marginTop: 16 }}>
-        <thead>
-          <tr>
-            <th>{t("shifts.open")}</th>
-            <th>{t("shifts.expected")}</th>
-            <th>{t("shifts.actual")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shifts.map((s) => (
-            <tr key={s.id}>
-              <td>
-                {s.openedAt.slice(0, 19)} → {s.closedAt?.slice(0, 19) ?? "…"}
-              </td>
-              <td>{s.expectedCashAmd ?? "—"}</td>
-              <td>{s.closingCashAmd ?? "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <p className="hint">{t("shifts.note")}</p>
+      {loaded && shifts.length === 0 ? <div className="card empty">{t("shifts.empty")}</div> : null}
+      {shifts.length > 0 ? (
+        <div className="table-wrap">
+          <table className="table stack">
+            <thead>
+              <tr>
+                <th>{t("shifts.period")}</th>
+                <th className="num">{t("shifts.opening")}</th>
+                <th className="num">{t("shifts.expected")}</th>
+                <th className="num">{t("shifts.actual")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shifts.map((s) => (
+                <tr key={s.id}>
+                  <td data-label={t("shifts.period")}>
+                    {formatDateTime(s.openedAt)} →{" "}
+                    {s.closedAt ? formatDateTime(s.closedAt) : <span className="tag ok">{t("shifts.now")}</span>}
+                  </td>
+                  <td data-label={t("shifts.opening")} className="num">
+                    {money(s.openingCashAmd)}
+                  </td>
+                  <td data-label={t("shifts.expected")} className="num">
+                    {money(s.expectedCashAmd)}
+                  </td>
+                  <td data-label={t("shifts.actual")} className="num">
+                    {money(s.closingCashAmd)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
     </div>
   );
 }

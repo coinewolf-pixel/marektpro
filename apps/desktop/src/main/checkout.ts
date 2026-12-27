@@ -77,6 +77,7 @@ export async function executeFiscalSale(options: {
   input: CheckoutInput;
   hdm?: HdmClient;
   timeoutMs?: number;
+  idempotencyKey?: string;
 }): Promise<CheckoutResult> {
   const { db, cashierId, input } = options;
   const settings = db.getSettings();
@@ -127,6 +128,7 @@ export async function executeFiscalSale(options: {
     cardAmd,
     useExtPOS: settings.useExtPOS,
     fiscal,
+    idempotencyKey: options.idempotencyKey,
   });
 
   const tenderedAmd = input.tenderedAmd || cashAmd;

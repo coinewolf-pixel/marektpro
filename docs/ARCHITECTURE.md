@@ -85,3 +85,30 @@ Bundled directly into both desktop SQLite seed and cloud database so offline cla
 | **Thermal Printer** | `src/devices/thermal-printer.ts` | ESC/POS over USB or LAN TCP (`:9100`) | Non-fiscal slips, shift summaries, shelf price tags |
 | **ՀԴՄ Fiscal Printer** | `src/devices/hdm-client.ts` | Local LAN TCP, `3DES/ECB/PKCS7`, Ops `4/6/9/10/11` | Armenia 2027 itemized fiscal receipts, returns, X/Z reports |
 | **Bank POS Terminal** | `HdmTerminalConfig.useExtPOS` | Built-in ՀԴՄ (`useExtPOS: false`) or External Bank POS (`useExtPOS: true`) | Cashless card payments per terminal configuration |
+
+---
+
+## Касса в браузере (без установки .exe)
+
+Браузер не может открыть TCP-соединение с ՀԴՄ в локальной сети магазина, поэтому чек всегда печатает MarketPro POS (.exe):
+
+```text
+Телефон / планшет / ПК (marketpro.am/app/pos)
+      │ POST /api/pos {action:"sale", idempotencyKey}
+      ▼
+Облако: apps/cloud/src/lib/print-bridge.ts (очередь в памяти, секунды жизни)
+      │ ответ на открытый запрос POST /api/bridge/next
+      ▼
+MarketPro POS: apps/desktop/src/main/bridge-worker.ts → executeFiscalSale() → ՀԴՄ
+      │ POST /api/bridge/result          │ продажа в SQLite + outbox → /api/sync/push
+      ▼                                  ▼
+Браузер: GET /api/pos/job?id=…     Чек в кабинете
+```
+
+- Облако **не создаёт чеков само**: ни продажи, ни возврата, ни смены без ответа настоящего ՀԴՄ.
+- Компьютер не забрал задание за 20 секунд: статус `expired`, печати точно не было, продажу можно повторить.
+- Задание забрано, но ответа нет: статус `unknown`, кассир сначала проверяет ՀԴՄ и чеки.
+- Один `idempotencyKey` печатается один раз: повтор возвращает уже напечатанный чек.
+- Цены берутся из каталога сервера, коды ԱՏԳ и отделы из каталога кассы.
+- Возврат и закрытие смены (Z-отчёт) делаются только в MarketPro POS.
+- Очередь живёт в памяти одного процесса. Если облако будет работать в нескольких экземплярах, её нужно перенести в общее хранилище.

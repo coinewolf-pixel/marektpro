@@ -71,8 +71,8 @@ export default function BillingPage() {
   const activeSeats = (data.terminals ?? []).filter((row) => row.deviceId).length;
 
   return (
-    <div>
-      <h1 style={{ fontSize: 32 }}>{t("app.billing")}</h1>
+    <div className="page">
+      <h1>{t("app.billing")}</h1>
       <div className={`banner ${status === "expired" || status === "grace" ? "warn" : ""}`}>
         {statusLabel} · {data.subscription?.planId === "pro" ? t("billing.planPro") : data.subscription?.planId === "network" ? t("billing.planNetwork") : t("billing.planStart")} · {t("billing.until")}{" "}
         {(data.subscription?.currentPeriodEnd ?? data.subscription?.trialEndsAt ?? "").slice(0, 10)}
@@ -86,7 +86,7 @@ export default function BillingPage() {
         {t("billing.seats")}: {activeSeats} / {seatLimit}
       </p>
       <PaymentLogos />
-      <div className="card billing-help" style={{ marginTop: 16 }}>
+      <div className="card billing-help">
         <h3>{t("billing.helpTitle")}</h3>
         <p>{t("billing.helpBody")}</p>
         <p>
@@ -94,7 +94,7 @@ export default function BillingPage() {
         </p>
         <TelegramButton label={t("contacts.writeTelegram")} />
       </div>
-      <div className="grid-3" style={{ marginTop: 16 }}>
+      <div className="grid-3">
         {(["start", "pro", "network"] as const).map((planId) => (
           <article className="price" key={planId}>
             <div>{planId === "start" ? t("pricing.start") : planId === "pro" ? t("pricing.pro") : t("pricing.network")}</div>
@@ -124,7 +124,7 @@ export default function BillingPage() {
         </form>
       ) : null}
       {invoice ? (
-        <div className="card" style={{ marginTop: 16 }}>
+        <div className="card">
           <h3>{t("billing.invoice")}</h3>
           <p>
             {company} · {t("contacts.tin")} {LEGAL.tin}
@@ -141,7 +141,7 @@ export default function BillingPage() {
           </p>
         </div>
       ) : null}
-      <div className="card" style={{ marginTop: 16 }}>
+      <div className="card">
         <h3>{t("settings.terminals")}</h3>
         <table className="table">
           <thead>
@@ -170,7 +170,7 @@ export default function BillingPage() {
           </tbody>
         </table>
       </div>
-      <table className="table" style={{ marginTop: 16 }}>
+      <table className="table">
         <thead>
           <tr>
             <th>№</th>

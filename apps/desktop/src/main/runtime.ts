@@ -11,6 +11,7 @@ import { EscPosThermalPrinter } from "../devices/thermal-printer.js";
 import { openDatabase, type MarketProDb } from "./db.js";
 import { assertFiscalLines, hdmConfigFromSettings } from "./checkout.js";
 import { SyncWorker } from "./sync-worker.js";
+import { BridgeWorker } from "./bridge-worker.js";
 import type { HardwareStatus, HdmDiscoverHit, HdmTestResult, LocalNetworkInfo } from "../shared/types.js";
 
 export { assertFiscalLines, hdmConfigFromSettings };
@@ -18,6 +19,7 @@ export { assertFiscalLines, hdmConfigFromSettings };
 export interface DesktopRuntime {
   db: MarketProDb;
   sync: SyncWorker;
+  bridge: BridgeWorker;
   scales: SerialScales;
   printer: EscPosThermalPrinter;
   getHdm: () => HdmClient;
@@ -31,6 +33,14 @@ export interface DesktopRuntime {
   diagSimpleCash: () => Promise<string>;
   diagCashMatrix: () => Promise<string>;
   spyState: () => { running: boolean; entries: Array<{ at: string; dir: string; op: number; code?: number; json: string }> };
+}
+
+function appVersion(): string {
+  try {
+    return app.getVersion();
+  } catch {
+    return "";
+  }
 }
 
 export function resolveClassifiersDir(): string {
@@ -146,10 +156,14 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
 
   await scales.connect();
   sync.start();
+  // Кассы в браузере печатают чеки через этот компьютер
+  const bridge = new BridgeWorker({ db, getHdm, version: appVersion(), afterSale: () => void sync.syncNow() });
+  bridge.start();
 
   return {
     db,
     sync,
+    bridge,
     get scales() {
       return scales;
     },

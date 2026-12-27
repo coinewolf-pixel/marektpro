@@ -41,8 +41,11 @@ export function BranchFilter({
       });
   }, [allowAll, onChange, value]);
 
+  // один вариант: выбирать нечего
+  if (branches.length < 2) return null;
+
   return (
-    <label className="field" style={{ maxWidth: 420, marginBottom: 16 }}>
+    <label className="field filter">
       {t("branch.label")}
       <select
         value={value}
@@ -55,7 +58,7 @@ export function BranchFilter({
         {allowAll ? <option value="all">{t("branch.all")}</option> : null}
         {branches.map((branch) => (
           <option key={branch.id} value={branch.id}>
-            {branch.publicId} · {branch.name} · {branch.address}
+            {branch.name} · {branch.publicId}
           </option>
         ))}
       </select>

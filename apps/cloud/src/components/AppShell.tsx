@@ -4,22 +4,27 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
+import { Icon, type IconName } from "./Icon";
 import { LanguageSwitcher, useLocale } from "./LocaleProvider";
-import { TelegramButton, TelegramIcon } from "./TelegramButton";
 import { telegramUrl } from "@/lib/legal-config";
 import type { CloudI18nKey } from "@/lib/i18n";
 
-const LINKS: Array<{ href: string; key: CloudI18nKey; perm?: "pos" | "stock" | "shift_admin" | "staff" | "billing"; owner?: boolean }> = [
-  { href: "/app", key: "app.dashboard" },
-  { href: "/app/pos", key: "app.pos", perm: "pos" },
-  { href: "/app/products", key: "app.products", perm: "stock" },
-  { href: "/app/stock", key: "app.stock", perm: "stock" },
-  { href: "/app/receipts", key: "app.receipts" },
-  { href: "/app/shifts", key: "app.shifts" },
-  { href: "/app/staff", key: "app.staff", perm: "staff" },
-  { href: "/app/settings", key: "app.settings", perm: "shift_admin" },
-  { href: "/app/billing", key: "app.billing", perm: "billing" },
+type NavLink = { href: string; key: CloudI18nKey; icon: IconName; perm?: "pos" | "stock" | "shift_admin" | "staff" | "billing" };
+
+const LINKS: NavLink[] = [
+  { href: "/app", key: "app.dashboard", icon: "dashboard" },
+  { href: "/app/pos", key: "app.pos", icon: "pos", perm: "pos" },
+  { href: "/app/products", key: "app.products", icon: "products", perm: "stock" },
+  { href: "/app/stock", key: "app.stock", icon: "stock", perm: "stock" },
+  { href: "/app/receipts", key: "app.receipts", icon: "receipts" },
+  { href: "/app/shifts", key: "app.shifts", icon: "shifts" },
+  { href: "/app/staff", key: "app.staff", icon: "staff", perm: "staff" },
+  { href: "/app/settings", key: "app.settings", icon: "settings", perm: "shift_admin" },
+  { href: "/app/billing", key: "app.billing", icon: "billing", perm: "billing" },
 ];
+
+/** Разделы, которые на телефоне всегда под рукой; остальные в «Ещё». */
+const MOBILE_TABS = 4;
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { t } = useLocale();
@@ -27,6 +32,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [role, setRole] = useState<Role | null>(null);
   const [name, setName] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     void fetch("/api/auth/me").then(async (res) => {
@@ -40,49 +46,77 @@ export function AppShell({ children }: { children: ReactNode }) {
     });
   }, [router]);
 
+  useEffect(() => setMenuOpen(false), [pathname]);
+
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
   }
 
+  const links = LINKS.filter((link) => role && (!link.perm || hasPermission(role, link.perm)));
+  const tabs = links.slice(0, MOBILE_TABS);
+  const rest = links.slice(MOBILE_TABS);
+  const item = (link: NavLink) => (
+    <Link
+      key={link.href}
+      href={link.href}
+      className={pathname === link.href ? "active" : ""}
+      aria-current={pathname === link.href ? "page" : undefined}
+    >
+      <Icon name={link.icon} />
+      <span>{t(link.key)}</span>
+    </Link>
+  );
+  const support = (
+    <a href={telegramUrl()} target="_blank" rel="noopener noreferrer">
+      <Icon name="support" />
+      <span>{t("app.support")}</span>
+    </a>
+  );
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand" style={{ marginBottom: 18 }}>
+        <div className="brand">
           <span className="brand-mark">MP</span>
-          MarketPro
+          <span>MarketPro</span>
         </div>
-        {LINKS.filter((link) => {
-          if (!role) return false;
-          if (link.owner && role !== "owner") return false;
-          if (link.perm && !hasPermission(role, link.perm as "pos" | "stock" | "shift_admin" | "staff" | "billing")) return false;
-          return true;
-        }).map((link) => (
-          <Link key={link.href} href={link.href} className={pathname === link.href ? "active" : ""}>
-            {t(link.key)}
-          </Link>
-        ))}
-        <a className="sidebar-support" href={telegramUrl()} target="_blank" rel="noopener noreferrer">
-          <TelegramIcon size={16} />
-          {t("app.support")}
-        </a>
+        <nav>{links.map(item)}</nav>
+        <div className="sidebar-foot">{support}</div>
       </aside>
       <div className="app-frame">
-        <div className="app-top wrap" style={{ width: "auto", padding: "0 22px" }}>
-          <div>{name}</div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-            <LanguageSwitcher />
-            <button className="btn btn-ghost" type="button" onClick={() => void logout()}>
-              {t("auth.logout")}
-            </button>
+        <header className="app-top">
+          <div className="brand only-mobile">
+            <span className="brand-mark">MP</span>
           </div>
-        </div>
-        <div className="app-main">{children}</div>
-        <footer className="app-footer">
-          <span>{t("app.support")}</span>
-          <TelegramButton label={t("contacts.writeTelegram")} className="btn btn-telegram btn-telegram-compact" />
-        </footer>
+          <div className="app-user">{name}</div>
+          <LanguageSwitcher />
+          <button className="icon-btn" type="button" aria-label={t("auth.logout")} title={t("auth.logout")} onClick={() => void logout()}>
+            <Icon name="logout" />
+          </button>
+        </header>
+        <main className="app-main">{children}</main>
       </div>
+      {menuOpen ? (
+        <div className="sheet-back" onClick={() => setMenuOpen(false)}>
+          <nav className="sheet-menu">
+            {rest.map(item)}
+            {support}
+          </nav>
+        </div>
+      ) : null}
+      <nav className="tabbar">
+        {tabs.map(item)}
+        <button
+          type="button"
+          className={menuOpen || rest.some((l) => l.href === pathname) ? "active" : ""}
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen(!menuOpen)}
+        >
+          <Icon name="more" />
+          <span>{t("app.more")}</span>
+        </button>
+      </nav>
     </div>
   );
 }

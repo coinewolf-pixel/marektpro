@@ -81,4 +81,13 @@ describe("till events become receipts, stock and shifts the owner sees on the we
     expect((await listProducts(a.storeId, "all")).find((p) => p.id === a.product.id)!.stockQty).toBe(9);
     void getStore;
   });
+
+  it("closes a stale open shift of the same till when the till opens a new one", async () => {
+    const { storeId } = await shop("sync-stale@shop.am");
+    const open = (id: string) => ev(storeId, `k-${id}`, "SHIFT_OPENED", { shiftId: id, cashierId: "c1", openingCashAmd: 0, openedAt: new Date().toISOString() });
+    await ingestSyncEvents(storeId, [open("old"), open("new")]);
+    const shifts = await listShifts(storeId, "all", "all");
+    expect(shifts.find((s) => s.id === "old")?.closedAt).toBeTruthy();
+    expect(shifts.find((s) => s.id === "new")?.closedAt).toBeNull();
+  });
 });

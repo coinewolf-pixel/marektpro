@@ -54,8 +54,8 @@ export default function StaffPage() {
   if (error) return <p className="error">{error}</p>;
 
   return (
-    <div>
-      <h1 style={{ fontSize: 32 }}>{t("app.staff")}</h1>
+    <div className="page">
+      <h1>{t("app.staff")}</h1>
       <form className="card" onSubmit={(e: any) => void onAdd(e)}>
         <div className="grid-2">
           <label className="field">
@@ -130,7 +130,7 @@ export default function StaffPage() {
           {t("staff.add")}
         </button>
       </form>
-      <table className="table" style={{ marginTop: 16 }}>
+      <table className="table">
         <thead>
           <tr>
             <th>{t("auth.ownerName")}</th>

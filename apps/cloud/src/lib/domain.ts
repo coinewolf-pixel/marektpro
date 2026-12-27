@@ -235,6 +235,14 @@ export async function getStoreByToken(token: string): Promise<Store | undefined>
   return await (await readDb()).stores.find((s) => s.syncToken === token);
 }
 
+/** Проверка кассы (.exe): токен магазина + касса, привязанная именно к этому устройству. */
+export async function terminalForDevice(token: string, terminalId: string, deviceId: string): Promise<Terminal | null> {
+  const db = await readDb();
+  const store = db.stores.find((s) => s.syncToken === token);
+  if (!store || !terminalId || !deviceId) return null;
+  return db.terminals.find((t) => t.storeId === store.id && t.id === terminalId && t.deviceId === deviceId) ?? null;
+}
+
 export async function getTerminal(storeId: string, branchId?: string, terminalId?: string): Promise<Terminal | undefined> {
   const db = await readDb();
   if (terminalId && terminalId !== "all") {
@@ -623,49 +631,6 @@ function expectedCash(db: Awaited<ReturnType<typeof readDb>>, shift: Shift): num
   return shift.openingCashAmd + cashSales - cashReturns + cashIn - cashOut;
 }
 
-export async function closeShift(storeId: string, closingCashAmd: number, branchId?: string | null, terminalId?: string | null) {
-  return mutateDb((db) => {
-    const terminal = resolveTerminal(db, storeId, branchId, terminalId);
-    const target = terminal?.branchId ?? operationalBranchId(db, storeId, branchId);
-    const shift = db.shifts.find((s) => s.storeId === storeId && s.branchId === target && s.terminalId === (terminal?.id ?? s.terminalId) && !s.closedAt);
-    if (!shift) throw new DomainError("no_open_shift");
-    shift.expectedCashAmd = expectedCash(db, shift);
-    shift.closingCashAmd = closingCashAmd;
-    shift.closedAt = nowIso();
-    shift.zReportFiscal = `Z-${shift.id.slice(0, 8)}`;
-    return shift;
-  });
-}
-
-export async function recordCashOp(
-  storeId: string,
-  input: { isCashIn: boolean; amountAmd: number; description?: string; idempotencyKey?: string; branchId?: string | null; terminalId?: string | null }
-) {
-  return mutateDb((db) => {
-    const terminal = resolveTerminal(db, storeId, input.branchId, input.terminalId);
-    const target = terminal?.branchId ?? operationalBranchId(db, storeId, input.branchId);
-    const shift = db.shifts.find((s) => s.storeId === storeId && s.terminalId === (terminal?.id ?? s.terminalId) && !s.closedAt);
-    if (!shift) throw new DomainError("no_open_shift");
-    const key = input.idempotencyKey ?? newId();
-    const existing = db.cashOps.find((c) => c.idempotencyKey === key);
-    if (existing) return existing;
-    const op: CashOp = {
-      id: newId(),
-      idempotencyKey: key,
-      storeId,
-      branchId: target,
-      terminalId: shift.terminalId,
-      shiftId: shift.id,
-      isCashIn: input.isCashIn,
-      amountAmd: input.amountAmd,
-      description: input.description ?? null,
-      createdAt: nowIso(),
-    };
-    db.cashOps.push(op);
-    return op;
-  });
-}
-
 export async function listShifts(storeId: string, branchId?: string | null, terminalId?: string | null) {
   const db = await readDb();
   const filter = resolveBranchFilter(db, storeId, branchId);
@@ -824,116 +789,15 @@ export async function completeSale(
       cardAmd,
       idramAmd,
       useExtPOS: terminal?.useExtPOS ?? false,
-      hdmCrn: terminal?.hdmCrn ?? "CLOUD-PREVIEW",
-      hdmRseq: db.receipts.filter((r) => r.storeId === storeId && r.terminalId === shift.terminalId).length + 1,
-      hdmFiscal: `PREVIEW-${receiptId.slice(0, 8)}`,
+      // фискальные данные приходят только от настоящего ՀԴՄ через синхронизацию кассы
+      hdmCrn: null,
+      hdmRseq: null,
+      hdmFiscal: null,
       createdAt: nowIso(),
       items,
     };
     db.receipts.push(receipt);
     void cashierId;
-    return receipt;
-  });
-}
-
-export async function returnReceipt(
-  storeId: string,
-  input: {
-    receiptId: string;
-    items?: Array<{ rpid: number; quantity: number }>;
-    method?: "proportional" | "cash" | "card";
-    idempotencyKey?: string;
-  }
-) {
-  return mutateDb((db) => {
-    const key = input.idempotencyKey ?? newId();
-    const dup = db.receipts.find((r) => r.idempotencyKey === key);
-    if (dup) return dup;
-    const original = db.receipts.find((r) => r.id === input.receiptId && r.storeId === storeId && r.type === "sale");
-    if (!original) throw new DomainError("not_found", 404);
-    const shift = db.shifts.find((s) => s.storeId === storeId && s.terminalId === original.terminalId && !s.closedAt)
-      ?? db.shifts.find((s) => s.storeId === storeId && s.branchId === original.branchId && !s.closedAt);
-    if (!shift) throw new DomainError("no_open_shift");
-
-    const priorReturns = db.receipts.filter((r) => r.originalReceiptId === original.id && r.type === "return");
-    const alreadyCash = priorReturns.reduce((s, r) => s + r.cashAmd, 0);
-    const alreadyCard = priorReturns.reduce((s, r) => s + r.cardAmd + r.idramAmd, 0);
-
-    const selected = input.items?.length
-      ? original.items.filter((item) => input.items!.some((row) => row.rpid === item.rpid))
-      : original.items;
-    const refundAmount = selected.reduce((sum, item) => {
-      const req = input.items?.find((row) => row.rpid === item.rpid);
-      const qty = req ? req.quantity : item.qty;
-      const ratio = qty / item.qty;
-      return sum + Math.round(item.lineTotalAmd * ratio);
-    }, 0);
-
-    const split = calculateRefundSplit(
-      {
-        cashPaid: original.cashAmd,
-        cardPaid: original.cardAmd + original.idramAmd,
-        alreadyRefundedCash: alreadyCash,
-        alreadyRefundedCard: alreadyCard,
-      },
-      refundAmount,
-      input.method ?? "proportional"
-    );
-
-    const terminal = db.terminals.find((t) => t.storeId === storeId && t.branchId === original.branchId);
-    buildReturnPayload({
-      seq: 2,
-      crn: original.hdmCrn || terminal?.hdmCrn || "CLOUD-PREVIEW",
-      returnTicketId: original.hdmRseq || 1,
-      cashAmountForReturn: split.cashAmountForReturn,
-      cardAmountForReturn: split.cardAmountForReturn,
-      returnItemList: selected.map((item) => ({
-        rpid: item.rpid,
-        quantity: input.items?.find((row) => row.rpid === item.rpid)?.quantity ?? item.qty,
-      })),
-    });
-
-    const receiptId = newId();
-    const items: ReceiptItem[] = selected.map((item) => {
-      const qty = input.items?.find((row) => row.rpid === item.rpid)?.quantity ?? item.qty;
-      const product = db.products.find((p) => p.id === item.productId);
-      if (product) {
-        const row = stockRow(db, original.branchId, product.id);
-        row.stockQty += qty;
-        product.updatedAt = nowIso();
-        syncCatalogStockMirror(db, product);
-      }
-      const ratio = qty / item.qty;
-      return {
-        ...item,
-        id: newId(),
-        receiptId,
-        qty,
-        lineTotalAmd: Math.round(item.lineTotalAmd * ratio),
-      };
-    });
-
-    const receipt: Receipt = {
-      id: receiptId,
-      idempotencyKey: key,
-      storeId,
-      branchId: original.branchId,
-      terminalId: original.terminalId || shift.terminalId,
-      shiftId: shift.id,
-      type: "return",
-      originalReceiptId: original.id,
-      totalAmd: refundAmount,
-      cashAmd: split.cashAmountForReturn,
-      cardAmd: split.cardAmountForReturn,
-      idramAmd: 0,
-      useExtPOS: original.useExtPOS,
-      hdmCrn: original.hdmCrn,
-      hdmRseq: (original.hdmRseq ?? 0) + 1000,
-      hdmFiscal: `RET-${receiptId.slice(0, 8)}`,
-      createdAt: nowIso(),
-      items,
-    };
-    db.receipts.push(receipt);
     return receipt;
   });
 }
@@ -1307,6 +1171,13 @@ function applyOperationalSyncEvent(
     case "SHIFT_OPENED": {
       const id = String(p.shiftId ?? "");
       if (!id || db.shifts.some((s) => s.id === id)) return;
+      // у кассы одна открытая смена: старая запись (например, открытая когда-то из браузера) закрывается
+      for (const stale of db.shifts) {
+        if (stale.storeId === storeId && stale.terminalId === terminalId && !stale.closedAt) {
+          stale.expectedCashAmd = expectedCash(db, stale);
+          stale.closedAt = String(p.openedAt ?? at);
+        }
+      }
       db.shifts.push({
         id,
         storeId,

@@ -8,14 +8,18 @@ import {
   calculateCashTender,
   cashDueForPayment,
   effectiveTenderedAmd,
-  fiscalPaymentSplit,
   filterQuickTileProducts,
   formatAmdAmount,
   matchProductByBarcode,
   parseTenderInput,
 } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
-import { BranchFilter, branchQuery, readStoredBranch } from "@/components/BranchFilter";
+import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
+import { unitLabel } from "@/lib/units";
+import { Icon, type IconName } from "@/components/Icon";
+import { branchQuery, readStoredBranch } from "@/components/BranchFilter";
+import { useAutoRefresh } from "@/components/useAutoRefresh";
+import type { CloudI18nKey } from "@/lib/i18n";
 
 interface Product {
   id: string;
@@ -28,6 +32,7 @@ interface Product {
   weightPlu?: string | null;
   adgCode: string;
   dep: number;
+  stockQty: number;
   isQuickTile?: boolean;
 }
 
@@ -37,485 +42,660 @@ interface Line {
   discountPct: number;
 }
 
-const NUMPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫", "C"] as const;
+interface Till {
+  terminalId: string;
+  branchId: string;
+  name: string;
+  shiftOpen: boolean;
+  hdmConfigured: boolean;
+}
+
+type Method = "cash" | "card" | "mixed";
+
+type Sale =
+  | { step: "sending"; method: Method }
+  | { step: "printing"; method: Method }
+  | { step: "done"; rseq: number | null; fiscal: string | null; total: number; change: number }
+  | { step: "failed"; message: string }
+  | { step: "unknown"; jobId: string; method: Method; change: number };
+
+const NUMPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫"] as const;
+const METHODS: Array<{ id: Method; key: CloudI18nKey; icon: IconName }> = [
+  { id: "cash", key: "pos.payCash", icon: "cash" },
+  { id: "card", key: "pos.payCard", icon: "card" },
+  { id: "mixed", key: "pos.payMixed", icon: "mixed" },
+];
+const KNOWN_ERRORS = ["till_offline", "SHIFT_CLOSED", "HDM_NOT_CONFIGURED", "PRODUCT_NOT_SYNCED", "MISSING_ATG"] as const;
+const TILL_KEY = "mp_pos_till";
+
+/** Та же формула, что в MarketPro POS: сумма на экране равна сумме в чеке. */
+function lineTotal(price: number, line: Line): number {
+  const gross = Math.round(price * line.qty);
+  return Math.max(0, gross - Math.round((gross * line.discountPct) / 100));
+}
+
+function isWeight(unit: string): boolean {
+  return unit === "կգ" || unit === "լ" || unit === "մ";
+}
+
+function stored(key: string): string {
+  try {
+    return window.localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 export default function PosPage() {
   const { t, locale } = useLocale();
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const tenderRef = useRef<HTMLInputElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState("");
   const [slot, setSlot] = useState(1);
   const [queues, setQueues] = useState<Record<number, Line[]>>({});
   const [lines, setLines] = useState<Line[]>([]);
-  const [shiftOpen, setShiftOpen] = useState(false);
-  const [preview, setPreview] = useState<{ ok: boolean; total: number; error?: string; payload?: unknown } | null>(null);
+  const [tills, setTills] = useState<Till[] | null>(null);
+  const [tillId, setTillId] = useState("");
+  const [method, setMethod] = useState<Method>("cash");
   const [tenderInput, setTenderInput] = useState("");
   const [cashPart, setCashPart] = useState(0);
-  const [payMethod, setPayMethod] = useState<"cash" | "card" | "idram" | "mixed">("cash");
-  const [message, setMessage] = useState("");
-  const [payFailed, setPayFailed] = useState(false);
-  const [branchId, setBranchId] = useState("all");
+  const [notice, setNotice] = useState("");
+  const [sale, setSale] = useState<Sale | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const busy = sale?.step === "sending" || sale?.step === "printing";
 
-  useEffect(() => {
-    setBranchId(readStoredBranch());
+  const till = tills?.find((row) => row.terminalId === tillId) ?? tills?.[0] ?? null;
+  const branchId = till?.branchId ?? "";
+
+  const loadTills = useCallback(async () => {
+    const res = await fetch("/api/pos?tills=1");
+    if (!res.ok) return;
+    setTills(((await res.json()) as { tills: Till[] }).tills);
   }, []);
 
-  const load = useCallback(async () => {
-    const res = await fetch(`/api/pos${branchQuery(branchId)}`);
-    const data = (await res.json()) as {
-      products: Product[];
-      queues: Array<{ slot: number; items: Line[] }>;
-      shift: { id: string } | null;
-    };
+  useEffect(() => {
+    setTillId(stored(TILL_KEY));
+    void loadTills();
+  }, [loadTills]);
+  useAutoRefresh(loadTills, 5_000);
+
+  const loadCatalog = useCallback(async () => {
+    const res = await fetch(`/api/pos${branchQuery(branchId || readStoredBranch())}`);
+    if (!res.ok) return;
+    const data = (await res.json()) as { products: Product[]; queues: Array<{ slot: number; items: Line[] }> };
     setProducts(data.products);
-    const map: Record<number, Line[]> = {};
-    for (const q of data.queues) map[q.slot] = q.items;
-    setQueues(map);
-    setShiftOpen(Boolean(data.shift));
+    setQueues(Object.fromEntries(data.queues.map((q) => [q.slot, q.items])));
+    setLoaded(true);
   }, [branchId]);
 
   useEffect(() => {
-    void load();
-    const active = document.activeElement as HTMLElement | null;
-    const tag = active?.tagName ?? "";
-    if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
-      inputRef.current?.focus();
-    }
-  }, [load]);
+    if (tills === null) return;
+    void loadCatalog();
+  }, [loadCatalog, tills === null]);
 
-  const total = useMemo(() => {
-    return lines.reduce((sum, line) => {
-      const product = products.find((p) => p.id === line.productId);
-      if (!product) return sum;
-      const gross = product.salePriceAmd * line.qty;
-      return sum + Math.round(gross - (gross * line.discountPct) / 100);
-    }, 0);
-  }, [lines, products]);
-
-  const tenderedAmd = parseTenderInput(tenderInput);
-  const cashDue = cashDueForPayment(payMethod, total, cashPart);
-  const tender = calculateCashTender(cashDue, tenderedAmd);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "F2") {
-        event.preventDefault();
-        void pay("cash");
-      }
-      if (event.key === "F4") {
-        event.preventDefault();
-        void hold();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+  const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const cart = lines.flatMap((line) => {
+    const product = byId.get(line.productId);
+    return product ? [{ line, product, total: lineTotal(product.salePriceAmd, line) }] : [];
   });
+  const total = cart.reduce((sum, row) => sum + row.total, 0);
+  const tendered = parseTenderInput(tenderInput);
+  const cashDue = cashDueForPayment(method, total, cashPart);
+  const tender = calculateCashTender(cashDue, tendered);
+  const needsCash = method !== "card";
+  const name = (p: Product) => (locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy;
+  const money = (n: number) => `${formatAmdAmount(n)} ${t("common.amd")}`;
 
-  function addProduct(product: Product, qty = 1) {
-    if (!shiftOpen) {
-      setMessage(t("pos.needShift"));
-      return false;
-    }
-    setLines((prev) => {
-      const existing = prev.find((l) => l.productId === product.id);
-      if (existing) return prev.map((l) => (l.productId === product.id ? { ...l, qty: l.qty + qty } : l));
-      return [...prev, { productId: product.id, qty, discountPct: 0 }];
-    });
-    return true;
-  }
+  const needle = query.trim().toLowerCase();
+  const quick = filterQuickTileProducts(products);
+  const shown = needle
+    ? products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)).slice(0, 60)
+    : quick.length > 0
+      ? quick
+      : products.slice(0, 60);
 
-  function onScan(value: string) {
-    const match = matchProductByBarcode(value, products);
-    if (match) {
-      if (addProduct(match.product, match.qty)) setQuery("");
-      return;
-    }
-    const needle = value.toLowerCase();
-    const found = products.find(
-      (p) =>
-        p.sku.toLowerCase() === needle ||
-        p.sku.toLowerCase().includes(needle) ||
-        p.nameHy.toLowerCase().includes(needle) ||
-        p.nameRu.toLowerCase().includes(needle)
+  function add(product: Product, qty = 1) {
+    setNotice("");
+    setLines((prev) =>
+      prev.some((l) => l.productId === product.id)
+        ? prev.map((l) => (l.productId === product.id ? { ...l, qty: Number((l.qty + qty).toFixed(3)) } : l))
+        : [...prev, { productId: product.id, qty, discountPct: 0 }],
     );
-    if (found) {
-      if (addProduct(found, 1)) {
-        setQuery("");
-        setMessage("");
-      }
-      return;
-    }
-    setMessage(t("pos.notFound"));
   }
 
-  async function persistQueue(nextSlot: number, items: Line[]) {
+  function change(productId: string, patch: Partial<Line>) {
+    setLines((prev) => prev.map((l) => (l.productId === productId ? { ...l, ...patch } : l)));
+  }
+
+  function step(line: Line, unit: string, sign: 1 | -1) {
+    const next = Number((line.qty + sign * (isWeight(unit) ? 0.1 : 1)).toFixed(3));
+    if (next <= 0) setLines((prev) => prev.filter((l) => l.productId !== line.productId));
+    else change(line.productId, { qty: next });
+  }
+
+  function onScan() {
+    const value = query.trim();
+    if (!value) return;
+    const match = matchProductByBarcode(value, products);
+    const product =
+      match?.product ?? products.find((p) => p.sku.toLowerCase() === value.toLowerCase()) ?? (shown.length === 1 ? shown[0] : undefined);
+    if (!product) {
+      if (shown.length === 0) setNotice(t("pos.notFound"));
+      return;
+    }
+    add(product, match?.qty ?? 1);
+    setQuery("");
+  }
+
+  async function saveQueue(target: number, items: Line[]) {
     await fetch("/api/pos", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "queue", slot: nextSlot, lines: items, branchId }),
-    });
+      body: JSON.stringify({ action: "queue", slot: target, lines: items, branchId: branchId || undefined }),
+    }).catch(() => undefined);
   }
 
-  async function hold() {
-    await persistQueue(slot, lines);
+  function switchSlot(next: number) {
+    if (next === slot) return;
+    void saveQueue(slot, lines);
     setQueues((prev) => ({ ...prev, [slot]: lines }));
-    setMessage(t("pos.queue") + " " + slot);
-  }
-
-  async function switchSlot(next: number) {
-    await persistQueue(slot, lines);
-    setSlot(next);
     setLines(queues[next] ?? []);
-    const active = document.activeElement as HTMLElement | null;
-    const tag = active?.tagName ?? "";
-    if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
-      inputRef.current?.focus();
+    setSlot(next);
+    searchRef.current?.focus();
+  }
+
+  function hold() {
+    if (lines.length === 0) return;
+    const free = Array.from({ length: 9 }, (_, i) => i + 1).find((n) => n !== slot && !(queues[n]?.length ?? 0));
+    if (!free) return;
+    const from = slot;
+    switchSlot(free);
+    setNotice(`${t("pos.held")} ${from}`);
+  }
+
+  function errorText(code: string): string {
+    if (/response code 188\b/.test(code) && !/cash=0 /.test(code)) return t("pos.err.cash188");
+    // ՀԴՄ не ответил вовремя: чек мог выйти, сразу повторять опасно
+    if (/timeout|closed|ECONNRESET/i.test(code)) return t("pos.unknownHelp");
+    const known = KNOWN_ERRORS.find((k) => code.includes(k));
+    return known ? t(`pos.err.${known}` as CloudI18nKey) : code.slice(0, 220);
+  }
+
+  /** Ждём ответ кассы. Карта может занять пару минут, поэтому спрашиваем, пока облако не закроет задание. */
+  async function follow(jobId: string, saleMethod: Method, changeAmd: number) {
+    for (;;) {
+      let job: { status: string; result: { totalAmd?: number; rseq?: number; fiscal?: string } | null; error: string | null } | null = null;
+      try {
+        const res = await fetch(`/api/pos/job?id=${encodeURIComponent(jobId)}`);
+        if (res.ok) job = await res.json();
+      } catch {
+        // обрыв связи у браузера: чек печатается без нас, спросим ещё раз
+      }
+      if (job?.status === "done") {
+        setSale({
+          step: "done",
+          rseq: job.result?.rseq ?? null,
+          fiscal: job.result?.fiscal ?? null,
+          total: job.result?.totalAmd ?? 0,
+          change: changeAmd,
+        });
+        setLines([]);
+        setTenderInput("");
+        setCashPart(0);
+        setMethod("cash");
+        setSheetOpen(false);
+        setQueues((prev) => ({ ...prev, [slot]: [] }));
+        void saveQueue(slot, []).then(loadCatalog);
+        return;
+      }
+      if (job?.status === "failed" || job?.status === "expired") {
+        setSale({ step: "failed", message: job.status === "expired" ? t("pos.err.expired") : errorText(job.error ?? "") });
+        return;
+      }
+      if (job?.status === "unknown") {
+        setSale({ step: "unknown", jobId, method: saleMethod, change: changeAmd });
+        return;
+      }
+      if (job?.status === "claimed") setSale({ step: "printing", method: saleMethod });
+      await new Promise((resolve) => window.setTimeout(resolve, 600));
     }
   }
 
-  async function refreshPreview(cashAmd: number, cardAmd: number, idramAmd: number) {
-    const res = await fetch("/api/pos", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "preview", lines, cashAmd, cardAmd, idramAmd, branchId }),
-    });
-    setPreview(await res.json());
-  }
-
-  function setTenderedAmount(amount: number) {
-    setTenderInput(amount > 0 ? String(Math.round(amount)) : "");
-  }
-
-  function onNumpad(key: string) {
-    setTenderInput((prev) => applyTenderKey(prev, key));
-    tenderRef.current?.focus();
-  }
-
-  async function pay(method: "cash" | "card" | "idram" | "mixed") {
-    if (!shiftOpen) {
-      setMessage(t("pos.needShift"));
+  async function pay() {
+    if (busy || cart.length === 0 || !till) return;
+    if (needsCash && tender.status === "short") {
+      setSheetOpen(true);
       return;
     }
-    setPayMethod(method);
-    setPayFailed(false);
-    const due = cashDueForPayment(method, total, cashPart);
-    const live = calculateCashTender(due, tenderedAmd);
-    if ((method === "cash" || method === "mixed") && live.status === "short") {
-      setMessage(t("pos.needCash"));
-      return;
-    }
-    const split = fiscalPaymentSplit(method, total, cashPart);
-    const tendered = method === "cash" || method === "mixed" ? effectiveTenderedAmd(tenderedAmd, due) : 0;
-    const settled = calculateCashTender(due, tendered);
+    const given = needsCash ? effectiveTenderedAmd(tendered, cashDue) : 0;
+    const changeAmd = needsCash ? calculateCashTender(cashDue, given).changeAmd : 0;
+    setSale({ step: "sending", method });
     try {
-      await refreshPreview(split.cashAmd, split.cardAmd, split.idramAmd);
       const res = await fetch("/api/pos", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           action: "sale",
           lines,
-          cashAmd: split.cashAmd,
-          cardAmd: split.cardAmd,
-          idramAmd: split.idramAmd,
-          branchId,
+          paymentMethod: method,
+          cashAmd: cashDue,
+          terminalId: till.terminalId,
+          branchId: till.branchId,
+          idempotencyKey: crypto.randomUUID(),
         }),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setPayFailed(true);
-        setMessage(`${t("pos.payFailed")} ${data.error || t("pos.blocked")}`);
+      const data = (await res.json()) as { jobId?: string; error?: string };
+      if (!res.ok || !data.jobId) {
+        setSale({ step: "failed", message: errorText(data.error ?? t("common.error")) });
+        void loadTills();
         return;
       }
-      setLines([]);
-      setTenderInput("");
-      setCashPart(0);
-      setPayMethod("cash");
-      setPayFailed(false);
-      setMessage(
-        `${t("pos.paid")} · ${t("pos.tendered")}: ${formatAmdAmount(tendered)} ${t("common.amd")} · ${t("pos.changeLive")}: ${formatAmdAmount(settled.changeAmd)} ${t("common.amd")}`
-      );
-      await persistQueue(slot, []);
-      await load();
-      inputRef.current?.focus();
-    } catch (error) {
-      setPayFailed(true);
-      setMessage(`${t("pos.payFailed")} ${error instanceof Error ? error.message : t("pos.blocked")}`);
+      await follow(data.jobId, method, changeAmd);
+    } catch {
+      setSale({ step: "failed", message: t("error.network") });
     }
   }
 
   async function openShift() {
-    await fetch("/api/pos", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "openShift", openingCashAmd: 0, branchId }),
-    });
-    setShiftOpen(true);
+    if (!till) return;
+    setOpening(true);
+    try {
+      await fetch("/api/pos", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "openShift", openingCashAmd: 0, terminalId: till.terminalId, branchId: till.branchId }),
+      });
+      for (let i = 0; i < 12; i++) {
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        const res = await fetch("/api/pos?tills=1");
+        const next = ((await res.json()) as { tills: Till[] }).tills;
+        setTills(next);
+        if (next.find((row) => row.terminalId === till.terminalId)?.shiftOpen) break;
+      }
+    } finally {
+      setOpening(false);
+    }
   }
 
-  const quickTiles = filterQuickTileProducts(products);
-  const readoutLabel = tender.status === "short" ? t("pos.remaining") : t("pos.changeLive");
-  const readoutAmount = tender.status === "short" ? tender.remainingAmd : tender.changeAmd;
-  const readoutClass =
-    tender.status === "short" ? "short" : tender.status === "change" || tender.status === "exact" ? "ok" : "neutral";
+  const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  keys.current = (event) => {
+    if (event.key === "F2") {
+      event.preventDefault();
+      void pay();
+    } else if (event.key === "F4") {
+      event.preventDefault();
+      hold();
+    } else if (event.key === "Escape" && !busy) {
+      setSale(null);
+      setSheetOpen(false);
+    }
+  };
+  useEffect(() => {
+    const onKey = (event: Event) => keys.current(event as unknown as KeyboardEvent);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
-  return (
-    <div>
-      <h1 style={{ fontSize: 32 }}>{t("app.pos")}</h1>
-      <BranchFilter value={branchId} onChange={setBranchId} allowAll={false} />
-      <p className="muted">{t("pos.hotkeys")}</p>
-      {message && !payFailed ? <p className="banner">{message}</p> : null}
-      {!shiftOpen ? (
-        <button className="btn btn-primary" type="button" onClick={() => void openShift()}>
-          {t("pos.openShift")}
+  const offline = tills !== null && !till;
+  const canPay = Boolean(till?.shiftOpen) && cart.length > 0 && !busy && !(needsCash && tender.status === "short");
+
+  const status = offline ? (
+    <div className="till-offline">
+      <strong>
+        <Icon name="alert" /> {t("pos.tillOffline")}
+      </strong>
+      <p>{t("pos.tillOfflineHelp")}</p>
+      <DownloadWindowsButton className="btn btn-ghost" />
+    </div>
+  ) : till ? (
+    <div className="till-status">
+      <i className={till.shiftOpen ? "dot ok" : "dot warn"} />
+      {tills && tills.length > 1 ? (
+        <select
+          aria-label={t("pos.tillPick")}
+          value={till.terminalId}
+          onChange={(e: any) => {
+            const next = (e.target as HTMLSelectElement).value;
+            setTillId(next);
+            try {
+              window.localStorage.setItem(TILL_KEY, next);
+            } catch {
+              // выбор кассы просто не запомнится
+            }
+          }}
+        >
+          {tills.map((row) => (
+            <option key={row.terminalId} value={row.terminalId}>
+              {row.name}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span>{till.shiftOpen ? `${t("pos.tillOnline")} · ${till.name}` : t("pos.shiftClosed")}</span>
+      )}
+      {!till.shiftOpen ? (
+        <button type="button" className="btn btn-primary btn-sm" disabled={opening} onClick={() => void openShift()}>
+          {opening ? t("common.loading") : t("pos.openShift")}
         </button>
       ) : null}
-      <div className="queues">
-        {Array.from({ length: 9 }, (_, i) => i + 1).map((n) => (
-          <button key={n} className={slot === n ? "active" : ""} type="button" onClick={() => void switchSlot(n)}>
-            {t("pos.queue")} {n}
-          </button>
-        ))}
-      </div>
-      <div className="pos-layout">
-        <div className="card">
-          <input
-            ref={inputRef}
-            id="barcode-input"
-            className="search"
-            style={{ width: "100%", marginBottom: 12 }}
-            placeholder={t("products.search")}
-            value={query}
-            onChange={(e: any) => setQuery((e.target as HTMLInputElement).value)}
-            onKeyDown={(e: any) => {
-              if (e.key === "Enter") onScan(query.trim());
-            }}
-          />
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{t("products.nameHy")}</th>
-                <th>{t("pos.qty")}</th>
-                <th>{t("pos.discount")}</th>
-                <th>{t("pos.lineTotal")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((line) => {
-                const product = products.find((p) => p.id === line.productId);
-                if (!product) return null;
-                const gross = product.salePriceAmd * line.qty;
-                const lineTotal = Math.round(gross - (gross * line.discountPct) / 100);
-                return (
-                  <tr key={line.productId}>
-                    <td>
-                      {locale === "hy" ? product.nameHy : product.nameRu}
-                      <div className="muted">
-                        {product.adgCode} · dep {product.dep}
-                      </div>
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        step="0.001"
-                        value={line.qty}
-                        onChange={(e: any) =>
-                          setLines((prev) =>
-                            prev.map((l) =>
-                              l.productId === line.productId ? { ...l, qty: Number((e.target as HTMLInputElement).value) } : l
-                            )
-                          )
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        value={line.discountPct}
-                        onChange={(e: any) =>
-                          setLines((prev) =>
-                            prev.map((l) =>
-                              l.productId === line.productId
-                                ? { ...l, discountPct: Number((e.target as HTMLInputElement).value) }
-                                : l
-                            )
-                          )
-                        }
-                      />
-                    </td>
-                    <td>{lineTotal}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {lines.length === 0 ? <p>{t("pos.empty")}</p> : null}
-          <h3>
-            {t("hero.total")}: {formatAmdAmount(total)} {t("common.amd")}
-          </h3>
-          <h3>{t("pos.quickTiles")}</h3>
-          {quickTiles.length === 0 ? (
-            <p className="muted">{t("pos.quickTilesEmpty")}</p>
+    </div>
+  ) : null;
+
+  return (
+    <div className="till">
+      <section className="till-main">
+        {offline || (till && !till.shiftOpen) ? <div className="only-mobile till-top">{status}</div> : null}
+        <div className="till-bar">
+          <label className="search-box">
+            <Icon name="search" />
+            <input
+              ref={searchRef}
+              id="barcode-input"
+              autoComplete="off"
+              placeholder={t("pos.searchHint")}
+              aria-label={t("pos.searchHint")}
+              value={query}
+              onChange={(e: any) => {
+                setQuery((e.target as HTMLInputElement).value);
+                setNotice("");
+              }}
+              onKeyDown={(e: any) => {
+                if (e.key === "Enter") onScan();
+              }}
+            />
+            {query ? (
+              <button type="button" className="icon-btn" aria-label={t("common.close")} onClick={() => setQuery("")}>
+                <Icon name="close" size={18} />
+              </button>
+            ) : null}
+          </label>
+          <div className="till-slots" role="group" aria-label={t("pos.queue")}>
+            {Array.from({ length: 9 }, (_, i) => i + 1).map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={slot === n ? "active" : (queues[n]?.length ?? 0) > 0 ? "held" : ""}
+                aria-pressed={slot === n}
+                onClick={() => switchSlot(n)}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+        </div>
+        {notice ? <p className="banner">{notice}</p> : null}
+
+        <div className="till-cart">
+          {cart.length === 0 ? (
+            <div className="empty">
+              <Icon name="pos" size={34} />
+              <p>{t("pos.empty")}</p>
+            </div>
           ) : (
-            <div className="quick-tiles">
-              {quickTiles.map((product) => (
-                <button key={product.id} className="quick-tile" type="button" onClick={() => addProduct(product, 1)}>
-                  <b>{locale === "hy" ? product.nameHy : product.nameRu}</b>
+            cart.map(({ line, product, total: sum }) => (
+              <div className="cart-row" key={product.id}>
+                <div className="cart-name">
+                  <b>{name(product)}</b>
                   <span>
-                    {formatAmdAmount(product.salePriceAmd)} {t("common.amd")}
+                    {money(product.salePriceAmd)} / {unitLabel(product.unit, t)}
                   </span>
+                </div>
+                <div className="stepper">
+                  <button type="button" aria-label="−" onClick={() => step(line, product.unit, -1)}>
+                    <Icon name="minus" size={18} />
+                  </button>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0.001"
+                    step={isWeight(product.unit) ? "0.001" : "1"}
+                    aria-label={t("pos.qty")}
+                    value={line.qty}
+                    onChange={(e: any) => change(product.id, { qty: Math.max(0, Number((e.target as HTMLInputElement).value) || 0) })}
+                  />
+                  <button type="button" aria-label="+" onClick={() => step(line, product.unit, 1)}>
+                    <Icon name="plus" size={18} />
+                  </button>
+                </div>
+                <label className="cart-discount">
+                  <span>{t("pos.discount")}</span>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    max="99"
+                    value={line.discountPct || ""}
+                    placeholder="0"
+                    onChange={(e: any) =>
+                      change(product.id, { discountPct: Math.min(99, Math.max(0, Number((e.target as HTMLInputElement).value) || 0)) })
+                    }
+                  />
+                </label>
+                <strong className="cart-sum">{money(sum)}</strong>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t("products.delete")}
+                  onClick={() => setLines((prev) => prev.filter((l) => l.productId !== product.id))}
+                >
+                  <Icon name="close" size={18} />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="till-goods">
+          <h2>{needle ? t("common.search") : quick.length > 0 ? t("pos.quickTiles") : t("pos.allGoods")}</h2>
+          <div className="goods-grid">
+            {shown.map((product) => (
+              <button key={product.id} type="button" className="good" onClick={() => add(product)}>
+                <b>{name(product)}</b>
+                <span>{money(product.salePriceAmd)}</span>
+              </button>
+            ))}
+          </div>
+          {loaded && shown.length === 0 ? <p className="muted">{needle ? t("pos.notFound") : t("products.empty")}</p> : null}
+        </div>
+      </section>
+
+      {sheetOpen ? <div className="sheet-back only-mobile" onClick={() => setSheetOpen(false)} /> : null}
+      <aside className={sheetOpen ? "till-pay open" : "till-pay"}>
+        {status}
+
+        <div className="till-total">
+          <span>{t("pos.total")}</span>
+          <strong>{money(total)}</strong>
+        </div>
+
+        {offline ? null : (
+          <div className="methods" role="group">
+            {METHODS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                className={method === m.id ? "active" : ""}
+                aria-pressed={method === m.id}
+                onClick={() => setMethod(m.id)}
+              >
+                <Icon name={m.icon} size={22} />
+                {t(m.key)}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!offline && method === "mixed" ? (
+          <label className="money-field">
+            <span>{t("pos.cashPart")}</span>
+            <input
+              inputMode="numeric"
+              value={cashPart || ""}
+              placeholder="0"
+              onChange={(e: any) => setCashPart(Math.min(total, parseTenderInput(String((e.target as HTMLInputElement).value))))}
+            />
+          </label>
+        ) : null}
+
+        {!offline && needsCash ? (
+          <>
+            <div className="tender">
+              <label className="money-field">
+                <span>{t("pos.tendered")}</span>
+                <input
+                  id="tendered-input"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder={cashDue > 0 ? formatAmdAmount(cashDue) : "0"}
+                  value={tenderInput}
+                  onChange={(e: any) =>
+                    setTenderInput(
+                      String((e.target as HTMLInputElement).value)
+                        .replace(/\D/g, "")
+                        .slice(0, 9),
+                    )
+                  }
+                />
+              </label>
+              <div className={`change ${tender.status === "short" ? "short" : tender.status === "change" ? "ok" : ""}`} aria-live="polite">
+                <span>{tender.status === "short" ? t("pos.remaining") : t("pos.changeLive")}</span>
+                <strong>{money(tender.status === "short" ? tender.remainingAmd : tender.changeAmd)}</strong>
+              </div>
+            </div>
+            <div className="notes">
+              {AMD_BANKNOTES.map((n) => (
+                <button key={n} type="button" onClick={() => setTenderInput(String(addBanknote(tendered, n)))}>
+                  +{formatAmdAmount(n)}
                 </button>
               ))}
             </div>
-          )}
+            <div className="numpad">
+              {NUMPAD_KEYS.map((key) => (
+                <button key={key} type="button" onClick={() => setTenderInput((prev) => applyTenderKey(prev, key))}>
+                  {key}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : null}
+
+        <div className="till-go">
+          <button type="button" className="btn-pay" disabled={!canPay} onClick={() => void pay()}>
+            {t("pos.pay")} {total > 0 ? money(total) : ""}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title={`${t("pos.hold")} · F4`}
+            aria-label={t("pos.hold")}
+            disabled={lines.length === 0}
+            onClick={hold}
+          >
+            <Icon name="pause" />
+          </button>
         </div>
-        <div className="card">
-          <h3>{t("pos.numpad")}</h3>
-          <div className="tender-panel">
-            <label className="tender-field">
-              {t("pos.tendered")}
-              <input
-                ref={tenderRef}
-                id="tendered-input"
-                className="tender-input"
-                inputMode="numeric"
-                autoComplete="off"
-                value={tenderInput}
-                onChange={(e: any) => setTenderInput(String((e.target as HTMLInputElement).value).replace(/\D/g, "").slice(0, 9))}
-              />
-            </label>
-            <div className={`change-readout ${readoutClass}`} aria-live="polite">
-              <span>{readoutLabel}</span>
-              <strong>
-                {formatAmdAmount(readoutAmount)} {t("common.amd")}
-              </strong>
-            </div>
-          </div>
-          {payMethod === "mixed" ? (
-            <label className="tender-field" style={{ marginBottom: 10 }}>
-              {t("pos.cashPart")}
-              <input
-                className="tender-input"
-                inputMode="numeric"
-                value={cashPart || ""}
-                onChange={(e: any) => setCashPart(parseTenderInput(String((e.target as HTMLInputElement).value)))}
-              />
-            </label>
-          ) : null}
-          <div className="numpad">
-            {NUMPAD_KEYS.map((key) => (
-              <button key={key} type="button" onClick={() => onNumpad(key)}>
-                {key}
-              </button>
-            ))}
-          </div>
-          <div className="notes">
-            {AMD_BANKNOTES.map((n) => (
-              <button key={n} type="button" onClick={() => setTenderedAmount(addBanknote(tenderedAmd, n))}>
-                +{formatAmdAmount(n)}
-              </button>
-            ))}
-            <button type="button" onClick={() => setTenderedAmount(cashDue)}>
-              {t("pos.exact")}
-            </button>
-            <button type="button" onClick={() => setTenderInput("")}>
-              {t("pos.clearTender")}
-            </button>
-          </div>
-          <div className="paygrid" style={{ marginTop: 10 }}>
-            <button
-              type="button"
-              className={payMethod === "cash" ? "active" : ""}
-              onClick={() => {
-                setPayMethod("cash");
-                void pay("cash");
-              }}
-            >
-              {t("pos.payCash")}
-            </button>
-            <button
-              type="button"
-              className={payMethod === "card" ? "active" : ""}
-              onClick={() => {
-                setPayMethod("card");
-                void pay("card");
-              }}
-            >
-              {t("pos.payCard")}
-            </button>
-            <button
-              type="button"
-              className={payMethod === "idram" ? "active" : ""}
-              onClick={() => {
-                setPayMethod("idram");
-                void pay("idram");
-              }}
-            >
-              {t("pos.payIdram")}
-            </button>
-            <button
-              type="button"
-              className={payMethod === "mixed" ? "active" : ""}
-              onClick={() => {
-                if (payMethod !== "mixed") {
-                  setPayMethod("mixed");
-                  return;
-                }
-                void pay("mixed");
-              }}
-            >
-              {t("pos.payMixed")}
-            </button>
-            <button type="button" onClick={() => void hold()}>
-              {t("pos.queue")}
-            </button>
-          </div>
-          <h3>{t("pos.preview")}</h3>
-          <div className="receipt-preview">
-            {preview?.ok === false ? <div className="error">{preview.error || t("error.missingAtg")}</div> : null}
-            {lines.map((line) => {
-              const product = products.find((p) => p.id === line.productId);
-              if (!product) return null;
-              return (
-                <div key={line.productId}>
-                  {product.nameHy} · {product.adgCode} · dep {product.dep} · {line.qty} {product.unit}
-                </div>
-              );
-            })}
-            <div>
-              {t("hero.total")}: {formatAmdAmount(total)} {t("common.amd")}
-            </div>
-            <div>
-              {t("pos.tendered")}: {formatAmdAmount(tenderedAmd)} {t("common.amd")}
-            </div>
-            <div>
-              {tender.status === "short" ? t("pos.remaining") : t("pos.changeLive")}:{" "}
-              {formatAmdAmount(tender.status === "short" ? tender.remainingAmd : tender.changeAmd)} {t("common.amd")}
-            </div>
-          </div>
-          {message ? <p className={payFailed ? "banner warn" : "banner"}>{message}</p> : null}
-          {payFailed && lines.length > 0 ? (
-            <div className="pay-fail-actions">
-              <button className="btn btn-primary" type="button" onClick={() => void pay(payMethod)}>
-                {t("pos.retryPay")}
-              </button>
-              <button
-                className="btn btn-navy"
-                type="button"
-                onClick={() => {
-                  setPayMethod("cash");
-                  setPayFailed(false);
-                  setMessage("");
-                  tenderRef.current?.focus();
-                }}
-              >
-                {t("pos.switchCash")}
-              </button>
-            </div>
-          ) : null}
+        <p className="muted hotkeys">{t("pos.hotkeys")}</p>
+      </aside>
+
+      <div className="till-dock">
+        <div>
+          <span>
+            {t("pos.items")}: {cart.length}
+          </span>
+          <strong>{money(total)}</strong>
         </div>
+        <button type="button" className="btn-pay" disabled={cart.length === 0} onClick={() => setSheetOpen(true)}>
+          {t("pos.pay")}
+        </button>
       </div>
+
+      {sale ? (
+        <div className="modal-back" role="dialog" aria-modal="true" aria-live="assertive">
+          <div className={`sale-card ${sale.step}`}>
+            {sale.step === "sending" || sale.step === "printing" ? (
+              <>
+                <div className="sale-icon spin">
+                  <Icon name={sale.method === "cash" ? "printer" : "card"} size={40} />
+                </div>
+                <h2>{sale.step === "sending" ? t("pos.sending") : sale.method === "cash" ? t("pos.printing") : t("pos.printingCard")}</h2>
+                <p className="sale-sum">{money(total)}</p>
+              </>
+            ) : sale.step === "done" ? (
+              <>
+                <div className="sale-icon">
+                  <Icon name="check" size={44} />
+                </div>
+                <h2>{t("pos.done")}</h2>
+                {sale.change > 0 ? (
+                  <p className="sale-change">
+                    <span>{t("pos.changeLive")}</span>
+                    <strong>{money(sale.change)}</strong>
+                  </p>
+                ) : (
+                  <p className="sale-sum">{money(sale.total)}</p>
+                )}
+                <p className="muted">
+                  {t("pos.receiptNo")} № {sale.rseq ?? "—"} · {t("receipts.fiscal")} {sale.fiscal ?? "—"}
+                </p>
+                <button
+                  type="button"
+                  className="btn-pay"
+                  autoFocus
+                  onClick={() => {
+                    setSale(null);
+                    searchRef.current?.focus();
+                  }}
+                >
+                  {t("pos.next")}
+                </button>
+              </>
+            ) : sale.step === "failed" ? (
+              <>
+                <div className="sale-icon">
+                  <Icon name="alert" size={40} />
+                </div>
+                <h2>{t("pos.failed")}</h2>
+                <p>{sale.message}</p>
+                <p className="muted">{t("pos.failedKeep")}</p>
+                <div className="sale-actions">
+                  <button type="button" className="btn btn-ghost" onClick={() => setSale(null)}>
+                    {t("common.close")}
+                  </button>
+                  <button type="button" className="btn btn-primary" onClick={() => void pay()}>
+                    {t("pos.retryPay")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="sale-icon">
+                  <Icon name="alert" size={40} />
+                </div>
+                <h2>{t("pos.unknown")}</h2>
+                <p>{t("pos.unknownHelp")}</p>
+                <div className="sale-actions">
+                  <button type="button" className="btn btn-ghost" onClick={() => setSale(null)}>
+                    {t("common.close")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      const { jobId, method: m, change: c } = sale;
+                      setSale({ step: "printing", method: m });
+                      void follow(jobId, m, c);
+                    }}
+                  >
+                    {t("pos.checkAgain")}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

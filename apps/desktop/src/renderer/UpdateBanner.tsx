@@ -48,8 +48,8 @@ export function UpdateSettingsCard({ locale }: { locale: Locale }) {
   else if (state.checked) line = dt(locale, "update.upToDate");
 
   return (
-    <section className="pc-ip-card update-card">
-      <h2>{dt(locale, "update.title")}</h2>
+    <section className="block update-card">
+      <h3>{dt(locale, "update.title")}</h3>
       <div className="update-row">
         <div>
           <strong>{state.current || "-"}</strong>
@@ -57,7 +57,7 @@ export function UpdateSettingsCard({ locale }: { locale: Locale }) {
           {state.status === "ready" && <div className="hint">{dt(locale, "update.safe")}</div>}
         </div>
         {state.status === "ready" ? (
-          <button type="button" className="primary" onClick={() => void api.installUpdate()}>{dt(locale, "update.install")}</button>
+          <button type="button" className="accent" onClick={() => void api.installUpdate()}>{dt(locale, "update.install")}</button>
         ) : (
           <button type="button" disabled={state.status === "checking" || state.status === "downloading"} onClick={() => void api.checkUpdate().then(setState)}>
             {dt(locale, "update.check")}
@@ -87,8 +87,8 @@ export function HdmSpyCard({ locale }: { locale: Locale }) {
     .map((e) => (e.dir === "request" ? `→ op ${e.op}  ${e.json}` : `← op ${e.op}  code ${e.code}  ${e.json}`));
 
   return (
-    <section className="pc-ip-card">
-      <h2>{dt(locale, "spy.title")}</h2>
+    <section className="spy">
+      <h4>{dt(locale, "spy.title")}</h4>
       <p className="hint">{dt(locale, "spy.hint")}</p>
       <div className="update-row">
         {state.running ? (

@@ -73,7 +73,7 @@ export default function LandingPage() {
             </div>
           </div>
           <div className="pos-mock">
-            <div className="muted" style={{ color: "#c9d7e4", marginBottom: 8 }}>
+            <div className="muted">
               {t("hero.live")}
             </div>
             <div className="screen">
