@@ -69,3 +69,16 @@ describe("buildSalePayload variant 6", () => {
     expect(buildSalePayload(b).payload.useExtPOS).toBe(false);
   });
 });
+
+import { toDecimalJson } from "./payload.js";
+describe("toDecimalJson", () => {
+  it("writes amounts with a decimal point", () => {
+    const json = toDecimalJson({ seq: 3, paidAmount: 200, paidAmountCard: 0, items: [{ qty: 2, price: 100.5, dep: 1 }] });
+    expect(json).toContain('"paidAmount":200.0');
+    expect(json).toContain('"paidAmountCard":0.0');
+    expect(json).toContain('"qty":2.0');
+    expect(json).toContain('"price":100.5');
+    expect(json).toContain('"seq":3');
+    expect(json).toContain('"dep":1');
+  });
+});
