@@ -321,7 +321,12 @@ export class TcpHdmClient implements HdmClient {
     }
     this.sessionKey = decodeSessionKey(key);
     this.seq = 0;
+    // сведения об аппарате из ответа входа (без ключа сессии): модель/версия нужны для диагностики
+    const { key: _k, ...rest } = response as Record<string, unknown>;
+    this.loginInfo = JSON.stringify(rest).slice(0, 400);
   }
+
+  private loginInfo = "";
 
   /** Время последней успешной операции (для индикатора статуса без обращения к аппарату). */
   lastOkAt = 0;
@@ -514,10 +519,14 @@ export class TcpHdmClient implements HdmClient {
     let operators = "";
     let deps = "";
     let listError = "";
+    let listInfo = "";
     try {
       const list = await this.exchange(HDM_OP.LIST, { password: this.config.password });
       const body = ((list.list as Record<string, unknown> | undefined) ?? list) as { c?: Array<{ id?: number; name?: string }>; d?: unknown };
       if (body.d !== undefined) deps = `deps ${JSON.stringify(body.d).slice(0, 160)}`;
+      const { c: _c, d: _d, ...listRest } = body as Record<string, unknown>;
+      const listKeys = Object.keys(listRest).filter((k) => !/pass|pin|key|token/i.test(k));
+      if (listKeys.length) listInfo = `list ${JSON.stringify(Object.fromEntries(listKeys.map((k) => [k, listRest[k]]))).slice(0, 300)}`;
       operators = (body.c ?? []).map((o) => `${o.id} ${o.name ?? ""}`.trim()).join(", ");
       // список операторов не секретен; если разобрать его не удалось, показываем ответ как есть для диагностики
       if (!operators) operators = `raw ${JSON.stringify(list).slice(0, 200)}`;
@@ -540,7 +549,7 @@ export class TcpHdmClient implements HdmClient {
         pay = `pay n/a (${err instanceof Error ? err.message : String(err)})`;
         if (!this.isSessionActive()) await this.ensureSession().catch(() => undefined);
       }
-      const extra = [operators, deps, pay].filter(Boolean).join(" · ");
+      const extra = [operators, deps, listInfo, this.loginInfo ? `login ${this.loginInfo}` : "", pay].filter(Boolean).join(" · ");
       return { ok: true, detail: extra ? `${time} · ${extra}` : time };
     } catch (err) {
       const result = fail(err);
