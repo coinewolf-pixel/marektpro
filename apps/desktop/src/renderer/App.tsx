@@ -254,6 +254,7 @@ export function App() {
           hdmNotConfigured: dt(locale, "error.hdmNotConfigured"),
           hdmMissingFiscal: dt(locale, "error.hdmMissingFiscal"),
           failedPrefix: dt(locale, "pay.failed"),
+          cashRejected: dt(locale, "error.hdmCashRejected"),
         })
       );
     }
@@ -484,9 +485,9 @@ export function App() {
             <div className="muted">{dt(locale, "pay.total")}</div>
             <div className="total">{formatAmdAmount(total)} ֏</div>
             <div className="paygrid">
-              <button className={payment === "cash" ? "tab active" : "tab"} onClick={() => setPayment("cash")}>{dt(locale, "pos.cash")}</button>
-              <button className={payment === "card" ? "tab active" : "tab"} onClick={() => setPayment("card")}>{dt(locale, "pos.card")}</button>
-              <button className={payment === "mixed" ? "tab active" : "tab"} onClick={() => setPayment("mixed")}>{dt(locale, "pos.mixed")}</button>
+              <button className={payment === "cash" ? "tab active" : "tab"} onClick={() => { setPayment("cash"); setError(null); setPayFailed(false); }}>{dt(locale, "pos.cash")}</button>
+              <button className={payment === "card" ? "tab active" : "tab"} onClick={() => { setPayment("card"); setError(null); setPayFailed(false); }}>{dt(locale, "pos.card")}</button>
+              <button className={payment === "mixed" ? "tab active" : "tab"} onClick={() => { setPayment("mixed"); setError(null); setPayFailed(false); }}>{dt(locale, "pos.mixed")}</button>
             </div>
             {payment === "mixed" && (
               <label className="muted">{dt(locale, "pay.cashPart")}

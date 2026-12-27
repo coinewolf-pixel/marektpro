@@ -14,9 +14,12 @@ export function localizeCheckoutError(message: string, copy: {
   hdmNotConfigured: string;
   hdmMissingFiscal: string;
   failedPrefix: string;
+  cashRejected: string;
 }): string {
   if (message.includes("HDM_NOT_CONFIGURED")) return copy.hdmNotConfigured;
   if (message.includes("HDM_MISSING_FISCAL")) return copy.hdmMissingFiscal;
+  // ՀԴՄ отклоняет наличную сумму (188), хотя суммы верны: понятный текст вместо технического журнала
+  if (/response code 188\b/.test(message) && !/cash=0 /.test(message)) return `${copy.failedPrefix} ${copy.cashRejected}`.trim();
   const cleaned = message.replace(/^Error invoking remote method '[^']+':\s*/i, "").replace(/^Error:\s*/i, "");
   return `${copy.failedPrefix} ${cleaned}`.trim();
 }
