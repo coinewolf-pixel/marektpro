@@ -33,6 +33,8 @@ export interface HdmConnectionConfig {
   cashierPin: string;
   terminalConfig: HdmTerminalConfig;
   timeoutMs?: number;
+  /** Держать сессию открытой между операциями (logout не отправляется). ՀԴՄ принимает одно соединение. */
+  keepAlive?: boolean;
 }
 
 export interface HdmFiscalResponse {
@@ -318,7 +320,28 @@ export class TcpHdmClient implements HdmClient {
     this.seq = 0;
   }
 
+  /** Время последней успешной операции (для индикатора статуса без обращения к аппарату). */
+  lastOkAt = 0;
+  private chain: Promise<unknown> = Promise.resolve();
+
+  /** Операции с аппаратом выполняются строго по очереди: параллельный запрос ломает сессию. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  isSessionActive(): boolean {
+    return !!this.sessionKey && !!this.socket && !this.socket.destroyed;
+  }
+
+  /** Полное закрытие (выход из программы или смена настроек). */
+  dispose(): void {
+    this.close();
+  }
+
   async logout(): Promise<void> {
+    if (this.config.keepAlive) return;
     try {
       if (this.sessionKey) await this.exchange(HDM_OP.LOGOUT, { seq: this.nextSeq() });
     } finally {
@@ -326,13 +349,25 @@ export class TcpHdmClient implements HdmClient {
     }
   }
 
-  async printSale(input: Omit<BuildSalePayloadInput, "terminalConfig" | "seq">): Promise<HdmFiscalResponse> {
+  printSale(input: Omit<BuildSalePayloadInput, "terminalConfig" | "seq">): Promise<HdmFiscalResponse> {
+    return this.serial(() => this.printSaleImpl(input));
+  }
+
+  private async printSaleImpl(input: Omit<BuildSalePayloadInput, "terminalConfig" | "seq">): Promise<HdmFiscalResponse> {
     // Validate classifier codes and departments before opening a TCP socket.
     buildSalePayload({
       ...input,
       seq: 1,
       terminalConfig: this.config.terminalConfig,
     });
+    // сессия простаивала: проверяем лёгким запросом времени, что она жива (иначе чек ушёл бы в мёртвое соединение)
+    if (this.sessionKey && Date.now() - this.lastOkAt > 30_000) {
+      try {
+        await this.exchange(HDM_OP.DATE_TIME, { seq: this.nextSeq() });
+      } catch {
+        this.close();
+      }
+    }
     const tried: string[] = [];
     let lastErr: unknown;
     // Аппараты по-разному разбирают необязательные поля. Код 188 = отказ до печати,
@@ -374,7 +409,11 @@ export class TcpHdmClient implements HdmClient {
     throw new Error(`${msg} tried: ${tried.join(" ")}`);
   }
 
-  async printReturn(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse> {
+  printReturn(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse> {
+    return this.serial(() => this.printReturnImpl(input));
+  }
+
+  private async printReturnImpl(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse> {
     await this.ensureSession();
     // Always Op 6 (RETURN_RECEIPT), never Op 10
     const cmd = buildReturnPayload({ ...input, seq: this.nextSeq() });
@@ -385,7 +424,11 @@ export class TcpHdmClient implements HdmClient {
     return this.toFiscal(response);
   }
 
-  async lookupReturnableReceipt(crn: string, receiptId: string): Promise<Record<string, unknown>> {
+  lookupReturnableReceipt(crn: string, receiptId: string): Promise<Record<string, unknown>> {
+    return this.serial(() => this.lookupReturnableReceiptImpl(crn, receiptId));
+  }
+
+  private async lookupReturnableReceiptImpl(crn: string, receiptId: string): Promise<Record<string, unknown>> {
     await this.ensureSession();
     return this.exchange(HDM_OP.LOOKUP_RETURN, {
       seq: this.nextSeq(),
@@ -394,13 +437,21 @@ export class TcpHdmClient implements HdmClient {
     });
   }
 
-  async printReport(reportType: 1 | 2): Promise<void> {
+  printReport(reportType: 1 | 2): Promise<void> {
+    return this.serial(() => this.printReportImpl(reportType));
+  }
+
+  private async printReportImpl(reportType: 1 | 2): Promise<void> {
     await this.ensureSession();
     const type = reportType === 2 ? HDM_REPORT_TYPE.Z_REPORT : HDM_REPORT_TYPE.X_REPORT;
     await this.exchange(HDM_OP.REPORT, { seq: this.nextSeq(), reportType: type });
   }
 
-  async cashInOut(amountAmd: number, isCashIn: boolean, description: string): Promise<void> {
+  cashInOut(amountAmd: number, isCashIn: boolean, description: string): Promise<void> {
+    return this.serial(() => this.cashInOutImpl(amountAmd, isCashIn, description));
+  }
+
+  private async cashInOutImpl(amountAmd: number, isCashIn: boolean, description: string): Promise<void> {
     await this.ensureSession();
     await this.exchange(HDM_OP.CASH_IN_OUT, {
       seq: this.nextSeq(),
@@ -415,7 +466,11 @@ export class TcpHdmClient implements HdmClient {
    * Проверка связи по шагам, чтобы было видно, где именно ошибка:
    * LIST (op 1, только пароль интеграции) -> LOGIN (op 2, оператор и PIN) -> TIME (op 12).
    */
-  async ping(): Promise<{ ok: boolean; detail: string }> {
+  ping(): Promise<{ ok: boolean; detail: string }> {
+    return this.serial(() => this.pingImpl());
+  }
+
+  private async pingImpl(): Promise<{ ok: boolean; detail: string }> {
     try {
       return await this.pingSteps();
     } finally {
@@ -494,6 +549,7 @@ export class TcpHdmClient implements HdmClient {
         }
         throw new Error(`ՀԴՄ response code ${responseHeader.responseCode}${extra}`);
       }
+      this.lastOkAt = Date.now();
       if (body.length === 0) return {};
       return decodeJson(decrypt3Des(body, key));
     } catch (err) {
