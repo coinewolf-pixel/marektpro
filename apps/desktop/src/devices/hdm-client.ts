@@ -496,10 +496,12 @@ export class TcpHdmClient implements HdmClient {
       detail: `${step}: ${err instanceof Error ? err.message : String(err)}`,
     });
     let operators = "";
+    let deps = "";
     let listError = "";
     try {
       const list = await this.exchange(HDM_OP.LIST, { password: this.config.password });
-      const body = ((list.list as Record<string, unknown> | undefined) ?? list) as { c?: Array<{ id?: number; name?: string }> };
+      const body = ((list.list as Record<string, unknown> | undefined) ?? list) as { c?: Array<{ id?: number; name?: string }>; d?: unknown };
+      if (body.d !== undefined) deps = `deps ${JSON.stringify(body.d).slice(0, 160)}`;
       operators = (body.c ?? []).map((o) => `${o.id} ${o.name ?? ""}`.trim()).join(", ");
       // список операторов не секретен; если разобрать его не удалось, показываем ответ как есть для диагностики
       if (!operators) operators = `raw ${JSON.stringify(list).slice(0, 200)}`;
@@ -513,7 +515,17 @@ export class TcpHdmClient implements HdmClient {
       step = "TIME";
       const response = await this.exchange(HDM_OP.DATE_TIME, { seq: this.nextSeq() });
       const time = typeof response.dt === "string" ? response.dt : "ok";
-      return { ok: true, detail: operators ? `${time} · ${operators}` : time };
+      // возможности аппарата для диагностики: платёжные системы (без секретов)
+      let pay = "";
+      try {
+        const ps = await this.exchange(HDM_OP.PAYMENT_SYSTEMS, { seq: this.nextSeq() });
+        pay = `pay ${JSON.stringify(ps).slice(0, 200)}`;
+      } catch (err) {
+        pay = `pay n/a (${err instanceof Error ? err.message : String(err)})`;
+        if (!this.isSessionActive()) await this.ensureSession().catch(() => undefined);
+      }
+      const extra = [operators, deps, pay].filter(Boolean).join(" · ");
+      return { ok: true, detail: extra ? `${time} · ${extra}` : time };
     } catch (err) {
       const result = fail(err);
       const extra = operators ? ` (operators: ${operators})` : listError ? ` (LIST: ${listError})` : "";
