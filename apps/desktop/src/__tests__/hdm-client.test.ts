@@ -165,4 +165,58 @@ describe("TCP client against a local mock ՀԴՄ", () => {
 
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   });
+
+  it("keeps the whole session on one TCP connection (the session key is bound to the connection)", async () => {
+    const password = "hdm-pass";
+    const passwordKey = derivePasswordKey(password);
+    let connections = 0;
+    const server = net.createServer((socket) => {
+      connections += 1;
+      let loggedIn = false;
+      let pending = Buffer.alloc(0);
+      socket.on("data", (chunk) => {
+        pending = Buffer.concat([pending, chunk]);
+        while (pending.length >= 12) {
+          const header = parseRequestHeader(pending.subarray(0, 12));
+          if (pending.length < 12 + header.length) return;
+          const body = pending.subarray(12, 12 + header.length);
+          pending = pending.subarray(12 + header.length);
+          const passwordOp = header.op === HDM_OP.LOGIN || header.op === HDM_OP.LIST;
+          if (!passwordOp && !loggedIn) {
+            socket.write(buildResponseHeader(102, 0)); // как реальный аппарат: ключ сессии принадлежит другому соединению
+            continue;
+          }
+          const key = passwordOp ? passwordKey : SESSION_KEY;
+          decrypt3Des(body, key);
+          let payload: Record<string, unknown> = {};
+          if (header.op === HDM_OP.LOGIN) {
+            loggedIn = true;
+            payload = { key: SESSION_KEY_B64 };
+          }
+          if (header.op === HDM_OP.LIST) payload = { c: [{ id: 3, name: "Op", deps: [1] }] };
+          if (header.op === HDM_OP.DATE_TIME) payload = { dt: "2026-12-27 13:00:00" };
+          const encrypted = encrypt3Des(Buffer.from(JSON.stringify(payload), "utf8"), key);
+          socket.write(Buffer.concat([buildResponseHeader(200, encrypted.length), encrypted]));
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no port");
+    const client = new TcpHdmClient({
+      host: "127.0.0.1",
+      port: address.port,
+      password,
+      cashierId: 3,
+      cashierPin: "1234",
+      terminalConfig: { useExtPOS: false },
+      timeoutMs: 3000,
+    });
+    const ping = await client.ping();
+    expect(ping.ok).toBe(true);
+    expect(ping.detail).toContain("2026-12-27");
+    expect(ping.detail).toContain("3 Op");
+    expect(connections).toBe(1);
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  });
 });
