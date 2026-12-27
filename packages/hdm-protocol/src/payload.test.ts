@@ -82,3 +82,20 @@ describe("toDecimalJson", () => {
     expect(json).toContain('"dep":1');
   });
 });
+
+describe("cashAsPartial", () => {
+  it("moves cash into partialAmount and zeroes paidAmount only when enabled", () => {
+    const base = {
+      seq: 1,
+      paidAmount: 100,
+      paidAmountCard: 0,
+      terminalConfig: { useExtPOS: false },
+      items: [{ dep: 1, qty: 1, price: 100, productCode: "1", productName: "T", adgCode: "8544", unit: "հատ" }],
+    };
+    const off = buildSalePayload(base).payload;
+    expect(off.paidAmount).toBe(100);
+    const on = buildSalePayload({ ...base, cashAsPartial: true }).payload;
+    expect(on.paidAmount).toBe(0);
+    expect(on.partialAmount).toBe(100);
+  });
+});

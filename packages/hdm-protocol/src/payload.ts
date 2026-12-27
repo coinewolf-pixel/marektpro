@@ -55,6 +55,8 @@ export interface BuildSalePayloadInput {
   wireVariant?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
   /** Cash actually handed over by the customer (may exceed the bill); used by variant 4 only. */
   cashTendered?: number;
+  /** Наличные как partialAmount (paidAmount=0). Только по явной настройке для аппаратов, отклоняющих paidAmount кодом 188. */
+  cashAsPartial?: boolean;
 }
 
 /** 4 = paidAmount is the tendered cash (device computes change); 5 = no paidAmountCard key when it is 0. */
@@ -269,8 +271,11 @@ export function buildSalePayload(
     partnerTin: input.partnerTin ?? null,
     items,
   };
-  if (variant === 5 && input.paidAmountCard === 0) delete payload.paidAmountCard;
-  if (!compact || partial > 0) payload.partialAmount = partial;
+  if (input.cashAsPartial && input.paidAmount > 0) {
+    payload.partialAmount = (input.partialAmount ?? 0) + input.paidAmount;
+    payload.paidAmount = 0;
+  } else if (variant === 5 && input.paidAmountCard === 0) delete payload.paidAmountCard;
+  if (!input.cashAsPartial && (!compact || partial > 0)) payload.partialAmount = partial;
   if (!compact || prepaid > 0) payload.prePaymentAmount = prepaid;
   if (rawVariant === 11) {
     payload.rrn = "";

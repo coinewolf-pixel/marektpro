@@ -1003,6 +1003,10 @@ function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings:
           </label>
           <p className="hint">{dt(locale, "hw.useExtPosHelp")}</p>
         </fieldset>
+        <div>
+          <label><input type="checkbox" checked={Boolean(form.cashViaPartial)} onChange={(e) => setForm({ ...form, cashViaPartial: e.target.checked })} /> {dt(locale, "hw.cashPartial")}</label>
+          <p className="hint">{dt(locale, "hw.cashPartialHelp")}</p>
+        </div>
         <label><input type="checkbox" checked={form.scalesSimulation} onChange={(e) => setForm({ ...form, scalesSimulation: e.target.checked })} /> {dt(locale, "hw.simulation")} {dt(locale, "status.scales")}</label>
         <label><input type="checkbox" checked={form.printerSimulation} onChange={(e) => setForm({ ...form, printerSimulation: e.target.checked })} /> {dt(locale, "hw.simulation")} {dt(locale, "status.printer")}</label>
       </div>

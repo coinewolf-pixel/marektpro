@@ -38,6 +38,8 @@ export interface HdmConnectionConfig {
   timeoutMs?: number;
   /** Держать сессию открытой между операциями (logout не отправляется). ՀԴՄ принимает одно соединение. */
   keepAlive?: boolean;
+  /** Наличная часть отправляется как partialAmount (paidAmount=0): только для аппаратов, отклоняющих paidAmount (188). */
+  cashViaPartial?: boolean;
 }
 
 export interface HdmFiscalResponse {
@@ -431,6 +433,7 @@ export class TcpHdmClient implements HdmClient {
       await this.ensureSession();
       const cmd = buildSalePayload({
         ...input,
+        cashAsPartial: this.config.cashViaPartial === true,
         seq: this.nextSeq(),
         wireVariant: variant,
         terminalConfig: this.config.terminalConfig,
