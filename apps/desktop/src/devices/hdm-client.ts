@@ -270,10 +270,21 @@ export class TcpHdmClient implements HdmClient {
       return { socket: this.socket, reader: this.reader };
     }
     this.close();
-    const socket = await this.connect(timeoutMs);
+    // после перезапуска аппарат иногда принимает соединение не с первой попытки
+    let socket: net.Socket | undefined;
+    for (let attempt = 1; attempt <= 3 && !socket; attempt += 1) {
+      try {
+        socket = await this.connect(timeoutMs);
+      } catch (err) {
+        if (attempt === 3) throw err;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    if (!socket) throw new Error("ՀԴՄ connect failed");
     const reader = new SocketReader(socket);
+    const connected = socket;
     socket.once("close", () => {
-      if (this.socket === socket) {
+      if (this.socket === connected) {
         this.socket = null;
         this.reader = null;
         this.sessionKey = null;
@@ -328,6 +339,7 @@ export class TcpHdmClient implements HdmClient {
     // поэтому безопасно повторить с другим форматом запроса.
     for (const variant of SALE_WIRE_VARIANTS) {
       // вариант 4 имеет смысл только если клиент дал больше суммы чека
+      if (variant === 6 && input.paidAmountCard !== 0) continue;
       if (variant === 4 && !((input.cashTendered ?? 0) > input.paidAmount && input.paidAmountCard === 0)) continue;
       await this.ensureSession();
       const cmd = buildSalePayload({
@@ -339,7 +351,8 @@ export class TcpHdmClient implements HdmClient {
       if (cmd.op !== HDM_OP.SALE_RECEIPT) {
         throw new Error("Sale must use Op 4");
       }
-      if (cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
+      // useExtPOS приходит из настроек; единственное исключение - вариант 6 для чека без безналичной части
+      if (variant !== 6 && cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
         throw new Error("useExtPOS must come from terminal config");
       }
       try {

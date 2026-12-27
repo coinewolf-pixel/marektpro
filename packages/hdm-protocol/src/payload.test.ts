@@ -57,3 +57,15 @@ describe("buildSalePayload cash variants", () => {
     expect("paidAmountCard" in buildSalePayload({ ...cash, wireVariant: 5 }).payload).toBe(false);
   });
 });
+
+describe("buildSalePayload variant 6", () => {
+  const b = {
+    seq: 1, paidAmount: 200, paidAmountCard: 0, terminalConfig: { useExtPOS: false },
+    items: [{ dep: 1, qty: 2, price: 100, productCode: "A1", productName: "Cable", adgCode: "8544", unit: "pcs" }],
+  };
+  it("sets useExtPOS only for cash-only receipts", () => {
+    expect(buildSalePayload({ ...b, wireVariant: 6 }).payload.useExtPOS).toBe(true);
+    expect(buildSalePayload({ ...b, paidAmount: 0, paidAmountCard: 200, wireVariant: 6 }).payload.useExtPOS).toBe(false);
+    expect(buildSalePayload(b).payload.useExtPOS).toBe(false);
+  });
+});
