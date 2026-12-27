@@ -361,7 +361,8 @@ export function App() {
         </button>
         <button className="ghost" onClick={() => setShowPinSwitch(true)}>{dt(locale, "user.switch")}</button>
         <button className="ghost" onClick={() => void api.logout().then(() => applySession())}>{dt(locale, "user.logout")}</button>
-        <nav className="tabs">
+      </header>
+      <nav className="sidenav">
           {([
             ["pos", "tab.pos"],
             ["receipts", "tab.receipts"],
@@ -371,15 +372,14 @@ export function App() {
           ] as const)
             .filter(([id]) => visiblePosTabs(user?.role).includes(id))
             .map(([id, key]) => (
-            <button key={id} className={`tab ${tab === id ? "active" : ""}`} onClick={() => {
+            <button key={id} className={`side-item ${tab === id ? "active" : ""}`} onClick={() => {
               setTab(id);
               if (id === "receipts") void api.listReceipts().then(setReceipts);
               if (id === "shift") void api.getShift().then(setShiftInfo);
               if (id === "hardware") void api.getSettings().then(setSettings);
-            }}>{dt(locale, key)}</button>
+            }}><TabIcon id={id} /><span>{dt(locale, key)}</span></button>
           ))}
-        </nav>
-      </header>
+      </nav>
 
       {tab === "pos" && (
         <div className="pos">
@@ -597,6 +597,22 @@ export function App() {
   );
 }
 
+const TAB_ICON_PATHS: Record<string, string> = {
+  pos: "M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.7a1 1 0 0 0 1-.8L20 8H6.2M9 20a1 1 0 1 0 0-.01M17 20a1 1 0 1 0 0-.01",
+  receipts: "M6 3h12v18l-3-2-3 2-3-2-3 2V3zM9 8h6M9 12h6",
+  shift: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
+  products: "M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM12 12l8-4.5M12 12v9M12 12L4 7.5",
+  hardware: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 12h2m12 0h2M12 4v2m0 12v2M6.3 6.3l1.4 1.4m8.6 8.6 1.4 1.4m0-11.4-1.4 1.4M7.7 16.3l-1.4 1.4",
+};
+
+function TabIcon({ id }: { id: string }) {
+  return (
+    <svg className="side-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={TAB_ICON_PATHS[id] ?? ""} />
+    </svg>
+  );
+}
+
 function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Locale; receipts: ReceiptRecord[]; canReturn: boolean; onReload: () => void }) {
   const [selected, setSelected] = useState<ReceiptRecord | null>(null);
   const [qty, setQty] = useState<Record<number, number>>({});
@@ -684,8 +700,22 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
     setCatalogHits(await window.marketpro.searchMasterCatalog(value.trim(), searchAll));
   }
 
+  const totalUnits = products.reduce((sum, p) => sum + (p.stockQty > 0 ? p.stockQty : 0), 0);
+  const outOfStock = products.filter((p) => p.stockQty <= 0).length;
+
   return (
     <div className="view">
+      <div className="page-head">
+        <div>
+          <h2>{dt(locale, "products.pageTitle")}</h2>
+          <span className="muted">{dt(locale, "products.pageSub")}</span>
+        </div>
+        <div className="stat-cards">
+          <div className="stat-card"><span>{dt(locale, "products.statTotal")}</span><strong>{products.length}</strong></div>
+          <div className="stat-card"><span>{dt(locale, "products.statUnits")}</span><strong>{formatAmdAmount(Math.round(totalUnits))}</strong></div>
+          <div className={`stat-card ${outOfStock > 0 ? "warn" : ""}`}><span>{dt(locale, "products.statOut")}</span><strong>{outOfStock}</strong></div>
+        </div>
+      </div>
       {canStock && (
         <div className="formgrid">
           <label>{dt(locale, "products.sku")}<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></label>
