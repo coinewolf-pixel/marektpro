@@ -65,10 +65,21 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     simulation: db.getSettings().printerSimulation,
   });
 
-  const getHdm = (): HdmClient => {
-    const settings = db.getSettings();
-    return new TcpHdmClient(hdmConfigFromSettings(settings));
+  // Один общий клиент с долгой сессией: ՀԴՄ принимает одно соединение, а новые входы после
+  // каждой операции и фоновые проверки статуса вешали аппарат.
+  let sharedHdm: TcpHdmClient | null = null;
+  let sharedKey = "";
+  const sharedClient = (): TcpHdmClient => {
+    const config = { ...hdmConfigFromSettings(db.getSettings()), keepAlive: true };
+    const key = JSON.stringify(config);
+    if (!sharedHdm || key !== sharedKey) {
+      sharedHdm?.dispose();
+      sharedHdm = new TcpHdmClient(config);
+      sharedKey = key;
+    }
+    return sharedHdm;
   };
+  const getHdm = (): HdmClient => sharedClient();
 
   const reloadDevices = async () => {
     await scales.disconnect();
@@ -92,8 +103,9 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     const settings = db.getSettings();
     let hdm: HardwareStatus["hdm"] = "offline";
     if (isHdmEndpointConfigured(settings.hdmHost, settings.hdmPort)) {
-      const ping = await getHdm().ping();
-      hdm = ping.ok ? "ready" : "offline";
+      // индикатор статуса НЕ обращается к аппарату: только состояние общей сессии и последняя успешная операция
+      const client = sharedClient();
+      hdm = client.isSessionActive() || Date.now() - client.lastOkAt < 10 * 60_000 ? "ready" : "offline";
     }
     return {
       scanner: "ready",
@@ -110,13 +122,14 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     if (!host) {
       return { ok: false, code: "empty_host", detail: "" };
     }
-    const client = new TcpHdmClient({
-      ...hdmConfigFromSettings(settings),
-      host,
-      port,
-    });
+    const sameTarget = host === settings.hdmHost.trim() && port === (Number(settings.hdmPort) || 1025);
+    // для текущего аппарата проверяем через общую сессию (второе соединение аппарат не примет)
+    const client = sameTarget
+      ? sharedClient()
+      : new TcpHdmClient({ ...hdmConfigFromSettings(settings), host, port });
+    if (sameTarget) sharedHdm?.dispose();
     const ping = await client.ping();
-    await client.logout().catch(() => undefined);
+    if (!sameTarget) client.dispose();
     if (ping.ok) {
       return { ok: true, code: "ok", detail: ping.detail };
     }
