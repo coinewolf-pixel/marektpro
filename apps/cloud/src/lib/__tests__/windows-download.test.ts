@@ -50,9 +50,9 @@ describe("/api/download/windows", () => {
     expect(headRes.status).toBe(401);
   });
 
-  it("returns 503 when no local installer or proxy URL is configured", async () => {
+  it("returns 503 when no local installer exists and the download source is unreachable", async () => {
     process.env.WINDOWS_INSTALLER_PATH = path.join(tmpdir(), "missing-MarketPro-POS-Setup.exe");
-    delete process.env.WINDOWS_INSTALLER_URL;
+    process.env.WINDOWS_INSTALLER_URL = "http://127.0.0.1:1/MarketPro-POS-Setup.exe";
 
     const res = await GET(authenticatedRequest());
     expect(res.status).toBe(503);

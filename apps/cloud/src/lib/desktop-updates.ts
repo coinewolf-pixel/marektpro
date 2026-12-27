@@ -1,3 +1,4 @@
+import { DEFAULT_WINDOWS_INSTALLER_URL } from "./windows-download";
 /** Файлы, которые касса может запросить для автообновления. Любое другое имя отклоняется. */
 export const UPDATE_FILES = ["latest.yml", "MarketPro-POS-Setup.exe", "MarketPro-POS-Setup.exe.blockmap"] as const;
 
@@ -5,7 +6,7 @@ export function updateUpstreamUrl(file: string, env: Record<string, string | und
   if (!(UPDATE_FILES as readonly string[]).includes(file)) return null;
   let base = env.WINDOWS_UPDATE_BASE_URL?.trim();
   if (!base) {
-    const installer = env.WINDOWS_INSTALLER_URL?.trim();
+    const installer = env.WINDOWS_INSTALLER_URL?.trim() || DEFAULT_WINDOWS_INSTALLER_URL;
     if (installer) base = installer.slice(0, installer.lastIndexOf("/"));
   }
   if (!base) return null;
