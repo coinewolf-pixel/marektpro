@@ -14,7 +14,8 @@ export const HDM_OP = {
   REPORT: 9,
   LOOKUP_RETURN: 10,
   CASH_IN_OUT: 11,
-  DATE_TIME: 13,
+  /** ГНК v0.7.3 §4.4.1: 12 = получение даты и времени устройства; 13 = печать образца чека (не использовать для проверки связи). */
+  DATE_TIME: 12,
 } as const;
 
 export type HdmOpCode = (typeof HDM_OP)[keyof typeof HDM_OP];
