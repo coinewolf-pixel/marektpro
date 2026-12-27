@@ -333,14 +333,37 @@ export class TcpHdmClient implements HdmClient {
     });
   }
 
+  /**
+   * Проверка связи по шагам, чтобы было видно, где именно ошибка:
+   * LIST (op 1, только пароль интеграции) -> LOGIN (op 2, оператор и PIN) -> TIME (op 12).
+   */
   async ping(): Promise<{ ok: boolean; detail: string }> {
+    let step = "LIST";
+    const fail = (err: unknown) => ({
+      ok: false,
+      detail: `${step}: ${err instanceof Error ? err.message : String(err)}`,
+    });
+    let operators = "";
+    let listError = "";
     try {
-      await this.ensureSession();
-      const response = await this.exchange(HDM_OP.DATE_TIME, { seq: this.nextSeq() });
-      const detail = typeof response.dt === "string" ? response.dt : "ok";
-      return { ok: true, detail };
+      const list = await this.exchange(HDM_OP.LIST, { password: this.config.password });
+      const body = ((list.list as Record<string, unknown> | undefined) ?? list) as { c?: Array<{ id?: number; name?: string }> };
+      operators = (body.c ?? []).map((o) => `${o.id} ${o.name ?? ""}`.trim()).join(", ");
     } catch (err) {
-      return { ok: false, detail: err instanceof Error ? err.message : String(err) };
+      // список операторов нужен только для подсказки: если аппарат его не отдаёт, продолжаем проверку входа
+      listError = err instanceof Error ? err.message : String(err);
+    }
+    try {
+      step = "LOGIN";
+      await this.ensureSession();
+      step = "TIME";
+      const response = await this.exchange(HDM_OP.DATE_TIME, { seq: this.nextSeq() });
+      const time = typeof response.dt === "string" ? response.dt : "ok";
+      return { ok: true, detail: operators ? `${time} · ${operators}` : time };
+    } catch (err) {
+      const result = fail(err);
+      const extra = operators ? ` (operators: ${operators})` : listError ? ` (LIST: ${listError})` : "";
+      return { ...result, detail: `${result.detail}${extra}` };
     }
   }
 
