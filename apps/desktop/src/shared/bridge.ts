@@ -66,6 +66,7 @@ export interface MarketProBridge {
   testHdm(target?: { host?: string; port?: number }): Promise<HdmTestResult>;
   spyStart(): Promise<{ running: boolean; port: number }>;
   spyStop(): Promise<void>;
+  diagSimpleCash(): Promise<string>;
   spyState(): Promise<{ running: boolean; entries: Array<{ at: string; dir: string; op: number; code?: number; json: string }> }>;
   getLocalNetworkInfo(): Promise<LocalNetworkInfo>;
   discoverHdm(port?: number): Promise<HdmDiscoverHit[]>;

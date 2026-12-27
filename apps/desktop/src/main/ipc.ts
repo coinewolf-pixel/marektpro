@@ -359,6 +359,10 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     requirePerm("shift_admin");
     runtime.spyStop();
   });
+  ipcMain.handle("hdm:diagSimpleCash", async () => {
+    requirePerm("shift_admin");
+    return runtime.diagSimpleCash();
+  });
   ipcMain.handle("spy:state", async () => {
     requirePerm("shift_admin");
     return runtime.spyState();

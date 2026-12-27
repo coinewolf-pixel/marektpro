@@ -52,6 +52,7 @@ const bridge: MarketProBridge = {
   printPriceTag: (productId) => ipcRenderer.invoke("hardware:printTag", productId),
   testHdm: (target) => ipcRenderer.invoke("hardware:testHdm", target),
   spyStart: () => ipcRenderer.invoke("spy:start"),
+  diagSimpleCash: () => ipcRenderer.invoke("hdm:diagSimpleCash"),
   spyStop: () => ipcRenderer.invoke("spy:stop"),
   spyState: () => ipcRenderer.invoke("spy:state"),
   getLocalNetworkInfo: () => ipcRenderer.invoke("network:getLocalInfo"),

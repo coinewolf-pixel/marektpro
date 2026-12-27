@@ -28,6 +28,7 @@ export interface DesktopRuntime {
   testHdm: (target?: { host?: string; port?: number }) => Promise<HdmTestResult>;
   spyStart: () => Promise<{ running: boolean; port: number }>;
   spyStop: () => void;
+  diagSimpleCash: () => Promise<string>;
   spyState: () => { running: boolean; entries: Array<{ at: string; dir: string; op: number; code?: number; json: string }> };
 }
 
@@ -172,6 +173,7 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
       return { running: true, port };
     },
     spyStop: () => spy.stop(),
+    diagSimpleCash: async (): Promise<string> => sharedClient().diagnosticSimpleCash(1, 1),
     spyState: () => ({ running: spy.running, entries: spy.list().slice(-40) }),
   };
 }

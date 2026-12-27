@@ -10,6 +10,7 @@ import {
   buildReturnPayload,
   buildSalePayload,
   SALE_WIRE_VARIANTS,
+  buildDiagnosticSimpleCashPayload,
   toDecimalJson,
   type BuildReturnPayloadInput,
   type BuildSalePayloadInput,
@@ -55,6 +56,7 @@ export interface HdmClient {
   ping(): Promise<{ ok: boolean; detail: string }>;
   login(): Promise<void>;
   logout(): Promise<void>;
+  diagnosticSimpleCash?(dep: number, amountAmd: number): Promise<string>;
 }
 
 export const HDM_PROTOCOL_VERSION = 0x05;
@@ -336,6 +338,20 @@ export class TcpHdmClient implements HdmClient {
 
   isSessionActive(): boolean {
     return !!this.sessionKey && !!this.socket && !this.socket.destroyed;
+  }
+
+  /** Диагностика: простой чек наличными (mode 1) на малую сумму. Возвращает текст результата. */
+  diagnosticSimpleCash(dep: number, amountAmd: number): Promise<string> {
+    return this.serial(async () => {
+      try {
+        await this.ensureSession();
+        const cmd = buildDiagnosticSimpleCashPayload(this.nextSeq(), dep, amountAmd);
+        await this.exchange(cmd.op, cmd.payload, 45000);
+        return "OK";
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    });
   }
 
   /** Полное закрытие (выход из программы или смена настроек). */
