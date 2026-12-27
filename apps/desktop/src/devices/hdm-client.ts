@@ -9,6 +9,7 @@ import {
   HDM_REPORT_TYPE,
   buildReturnPayload,
   buildSalePayload,
+  SALE_WIRE_VARIANTS,
   type BuildReturnPayloadInput,
   type BuildSalePayloadInput,
   type HdmTerminalConfig,
@@ -321,28 +322,40 @@ export class TcpHdmClient implements HdmClient {
       seq: 1,
       terminalConfig: this.config.terminalConfig,
     });
-    await this.ensureSession();
-    const cmd = buildSalePayload({
-      ...input,
-      seq: this.nextSeq(),
-      terminalConfig: this.config.terminalConfig,
-    });
-    if (cmd.op !== HDM_OP.SALE_RECEIPT) {
-      throw new Error("Sale must use Op 4");
+    const tried: string[] = [];
+    let lastErr: unknown;
+    // Аппараты по-разному разбирают необязательные поля. Код 188 = отказ до печати,
+    // поэтому безопасно повторить с другим форматом запроса.
+    for (const variant of SALE_WIRE_VARIANTS) {
+      await this.ensureSession();
+      const cmd = buildSalePayload({
+        ...input,
+        seq: this.nextSeq(),
+        wireVariant: variant,
+        terminalConfig: this.config.terminalConfig,
+      });
+      if (cmd.op !== HDM_OP.SALE_RECEIPT) {
+        throw new Error("Sale must use Op 4");
+      }
+      if (cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
+        throw new Error("useExtPOS must come from terminal config");
+      }
+      try {
+        const response = await this.exchange(cmd.op, cmd.payload);
+        return this.toFiscal(response);
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const p = cmd.payload;
+        const lines = p.items.map((i) => `${i.qty}x${i.price}`).join(",");
+        tried.push(`v${variant}[cash=${p.paidAmount} card=${p.paidAmountCard} ext=${p.useExtPOS} items=${lines}]`);
+        if (!/response code 188\b/.test(msg)) {
+          throw new Error(`${msg} ${tried.join(" ")}`);
+        }
+      }
     }
-    if (cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
-      throw new Error("useExtPOS must come from terminal config");
-    }
-    try {
-      const response = await this.exchange(cmd.op, cmd.payload);
-      return this.toFiscal(response);
-    } catch (err) {
-      // сводка отправленных сумм помогает найти причину кодов 152/167/168/188 (без паролей и персональных данных)
-      const p = cmd.payload;
-      const lines = p.items.map((i) => `${i.qty}x${i.price}`).join(",");
-      const summary = `[sent cash=${p.paidAmount} card=${p.paidAmountCard} ext=${p.useExtPOS} items=${lines}]`;
-      throw new Error(`${err instanceof Error ? err.message : String(err)} ${summary}`);
-    }
+    const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
+    throw new Error(`${msg} tried: ${tried.join(" ")}`);
   }
 
   async printReturn(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse> {
