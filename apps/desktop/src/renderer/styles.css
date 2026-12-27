@@ -1,15 +1,16 @@
 :root {
   color-scheme: dark;
-  --bg: #0f1720;
-  --panel: #172230;
-  --panel-2: #1e2c3d;
-  --line: #2c3e52;
-  --text: #eef4fb;
-  --muted: #93a4b8;
-  --accent: #f5b942;
-  --accent-2: #3dd68c;
+  --bg: #050c1c;
+  --panel: #0a1830;
+  --panel-2: #0f2142;
+  --line: #1c3562;
+  --text: #f1f6ff;
+  --muted: #8ea3c7;
+  --accent: #ffc247;
+  --accent-2: #2fe08a;
   --danger: #ff6b6b;
-  --cash: #4ea1ff;
+  --cash: #3b8bff;
+  --neon: #2f7bff;
   font-family: "Segoe UI", "Noto Sans Armenian", "Noto Sans", sans-serif;
 }
 
@@ -147,3 +148,69 @@ table.data th, table.data td { border-bottom: 1px solid var(--line); padding: 8p
 
 .update-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: #14532d; color: #ecfdf5; font-size: 14px; }
 .update-actions { display: flex; gap: 8px; }
+
+/* ===== Дизайн "Neon POS" (только оформление, логика не затронута) ===== */
+html, body, #root { background: radial-gradient(1200px 700px at 70% -10%, #0e2250 0%, var(--bg) 60%) fixed; }
+.topbar {
+  background: linear-gradient(180deg, #0b1a38, #07122a); border-bottom: 1px solid var(--line);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .35); min-height: 60px;
+}
+.brand { font-size: 20px; color: #fff; text-shadow: 0 0 14px rgba(47, 123, 255, .8); }
+.brand small { color: var(--muted); text-shadow: none; }
+.tab, .chip, .ghost, .primary, .danger, .numpad button, .notes button, .paygrid button, .queues button {
+  border-radius: 12px; border: 1px solid var(--line); background: linear-gradient(180deg, #10264d, #0b1c3b);
+  color: var(--text); transition: box-shadow .15s, border-color .15s, transform .05s;
+}
+.tab:hover, .ghost:hover, .numpad button:hover, .notes button:hover, .paygrid button:hover, .queues button:hover {
+  border-color: var(--neon); box-shadow: 0 0 12px rgba(47, 123, 255, .45);
+}
+button:active { transform: translateY(1px); }
+.tab.active, .queues button.active {
+  background: linear-gradient(180deg, #2f86ff, #1a63e0); border-color: #6aa8ff; color: #fff;
+  box-shadow: 0 0 18px rgba(47, 123, 255, .65);
+}
+.chip { background: rgba(16, 38, 77, .6); border-radius: 999px; }
+.panel, .pc-ip-card, .modal .card, .auth-card {
+  background: linear-gradient(180deg, rgba(13, 30, 62, .92), rgba(8, 20, 44, .92));
+  border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+}
+.searchrow input {
+  background: #07122a; border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; font-size: 16px;
+}
+.searchrow input:focus, .tender-input:focus { outline: none; border-color: var(--neon); box-shadow: 0 0 0 3px rgba(47, 123, 255, .25); }
+.cart th { color: var(--muted); font-weight: 600; font-size: 13px; border-bottom: 1px solid var(--line); }
+.cart td { border-bottom: 1px solid rgba(28, 53, 98, .6); padding: 10px 6px; }
+.cart td button {
+  min-width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line);
+  background: #10264d; color: var(--text); font-weight: 800;
+}
+.cart td:last-child button { border-radius: 10px; width: auto; padding: 0 10px; color: #ff9a9a; }
+.cart td input { background: #07122a; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+.badge { background: #12294f; border: 1px solid var(--line); border-radius: 8px; }
+.tile { background: linear-gradient(180deg, #10264d, #0b1c3b); border-radius: 14px; border-color: var(--line); }
+.tile:hover { border-color: var(--neon); box-shadow: 0 0 14px rgba(47, 123, 255, .4); }
+.total { font-size: 56px; color: var(--accent); text-shadow: 0 0 22px rgba(255, 194, 71, .35); }
+.tender-input { background: #07122a; border: 2px solid var(--neon); border-radius: 14px; box-shadow: 0 0 14px rgba(47, 123, 255, .3); }
+.change-readout { border-radius: 14px; background: #0f2142; }
+.change-readout.ok { background: #0a3a2b; color: var(--accent-2); box-shadow: 0 0 14px rgba(47, 224, 138, .25); }
+.numpad button { font-size: 22px; font-weight: 800; padding: 16px 8px; border-radius: 14px; }
+.notes button { font-weight: 700; }
+.primary {
+  background: linear-gradient(180deg, #2fe08a, #14a85c); border: 1px solid #5cf0a8; color: #04210f;
+  border-radius: 14px; font-size: 18px; font-weight: 800; padding: 18px;
+  box-shadow: 0 0 22px rgba(47, 224, 138, .45);
+}
+.primary:hover { box-shadow: 0 0 30px rgba(47, 224, 138, .7); border-color: #9bf7c8; }
+.primary:disabled { opacity: .5; }
+.pay-fail-banner { background: #2c1020; border: 1px solid #7a2a45; border-radius: 14px; }
+.success-banner { background: #0a3a2b; color: #b8f7d6; border-radius: 14px; }
+.view input, .view select, .formgrid input, .formgrid select, .auth-card input, .auth-card select {
+  background: #07122a; border: 1px solid var(--line); border-radius: 10px;
+}
+table.data th { color: var(--muted); }
+.update-banner { background: linear-gradient(90deg, #0e5a36, #14a85c); color: #fff; box-shadow: 0 4px 18px rgba(20, 168, 92, .4); }
+.update-banner button { border-radius: 10px; padding: 6px 12px; font-weight: 700; }
+.update-card .update-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.update-card strong { font-size: 22px; }
+.update-card .primary { width: auto; margin: 0; padding: 12px 20px; font-size: 15px; }
+.auth-screen { background: radial-gradient(circle at top, #10275a, #050c1c 60%); }

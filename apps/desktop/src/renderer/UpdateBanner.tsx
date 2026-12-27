@@ -5,7 +5,7 @@ import { dt } from "./i18n";
 
 export function UpdateBanner({ locale }: { locale: Locale }) {
   const api = window.marketpro;
-  const [state, setState] = useState<UpdateState>({ status: "idle", version: null, percent: 0 });
+  const [state, setState] = useState<UpdateState>({ status: "idle", version: null, percent: 0, current: "", error: null, checked: false });
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
 
   useEffect(() => {
@@ -28,5 +28,42 @@ export function UpdateBanner({ locale }: { locale: Locale }) {
         </button>
       </span>
     </div>
+  );
+}
+
+export function UpdateSettingsCard({ locale }: { locale: Locale }) {
+  const api = window.marketpro;
+  const [state, setState] = useState<UpdateState>({ status: "idle", version: null, percent: 0, current: "", error: null, checked: false });
+
+  useEffect(() => {
+    void api.getUpdateState().then(setState).catch(() => undefined);
+    return api.onUpdateState(setState);
+  }, [api]);
+
+  let line = dt(locale, "update.idle");
+  if (state.status === "checking") line = dt(locale, "update.checking");
+  else if (state.status === "downloading") line = `${dt(locale, "update.downloading")} ${state.version ?? ""} · ${state.percent}%`;
+  else if (state.status === "ready") line = `${dt(locale, "update.ready")} ${state.version}`;
+  else if (state.error) line = `${dt(locale, "update.failed")}: ${state.error}`;
+  else if (state.checked) line = dt(locale, "update.upToDate");
+
+  return (
+    <section className="pc-ip-card update-card">
+      <h2>{dt(locale, "update.title")}</h2>
+      <div className="update-row">
+        <div>
+          <strong>{state.current || "-"}</strong>
+          <div className={state.error ? "error" : "muted"}>{line}</div>
+          {state.status === "ready" && <div className="hint">{dt(locale, "update.safe")}</div>}
+        </div>
+        {state.status === "ready" ? (
+          <button type="button" className="primary" onClick={() => void api.installUpdate()}>{dt(locale, "update.install")}</button>
+        ) : (
+          <button type="button" disabled={state.status === "checking" || state.status === "downloading"} onClick={() => void api.checkUpdate().then(setState)}>
+            {dt(locale, "update.check")}
+          </button>
+        )}
+      </div>
+    </section>
   );
 }

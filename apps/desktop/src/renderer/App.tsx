@@ -1,4 +1,4 @@
-import { UpdateBanner } from "./UpdateBanner";
+import { UpdateBanner, UpdateSettingsCard } from "./UpdateBanner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AMD_BANKNOTES,
@@ -890,6 +890,7 @@ function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings:
 
   return (
     <div className="view">
+      <UpdateSettingsCard locale={locale} />
       <section className="pc-ip-card">
         <h2>{dt(locale, "hw.pcIpTitle")}</h2>
         {network && network.interfaces.length === 0 && <p className="hint">{dt(locale, "hw.pcIpNone")}</p>}
