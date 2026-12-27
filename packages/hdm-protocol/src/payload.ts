@@ -52,7 +52,7 @@ export interface BuildSalePayloadInput {
    * 0 = full (spec sample minus rrn/terminalId/PaymentSystem), 1 = omit zero partial/prepayment,
    * 2 = full + explicit null PaymentSystem/rrn/terminalId, 3 = both.
    */
-  wireVariant?: 0 | 1 | 2 | 3 | 4 | 5 | 6;
+  wireVariant?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
   /** Cash actually handed over by the customer (may exceed the bill); used by variant 4 only. */
   cashTendered?: number;
 }
@@ -63,7 +63,21 @@ export interface BuildSalePayloadInput {
  * useExtPOS=true; for a receipt without any cashless amount the flag carries no payment meaning,
  * but a device whose internal card program is enabled may reject the receipt (188) otherwise.
  */
-export const SALE_WIRE_VARIANTS = [0, 6, 1, 2, 3, 4, 5] as const;
+/**
+ * 7 = variant 0 and 8 = variant 6, but numbers are written with a decimal point (200.0) like the
+ * official manual samples; the caller serializes them with `toDecimalJson`.
+ */
+export const SALE_WIRE_VARIANTS = [0, 7, 6, 8, 1, 2, 3, 4, 5] as const;
+
+const DECIMAL_KEYS = new Set(["paidAmount", "paidAmountCard", "partialAmount", "prePaymentAmount", "price", "qty"]);
+
+/** JSON where the listed numeric fields always carry a decimal point (200 -> 200.0). */
+export function toDecimalJson(payload: unknown): string {
+  const marked = JSON.stringify(payload, (key, value) =>
+    typeof value === "number" && DECIMAL_KEYS.has(key) && Number.isFinite(value) ? `__DEC__${value}` : value
+  );
+  return marked.replace(/"__DEC__(-?[0-9.eE+-]+)"/g, (_m, num: string) => (/[.eE]/.test(num) ? num : `${num}.0`));
+}
 
 export interface HdmSaleItemWire {
   dep: number;
@@ -154,7 +168,8 @@ export function buildSalePayload(
     return wire;
   });
 
-  const variant = input.wireVariant ?? 0;
+  const rawVariant = input.wireVariant ?? 0;
+  const variant = rawVariant === 7 ? 0 : rawVariant === 8 ? 6 : rawVariant;
   const partial = input.partialAmount ?? 0;
   const prepaid = input.prePaymentAmount ?? 0;
   const compact = variant === 1 || variant === 3 || variant === 5;

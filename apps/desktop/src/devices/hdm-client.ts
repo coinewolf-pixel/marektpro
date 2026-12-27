@@ -10,6 +10,7 @@ import {
   buildReturnPayload,
   buildSalePayload,
   SALE_WIRE_VARIANTS,
+  toDecimalJson,
   type BuildReturnPayloadInput,
   type BuildSalePayloadInput,
   type HdmTerminalConfig,
@@ -322,6 +323,8 @@ export class TcpHdmClient implements HdmClient {
 
   /** Время последней успешной операции (для индикатора статуса без обращения к аппарату). */
   lastOkAt = 0;
+  private okCashVariant: (typeof SALE_WIRE_VARIANTS)[number] | undefined;
+  private okCardVariant: (typeof SALE_WIRE_VARIANTS)[number] | undefined;
   private chain: Promise<unknown> = Promise.resolve();
 
   /** Операции с аппаратом выполняются строго по очереди: параллельный запрос ломает сессию. */
@@ -372,9 +375,13 @@ export class TcpHdmClient implements HdmClient {
     let lastErr: unknown;
     // Аппараты по-разному разбирают необязательные поля. Код 188 = отказ до печати,
     // поэтому безопасно повторить с другим форматом запроса.
-    for (const variant of SALE_WIRE_VARIANTS) {
+    // формат, который аппарат уже принял для такого типа оплаты, пробуем первым
+    const cashOnly = input.paidAmountCard === 0;
+    const known = cashOnly ? this.okCashVariant : this.okCardVariant;
+    const order = known === undefined ? [...SALE_WIRE_VARIANTS] : [known, ...SALE_WIRE_VARIANTS.filter((v) => v !== known)];
+    for (const variant of order) {
       // вариант 4 имеет смысл только если клиент дал больше суммы чека
-      if (variant === 6 && input.paidAmountCard !== 0) continue;
+      if ((variant === 6 || variant === 8) && input.paidAmountCard !== 0) continue;
       if (variant === 4 && !((input.cashTendered ?? 0) > input.paidAmount && input.paidAmountCard === 0)) continue;
       await this.ensureSession();
       const cmd = buildSalePayload({
@@ -387,13 +394,16 @@ export class TcpHdmClient implements HdmClient {
         throw new Error("Sale must use Op 4");
       }
       // useExtPOS приходит из настроек; единственное исключение - вариант 6 для чека без безналичной части
-      if (variant !== 6 && cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
+      if (variant !== 6 && variant !== 8 && cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
         throw new Error("useExtPOS must come from terminal config");
       }
       try {
         // оплата картой ждёт, пока покупатель приложит карту: нужен длинный таймаут
-        const response = await this.exchange(cmd.op, cmd.payload, (cmd.payload.paidAmountCard ?? 0) > 0 ? 120000 : undefined);
-        return this.toFiscal(response);
+        const response = await this.exchange(cmd.op, cmd.payload, (cmd.payload.paidAmountCard ?? 0) > 0 ? 120000 : undefined, variant >= 7);
+        const fiscal = this.toFiscal(response);
+        if (cashOnly) this.okCashVariant = variant;
+        else this.okCardVariant = variant;
+        return fiscal;
       } catch (err) {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
@@ -521,7 +531,7 @@ export class TcpHdmClient implements HdmClient {
     return assertConfirmedFiscalResponse(response);
   }
 
-  private async exchange(op: number, payload: unknown, timeoutOverrideMs?: number): Promise<Record<string, unknown>> {
+  private async exchange(op: number, payload: unknown, timeoutOverrideMs?: number, decimals = false): Promise<Record<string, unknown>> {
     // Печать чека/отчёта аппарат делает дольше обычных запросов: короткий таймаут давал
     // "TCP timeout" при уже напечатанном чеке (риск дубля при повторе).
     const base = this.config.timeoutMs ?? 8000;
@@ -530,7 +540,7 @@ export class TcpHdmClient implements HdmClient {
     const { socket, reader } = await this.ensureSocket(timeoutMs);
     try {
       const key = usesPasswordKey(op) ? derivePasswordKey(this.config.password) : this.requireSessionKey();
-      const encrypted = encrypt3Des(encodeJson(payload), key);
+      const encrypted = encrypt3Des(decimals ? Buffer.from(toDecimalJson(payload), "utf8") : encodeJson(payload), key);
       const header = buildRequestHeader(op, encrypted.length);
       socket.write(Buffer.concat([header, encrypted]));
 
