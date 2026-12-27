@@ -267,3 +267,5 @@ table.data tr:hover td { background: rgba(47, 123, 255, .07); }
 }
 
 .paygrid { grid-template-columns: repeat(3, 1fr); }
+
+.spy-log { max-height: 320px; overflow: auto; background: #07122a; border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }

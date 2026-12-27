@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import { matchProductByBarcode } from "@marketpro/shared";
+import { HdmSpy } from "../devices/hdm-spy.js";
 import { TcpHdmClient, isHdmEndpointConfigured, type HdmClient } from "../devices/hdm-client.js";
 import { discoverHdmOnLan } from "../devices/hdm-discover.js";
 import { getLocalNetworkInfo } from "../shared/local-network.js";
@@ -25,6 +26,9 @@ export interface DesktopRuntime {
   getLocalNetworkInfo: () => LocalNetworkInfo;
   discoverHdm: (port?: number) => Promise<HdmDiscoverHit[]>;
   testHdm: (target?: { host?: string; port?: number }) => Promise<HdmTestResult>;
+  spyStart: () => Promise<{ running: boolean; port: number }>;
+  spyStop: () => void;
+  spyState: () => { running: boolean; entries: Array<{ at: string; dir: string; op: number; code?: number; json: string }> };
 }
 
 export function resolveClassifiersDir(): string {
@@ -67,6 +71,7 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
 
   // Один общий клиент с долгой сессией: ՀԴՄ принимает одно соединение, а новые входы после
   // каждой операции и фоновые проверки статуса вешали аппарат.
+  const spy = new HdmSpy();
   let sharedHdm: TcpHdmClient | null = null;
   let sharedKey = "";
   const sharedClient = (): TcpHdmClient => {
@@ -158,6 +163,16 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
         port: port && port > 0 ? port : db.getSettings().hdmPort || 1025,
       }),
     testHdm,
+    spyStart: async () => {
+      const s = db.getSettings();
+      sharedHdm?.dispose();
+      sharedHdm = null;
+      const port = Number(s.hdmPort) || 1025;
+      await spy.start(port, s.hdmHost.trim(), port, s.hdmPassword);
+      return { running: true, port };
+    },
+    spyStop: () => spy.stop(),
+    spyState: () => ({ running: spy.running, entries: spy.list().slice(-40) }),
   };
 }
 
