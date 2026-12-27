@@ -333,8 +333,16 @@ export class TcpHdmClient implements HdmClient {
     if (cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
       throw new Error("useExtPOS must come from terminal config");
     }
-    const response = await this.exchange(cmd.op, cmd.payload);
-    return this.toFiscal(response);
+    try {
+      const response = await this.exchange(cmd.op, cmd.payload);
+      return this.toFiscal(response);
+    } catch (err) {
+      // сводка отправленных сумм помогает найти причину кодов 152/167/168/188 (без паролей и персональных данных)
+      const p = cmd.payload;
+      const lines = p.items.map((i) => `${i.qty}x${i.price}`).join(",");
+      const summary = `[sent cash=${p.paidAmount} card=${p.paidAmountCard} ext=${p.useExtPOS} items=${lines}]`;
+      throw new Error(`${err instanceof Error ? err.message : String(err)} ${summary}`);
+    }
   }
 
   async printReturn(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse> {
@@ -442,7 +450,16 @@ export class TcpHdmClient implements HdmClient {
       const responseHeader = parseResponseHeader(responseHeaderBuf);
       const body = responseHeader.length > 0 ? await reader.readExact(responseHeader.length, timeoutMs) : Buffer.alloc(0);
       if (responseHeader.responseCode !== HDM_SUCCESS_CODE) {
-        throw new Error(`ՀԴՄ response code ${responseHeader.responseCode}`);
+        // аппарат иногда присылает в теле ошибки пояснение: пробуем расшифровать (без секретов)
+        let extra = "";
+        if (body.length > 0) {
+          try {
+            extra = ` ${JSON.stringify(decodeJson(decrypt3Des(body, key))).slice(0, 200)}`;
+          } catch {
+            extra = "";
+          }
+        }
+        throw new Error(`ՀԴՄ response code ${responseHeader.responseCode}${extra}`);
       }
       if (body.length === 0) return {};
       return decodeJson(decrypt3Des(body, key));
