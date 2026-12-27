@@ -46,7 +46,16 @@ export interface BuildSalePayloadInput {
   partnerTin?: string | null;
   terminalConfig: HdmTerminalConfig;
   items: SaleLineItemInput[];
+  /**
+   * Wire-format variant. Devices differ in how strictly they parse optional fields;
+   * the client retries the next variant when a device answers 188 (bad amounts, nothing is printed).
+   * 0 = full (spec sample minus rrn/terminalId/PaymentSystem), 1 = omit zero partial/prepayment,
+   * 2 = full + explicit null PaymentSystem/rrn/terminalId, 3 = both.
+   */
+  wireVariant?: 0 | 1 | 2 | 3;
 }
+
+export const SALE_WIRE_VARIANTS = [0, 1, 2, 3] as const;
 
 export interface HdmSaleItemWire {
   dep: number;
@@ -65,10 +74,13 @@ export interface HdmSalePayload {
   mode: typeof HDM_RECEIPT_MODE.ITEMIZED;
   paidAmount: number;
   paidAmountCard: number;
-  partialAmount: number;
-  prePaymentAmount: number;
+  partialAmount?: number;
+  prePaymentAmount?: number;
   useExtPOS: boolean;
   partnerTin: string | null;
+  PaymentSystem?: number | null;
+  rrn?: string | null;
+  terminalId?: string | null;
   items: HdmSaleItemWire[];
 }
 
@@ -134,20 +146,28 @@ export function buildSalePayload(
     return wire;
   });
 
-  return {
-    op: HDM_OP.SALE_RECEIPT,
-    payload: {
-      seq: input.seq,
-      mode: HDM_RECEIPT_MODE.ITEMIZED,
-      paidAmount: input.paidAmount,
-      paidAmountCard: input.paidAmountCard,
-      partialAmount: input.partialAmount ?? 0,
-      prePaymentAmount: input.prePaymentAmount ?? 0,
-      useExtPOS: input.terminalConfig.useExtPOS,
-      partnerTin: input.partnerTin ?? null,
-      items,
-    },
+  const variant = input.wireVariant ?? 0;
+  const partial = input.partialAmount ?? 0;
+  const prepaid = input.prePaymentAmount ?? 0;
+  const compact = variant === 1 || variant === 3;
+  const withNulls = variant === 2 || variant === 3;
+  const payload: HdmSalePayload = {
+    seq: input.seq,
+    mode: HDM_RECEIPT_MODE.ITEMIZED,
+    paidAmount: input.paidAmount,
+    paidAmountCard: input.paidAmountCard,
+    useExtPOS: input.terminalConfig.useExtPOS,
+    partnerTin: input.partnerTin ?? null,
+    items,
   };
+  if (!compact || partial > 0) payload.partialAmount = partial;
+  if (!compact || prepaid > 0) payload.prePaymentAmount = prepaid;
+  if (withNulls) {
+    payload.PaymentSystem = null;
+    payload.rrn = null;
+    payload.terminalId = null;
+  }
+  return { op: HDM_OP.SALE_RECEIPT, payload };
 }
 
 export interface ReturnItemInput {
