@@ -133,6 +133,13 @@ export function buildCashProbePayloads(
     { label: "top-dep+ext", build: (s) => mk(s, { dep, useExtPOS: true }) },
     { label: "minimal", build: (s) => mk(s, {}, undefined, ["partialAmount", "prePaymentAmount", "paidAmountCard", "partnerTin"]) },
     { label: "cash-in-card-system", build: (s) => mk(s, { PaymentSystem: 1 }) },
+    { label: "eMarks-null", build: (s) => mk(s, { eMarks: null }) },
+    { label: "eMarks-empty", build: (s) => mk(s, { eMarks: [] }) },
+    { label: "eMarks-null+top-dep", build: (s) => mk(s, { eMarks: null, dep }) },
+    { label: "paid-eq-partial", build: (s) => mk(s, { partialAmount: 100 }) },
+    { label: "PaymentSystem-0", build: (s) => mk(s, { PaymentSystem: 0 }) },
+    { label: "partnerTin-empty", build: (s) => mk(s, { partnerTin: "" }) },
+    { label: "no-useExtPOS", build: (s) => mk(s, {}, undefined, ["useExtPOS"]) },
   ];
   return list.map((entry, i) => {
     const payload = entry.build(firstSeq + i);
