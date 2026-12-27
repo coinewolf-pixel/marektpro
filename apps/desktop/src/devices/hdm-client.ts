@@ -381,7 +381,7 @@ export class TcpHdmClient implements HdmClient {
     const order = known === undefined ? [...SALE_WIRE_VARIANTS] : [known, ...SALE_WIRE_VARIANTS.filter((v) => v !== known)];
     for (const variant of order) {
       // вариант 4 имеет смысл только если клиент дал больше суммы чека
-      if ((variant === 6 || variant === 8) && input.paidAmountCard !== 0) continue;
+      if (variant >= 8 || variant === 6) { if (input.paidAmountCard !== 0) continue; }
       if (variant === 4 && !((input.cashTendered ?? 0) > input.paidAmount && input.paidAmountCard === 0)) continue;
       await this.ensureSession();
       const cmd = buildSalePayload({
@@ -394,12 +394,12 @@ export class TcpHdmClient implements HdmClient {
         throw new Error("Sale must use Op 4");
       }
       // useExtPOS приходит из настроек; единственное исключение - вариант 6 для чека без безналичной части
-      if (variant !== 6 && variant !== 8 && cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
+      if (variant !== 6 && variant < 8 && cmd.payload.useExtPOS !== this.config.terminalConfig.useExtPOS) {
         throw new Error("useExtPOS must come from terminal config");
       }
       try {
         // оплата картой ждёт, пока покупатель приложит карту: нужен длинный таймаут
-        const response = await this.exchange(cmd.op, cmd.payload, (cmd.payload.paidAmountCard ?? 0) > 0 ? 120000 : undefined, variant >= 7);
+        const response = await this.exchange(cmd.op, cmd.payload, (cmd.payload.paidAmountCard ?? 0) > 0 ? 120000 : undefined, variant === 7 || variant === 8 || variant === 10);
         const fiscal = this.toFiscal(response);
         if (cashOnly) this.okCashVariant = variant;
         else this.okCardVariant = variant;

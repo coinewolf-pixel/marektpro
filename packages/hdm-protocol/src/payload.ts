@@ -52,7 +52,7 @@ export interface BuildSalePayloadInput {
    * 0 = full (spec sample minus rrn/terminalId/PaymentSystem), 1 = omit zero partial/prepayment,
    * 2 = full + explicit null PaymentSystem/rrn/terminalId, 3 = both.
    */
-  wireVariant?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  wireVariant?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
   /** Cash actually handed over by the customer (may exceed the bill); used by variant 4 only. */
   cashTendered?: number;
 }
@@ -67,7 +67,8 @@ export interface BuildSalePayloadInput {
  * 7 = variant 0 and 8 = variant 6, but numbers are written with a decimal point (200.0) like the
  * official manual samples; the caller serializes them with `toDecimalJson`.
  */
-export const SALE_WIRE_VARIANTS = [0, 7, 6, 8, 1, 2, 3, 4, 5] as const;
+/** 9 = variant 6 + explicit null PaymentSystem/rrn/terminalId; 10 = the same with decimal-point numbers. */
+export const SALE_WIRE_VARIANTS = [0, 7, 6, 8, 9, 10, 1, 2, 3, 4, 5] as const;
 
 const DECIMAL_KEYS = new Set(["paidAmount", "paidAmountCard", "partialAmount", "prePaymentAmount", "price", "qty"]);
 
@@ -169,11 +170,11 @@ export function buildSalePayload(
   });
 
   const rawVariant = input.wireVariant ?? 0;
-  const variant = rawVariant === 7 ? 0 : rawVariant === 8 ? 6 : rawVariant;
+  const variant = rawVariant === 7 ? 0 : rawVariant === 8 || rawVariant === 9 || rawVariant === 10 ? 6 : rawVariant;
   const partial = input.partialAmount ?? 0;
   const prepaid = input.prePaymentAmount ?? 0;
   const compact = variant === 1 || variant === 3 || variant === 5;
-  const withNulls = variant === 2 || variant === 3;
+  const withNulls = variant === 2 || variant === 3 || rawVariant === 9 || rawVariant === 10;
   const payload: HdmSalePayload = {
     seq: input.seq,
     mode: HDM_RECEIPT_MODE.ITEMIZED,
