@@ -105,6 +105,11 @@ export function HdmSpyCard({ locale }: { locale: Locale }) {
         </button>
         <span className={diag === "OK" ? "ok" : "error"}>{diag === "OK" ? dt(locale, "spy.diagOk") : diag}</span>
       </div>
+      <div className="update-row">
+        <button type="button" disabled={diagBusy} onClick={() => { setDiagBusy(true); setDiag(""); void api.diagCashMatrix().then(setDiag).finally(() => setDiagBusy(false)); }}>
+          {dt(locale, "spy.diagMatrix")}
+        </button>
+      </div>
       {state.running && (
         <pre className="spy-log">{lines.length ? lines.join("\n") : dt(locale, "spy.empty")}</pre>
       )}

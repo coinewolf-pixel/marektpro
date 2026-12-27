@@ -93,6 +93,56 @@ export function buildDiagnosticSimpleCashPayload(seq: number, dep: number, amoun
   };
 }
 
+/**
+ * ТОЛЬКО ДЛЯ ДИАГНОСТИКИ: набор форматов наличного чека (mode 2) на 1 позицию 100 AMD.
+ * Аппарат при отказе (188) ничего не печатает, поэтому безопасно прогнать все по очереди;
+ * первый принятый напечатает один настоящий чек. В обычных продажах не используется.
+ */
+export function buildCashProbePayloads(
+  firstSeq: number,
+  dep: number,
+  adgCode: string,
+  unit: string
+): Array<{ label: string; payload: Record<string, unknown> }> {
+  const item = { dep, qty: 1, price: 100, productCode: adgCode, productName: "Test", adgCode, unit };
+  const mk = (seq: number, extra: Record<string, unknown> = {}, itemOverride?: Record<string, unknown>, drop: string[] = []) => {
+    const p: Record<string, unknown> = {
+      seq,
+      mode: 2,
+      paidAmount: 100,
+      paidAmountCard: 0,
+      partialAmount: 0,
+      prePaymentAmount: 0,
+      useExtPOS: false,
+      partnerTin: null,
+      items: [{ ...item, ...(itemOverride ?? {}) }],
+      ...extra,
+    };
+    for (const k of drop) delete p[k];
+    return p;
+  };
+  const list: Array<{ label: string; build: (seq: number) => Record<string, unknown> }> = [
+    { label: "top-dep", build: (s) => mk(s, { dep }) },
+    { label: "partial-as-cash", build: (s) => mk(s, { paidAmount: 0, partialAmount: 100 }) },
+    { label: "x100", build: (s) => mk(s, { paidAmount: 10000 }) },
+    { label: "str-100", build: (s) => mk(s, { paidAmount: "100" }) },
+    { label: "str-100.00", build: (s) => mk(s, { paidAmount: "100.00" }) },
+    { label: "cashAmount-alias", build: (s) => mk(s, { cashAmount: 100 }) },
+    { label: "paidAmountCash-alias", build: (s) => mk(s, { paidAmountCash: 100 }) },
+    { label: "no-productCode", build: (s) => mk(s, {}, undefined, []) },
+    { label: "top-dep+ext", build: (s) => mk(s, { dep, useExtPOS: true }) },
+    { label: "minimal", build: (s) => mk(s, {}, undefined, ["partialAmount", "prePaymentAmount", "paidAmountCard", "partnerTin"]) },
+    { label: "cash-in-card-system", build: (s) => mk(s, { PaymentSystem: 1 }) },
+  ];
+  return list.map((entry, i) => {
+    const payload = entry.build(firstSeq + i);
+    if (entry.label === "no-productCode") {
+      payload.items = [{ dep, qty: 1, price: 100, productName: "Test", adgCode, unit }];
+    }
+    return { label: entry.label, payload };
+  });
+}
+
 export const SALE_WIRE_VARIANTS = [0, 7, 6, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5] as const;
 
 const DECIMAL_KEYS = new Set(["paidAmount", "paidAmountCard", "partialAmount", "prePaymentAmount", "price", "qty"]);

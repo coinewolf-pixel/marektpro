@@ -11,6 +11,7 @@ import {
   buildSalePayload,
   SALE_WIRE_VARIANTS,
   buildDiagnosticSimpleCashPayload,
+  buildCashProbePayloads,
   toDecimalJson,
   type BuildReturnPayloadInput,
   type BuildSalePayloadInput,
@@ -57,6 +58,7 @@ export interface HdmClient {
   login(): Promise<void>;
   logout(): Promise<void>;
   diagnosticSimpleCash?(dep: number, amountAmd: number): Promise<string>;
+  diagnosticCashMatrix?(dep: number, adgCode: string, unit: string): Promise<string>;
 }
 
 export const HDM_PROTOCOL_VERSION = 0x05;
@@ -356,6 +358,28 @@ export class TcpHdmClient implements HdmClient {
       } catch (err) {
         return err instanceof Error ? err.message : String(err);
       }
+    });
+  }
+
+  /** Диагностика: перебор форматов наличного чека. Первый принятый печатает один настоящий чек на 100 AMD. */
+  diagnosticCashMatrix(dep: number, adgCode: string, unit: string): Promise<string> {
+    return this.serial(async () => {
+      const log: string[] = [];
+      const labels = buildCashProbePayloads(1, dep, adgCode, unit).map((e) => e.label);
+      for (let i = 0; i < labels.length; i++) {
+        try {
+          await this.ensureSession();
+          const entry = buildCashProbePayloads(this.nextSeq(), dep, adgCode, unit)[i]!;
+          await this.exchange(HDM_OP.SALE_RECEIPT, entry.payload, 45000);
+          log.push(`${entry.label}: ACCEPTED (receipt printed)`);
+          return log.join(" | ");
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          log.push(`${labels[i]}: ${msg.replace(/^ՀԴՄ response /, "")}`);
+          if (!/response code 188\b/.test(msg) && !/code 188\b/.test(msg)) return log.join(" | ");
+        }
+      }
+      return log.join(" | ");
     });
   }
 
