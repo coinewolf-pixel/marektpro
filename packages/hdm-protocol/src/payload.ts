@@ -72,6 +72,27 @@ export interface BuildSalePayloadInput {
  * 11/12 = cash-only receipt with useExtPOS=true and rrn/terminalId present (empty / zero-filled).
  * The manual lists them next to useExtPOS=true; with a zero cashless amount they carry no payment data.
  */
+/**
+ * ТОЛЬКО ДЛЯ ДИАГНОСТИКИ (кнопка в настройках): простой чек (mode 1) наличными на 1 AMD.
+ * Для розничных продаж запрещён (закон: только детализированный чек, mode 2).
+ */
+export function buildDiagnosticSimpleCashPayload(seq: number, dep: number, amountAmd: number) {
+  return {
+    op: HDM_OP.SALE_RECEIPT,
+    payload: {
+      seq,
+      mode: HDM_RECEIPT_MODE.SIMPLE_LEGACY,
+      paidAmount: amountAmd,
+      paidAmountCard: 0,
+      partialAmount: 0,
+      prePaymentAmount: 0,
+      useExtPOS: false,
+      partnerTin: null,
+      dep,
+    },
+  };
+}
+
 export const SALE_WIRE_VARIANTS = [0, 7, 6, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5] as const;
 
 const DECIMAL_KEYS = new Set(["paidAmount", "paidAmountCard", "partialAmount", "prePaymentAmount", "price", "qty"]);

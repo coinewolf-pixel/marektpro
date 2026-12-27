@@ -72,6 +72,8 @@ export function HdmSpyCard({ locale }: { locale: Locale }) {
   const api = window.marketpro;
   const [state, setState] = useState<{ running: boolean; entries: Array<{ at: string; dir: string; op: number; code?: number; json: string }> }>({ running: false, entries: [] });
   const [err, setErr] = useState("");
+  const [diag, setDiag] = useState("");
+  const [diagBusy, setDiagBusy] = useState(false);
 
   const refresh = () => void api.spyState().then(setState).catch(() => undefined);
   useEffect(() => {
@@ -97,6 +99,12 @@ export function HdmSpyCard({ locale }: { locale: Locale }) {
         <span className={state.running ? "ok" : "muted"}>{state.running ? dt(locale, "spy.on") : dt(locale, "spy.off")}</span>
       </div>
       {err && <div className="error">{err}</div>}
+      <div className="update-row">
+        <button type="button" disabled={diagBusy} onClick={() => { setDiagBusy(true); setDiag(""); void api.diagSimpleCash().then(setDiag).finally(() => setDiagBusy(false)); }}>
+          {dt(locale, "spy.diagCash")}
+        </button>
+        <span className={diag === "OK" ? "ok" : "error"}>{diag === "OK" ? dt(locale, "spy.diagOk") : diag}</span>
+      </div>
       {state.running && (
         <pre className="spy-log">{lines.length ? lines.join("\n") : dt(locale, "spy.empty")}</pre>
       )}
