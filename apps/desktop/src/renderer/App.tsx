@@ -936,16 +936,21 @@ function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings:
         <p className="hint">{discoverError ?? dt(locale, "hw.discoverNone")}</p>
       )}
       <div className="formgrid">
+        <p className="hint" style={{ gridColumn: "1 / -1" }}>{dt(locale, "hw.hdmCredsHint")}</p>
         <label>{dt(locale, "hw.password")}<input value={form.hdmPassword} onChange={(e) => setForm({ ...form, hdmPassword: e.target.value })} /></label>
         <label>{dt(locale, "hw.cashier")}<input type="number" value={form.hdmCashier} onChange={(e) => setForm({ ...form, hdmCashier: Number(e.target.value) })} /></label>
         <label>{dt(locale, "hw.pin")}<input value={form.hdmPin} onChange={(e) => setForm({ ...form, hdmPin: e.target.value })} /></label>
-        <label>{dt(locale, "hw.cloudUrl")}<input value={form.cloudUrl} onChange={(e) => setForm({ ...form, cloudUrl: e.target.value })} /></label>
-        <label>{dt(locale, "hw.token")}<input value={form.apiToken} onChange={(e) => setForm({ ...form, apiToken: e.target.value })} /></label>
-        <label>{dt(locale, "hw.deviceId")}<input readOnly value={form.deviceId} /></label>
-        <label>{dt(locale, "hw.storePublicId")}<input readOnly value={form.storePublicId} /></label>
-        <label>{dt(locale, "hw.branchId")}<input value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })} /></label>
-        <label>{dt(locale, "hw.terminalToken")}<input value={form.terminalToken} onChange={(e) => setForm({ ...form, terminalToken: e.target.value })} /></label>
-        <label>{dt(locale, "hw.terminalPublicId")}<input readOnly value={form.terminalPublicId} /></label>
+        <details className="auto-fields" style={{ gridColumn: "1 / -1" }}>
+          <summary>{dt(locale, "hw.autoFields")}</summary>
+          <p className="hint">{dt(locale, "hw.autoFieldsHint")}</p>
+          <label>{dt(locale, "hw.cloudUrl")}<input value={form.cloudUrl} onChange={(e) => setForm({ ...form, cloudUrl: e.target.value })} /></label>
+          <label>{dt(locale, "hw.token")}<input value={form.apiToken} onChange={(e) => setForm({ ...form, apiToken: e.target.value })} /></label>
+          <label>{dt(locale, "hw.deviceId")}<input readOnly value={form.deviceId} /></label>
+          <label>{dt(locale, "hw.storePublicId")}<input readOnly value={form.storePublicId} /></label>
+          <label>{dt(locale, "hw.branchId")}<input value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })} /></label>
+          <label>{dt(locale, "hw.terminalToken")}<input value={form.terminalToken} onChange={(e) => setForm({ ...form, terminalToken: e.target.value })} /></label>
+          <label>{dt(locale, "hw.terminalPublicId")}<input readOnly value={form.terminalPublicId} /></label>
+        </details>
         <label>{dt(locale, "hw.scalesPort")}<input value={form.scalesComPort} onChange={(e) => setForm({ ...form, scalesComPort: e.target.value })} /></label>
         <label>{dt(locale, "hw.printerHost")}<input value={form.printerHost} onChange={(e) => setForm({ ...form, printerHost: e.target.value })} /></label>
         <fieldset className="mode-fieldset">
