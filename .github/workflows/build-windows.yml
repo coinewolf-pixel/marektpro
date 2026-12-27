@@ -25,11 +25,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Stamp version (each build is newer than the previous one)
+        shell: bash
+        run: node -e "const fs=require('fs');const p='apps/desktop/package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version='0.1.'+process.env.RUN_NUMBER;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')"
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+
       - name: Build desktop app
         run: npm run build --workspace=@marketpro/desktop
 
       - name: Package Windows NSIS installer
-        run: npm run dist:win --workspace=@marketpro/desktop -- -c.extraMetadata.version=0.1.${{ github.run_number }}
+        run: npm run dist:win --workspace=@marketpro/desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
