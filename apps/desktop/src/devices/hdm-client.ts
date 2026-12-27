@@ -349,6 +349,8 @@ export class TcpHdmClient implements HdmClient {
       const list = await this.exchange(HDM_OP.LIST, { password: this.config.password });
       const body = ((list.list as Record<string, unknown> | undefined) ?? list) as { c?: Array<{ id?: number; name?: string }> };
       operators = (body.c ?? []).map((o) => `${o.id} ${o.name ?? ""}`.trim()).join(", ");
+      // список операторов не секретен; если разобрать его не удалось, показываем ответ как есть для диагностики
+      if (!operators) operators = `raw ${JSON.stringify(list).slice(0, 200)}`;
     } catch (err) {
       // список операторов нужен только для подсказки: если аппарат его не отдаёт, продолжаем проверку входа
       listError = err instanceof Error ? err.message : String(err);
