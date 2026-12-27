@@ -285,7 +285,9 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
 
   ipcMain.handle("shift:open", async (_e, openingCashAmd: number) => {
     const user = requirePerm("pos");
-    return db.openShift(user.id, openingCashAmd);
+    const shift = db.openShift(user.id, openingCashAmd);
+    runtime.bridge.poke();
+    return shift;
   });
 
   ipcMain.handle("shift:close", async (_e, closingCashAmd: number) => {
@@ -294,7 +296,9 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     const hdm = runtime.getHdm();
     await hdm.printReport(2);
     await hdm.logout().catch(() => undefined);
-    return db.closeShift(closingCashAmd, "Z");
+    const shift = db.closeShift(closingCashAmd, "Z");
+    runtime.bridge.poke();
+    return shift;
   });
 
   ipcMain.handle("shift:xReport", async () => {
@@ -323,6 +327,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     requirePerm("shift_admin");
     const next = db.saveSettings(patch);
     await runtime.reloadDevices();
+    runtime.bridge.poke();
     return next;
   });
 

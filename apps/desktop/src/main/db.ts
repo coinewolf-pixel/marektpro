@@ -634,6 +634,8 @@ export class MarketProDb {
     cardAmd: number;
     useExtPOS: boolean;
     fiscal: { rseq: number; crn: string; fiscal: string };
+    /** Ключ задания от кассы в браузере: одна продажа печатается один раз. */
+    idempotencyKey?: string;
   }): ReceiptRecord {
     const shift = this.getOpenShift();
     if (!shift) throw new Error("No open shift");
@@ -648,7 +650,7 @@ export class MarketProDb {
     }
 
     const receiptId = generateIdempotencyKey();
-    const idempotencyKey = generateIdempotencyKey();
+    const idempotencyKey = input.idempotencyKey ?? generateIdempotencyKey();
     const createdAt = nowIso();
     const normalized = input.items.map((item, idx) => {
       const product = this.getProduct(item.productId);
@@ -732,6 +734,11 @@ export class MarketProDb {
     });
     tx();
     return this.getReceipt(receiptId)!;
+  }
+
+  receiptByIdempotencyKey(key: string): ReceiptRecord | null {
+    const row = this.sqlite.prepare("SELECT id FROM receipts WHERE idempotency_key = ?").get(key) as { id: string } | undefined;
+    return row ? this.getReceipt(row.id) : null;
   }
 
   previewReturn(originalReceiptId: string, items: Array<{ rpid: number; quantity: number }>, preferredMethod: "proportional" | "cash" | "card" = "proportional") {

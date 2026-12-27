@@ -1,8 +1,9 @@
-import { closeShift, currentShift, listShifts, listStoreBranches, openShift, recordCashOp } from "@/lib/domain";
-import { branchParam, handleDomain, ok, readJson, terminalParam } from "@/lib/api";
-import { requirePermission, requireSession, scopedBranchId, scopedTerminalId } from "@/lib/rbac-http";
+import { currentShift, listShifts, listStoreBranches } from "@/lib/domain";
+import { branchParam, ok, terminalParam } from "@/lib/api";
+import { requireSession, scopedBranchId, scopedTerminalId } from "@/lib/rbac-http";
 import { listStoreTerminals } from "@/lib/domain";
 
+/** Только просмотр: смену открывает и закрывает касса, Z-отчёт печатает ՀԴՄ. */
 export async function GET(request: Request) {
   const session = requireSession(request);
   if (session instanceof Response) return session;
@@ -14,38 +15,4 @@ export async function GET(request: Request) {
     branches: await listStoreBranches(session.storeId),
     terminals: await listStoreTerminals(session.storeId),
   });
-}
-
-export async function POST(request: Request) {
-  const session = requireSession(request);
-  if (session instanceof Response) return session;
-  try {
-    const body = await readJson<{
-      action: "open" | "close" | "cash";
-      openingCashAmd?: number;
-      closingCashAmd?: number;
-      isCashIn?: boolean;
-      amountAmd?: number;
-      description?: string;
-      branchId?: string;
-    }>(request);
-    if (body.action === "open") {
-      return ok({ shift: await openShift(session.storeId, session.userId, body.openingCashAmd ?? 0, body.branchId) });
-    }
-    const admin = requirePermission(request, "shift_admin");
-    if (admin instanceof Response) return admin;
-    if (body.action === "close") {
-      return ok({ shift: await closeShift(session.storeId, body.closingCashAmd ?? 0, body.branchId) });
-    }
-    return ok({
-      op: await recordCashOp(session.storeId, {
-        isCashIn: Boolean(body.isCashIn),
-        amountAmd: body.amountAmd ?? 0,
-        description: body.description,
-        branchId: body.branchId,
-      }),
-    });
-  } catch (error) {
-    return handleDomain(error);
-  }
 }

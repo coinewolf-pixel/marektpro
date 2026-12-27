@@ -4,6 +4,8 @@ import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { useEffect, useState, type FormEvent } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
+import { unitLabel } from "@/lib/units";
+import { Icon } from "@/components/Icon";
 import { BranchFilter, branchQuery, readStoredBranch, type BranchOption } from "@/components/BranchFilter";
 
 interface Product {
@@ -12,6 +14,8 @@ interface Product {
   nameHy: string;
   nameRu: string;
   stockQty: number;
+  minStockQty?: number;
+  unit: string;
 }
 
 export default function StockPage() {
@@ -27,6 +31,8 @@ export default function StockPage() {
   const [fromBranchId, setFromBranchId] = useState("");
   const [toBranchId, setToBranchId] = useState("");
   const [message, setMessage] = useState("");
+  const [q, setQ] = useState("");
+  const [tab, setTab] = useState<"move" | "transfer" | "import">("move");
   const canStock = hasPermission(role, "stock");
 
   useEffect(() => {
@@ -78,7 +84,10 @@ export default function StockPage() {
     });
     const body = (await res.json()) as { error?: string; messageHy?: string; messageRu?: string };
     if (!res.ok) {
-      setMessage((locale === "hy" ? body.messageHy : body.messageRu) || (body.error === "insufficient_stock" ? t("error.insufficientStock") : t("common.error")));
+      setMessage(
+        (locale === "hy" ? body.messageHy : body.messageRu) ||
+          (body.error === "insufficient_stock" ? t("error.insufficientStock") : t("common.error")),
+      );
       return;
     }
     setMessage(t("stock.transferOk"));
@@ -90,9 +99,15 @@ export default function StockPage() {
     form.set("file", file);
     if (branchId !== "all") form.set("branchId", branchId);
     const res = await fetch("/api/stock", { method: "POST", body: form });
-    const result = (await res.json().catch(() => null)) as { imported?: number; errorCount?: number; errors?: Array<{ line: number; reason: string }> } | null;
+    const result = (await res.json().catch(() => null)) as {
+      imported?: number;
+      errorCount?: number;
+      errors?: Array<{ line: number; reason: string }>;
+    } | null;
     if (result && (result.errorCount ?? 0) > 0) {
-      const lines = (result.errors ?? []).slice(0, 10).map((e) => `${t("stock.importLine")} ${e.line}: ${t(`stock.importReason.${e.reason}` as "stock.import")}`);
+      const lines = (result.errors ?? [])
+        .slice(0, 10)
+        .map((e) => `${t("stock.importLine")} ${e.line}: ${t(`stock.importReason.${e.reason}` as "stock.import")}`);
       setMessage(`${t("stock.importFailed")} ${result.errorCount}. ${lines.join("; ")}`);
     } else if (result && typeof result.imported === "number") {
       setMessage(`${t("stock.importDone")} ${result.imported}`);
@@ -104,106 +119,151 @@ export default function StockPage() {
 
   if (!canStock) return <p className="error">{t("error.forbidden")}</p>;
 
+  const label = (p: Product) => (locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy;
+  const shown = products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const productField = (
+    <label className="field">
+      {t("app.products")}
+      <select value={productId} onChange={(e: { target: HTMLSelectElement }) => setProductId(e.target.value)}>
+        {products.map((p) => (
+          <option key={p.id} value={p.id}>
+            {label(p)} · {p.sku}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const qtyField = (
+    <label className="field">
+      {t("stock.qty")}
+      <input
+        type="number"
+        inputMode="decimal"
+        step="0.001"
+        value={qty}
+        onChange={(e: { target: HTMLInputElement }) => setQty(Number(e.target.value))}
+      />
+    </label>
+  );
+  const noteField = (
+    <label className="field">
+      {t("stock.note")}
+      <input value={note} onChange={(e: { target: HTMLInputElement }) => setNote(e.target.value)} />
+    </label>
+  );
+  const branchSelect = (value: string, set: (id: string) => void, title: string) => (
+    <label className="field">
+      {title}
+      <select value={value} onChange={(e: { target: HTMLSelectElement }) => set(e.target.value)}>
+        {branches.map((b) => (
+          <option key={b.id} value={b.id}>
+            {b.name} · {b.publicId}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   return (
-    <div>
-      <h1 style={{ fontSize: 32 }}>{t("app.stock")}</h1>
-      <BranchFilter value={branchId} onChange={setBranchId} />
-      {message ? <p className="banner">{message}</p> : null}
-      <form className="card" onSubmit={(e: FormEvent) => void onMove(e)}>
-        <div className="grid-2">
-          <label className="field">
-            {t("app.products")}
-            <select value={productId} onChange={(e: { target: HTMLSelectElement }) => setProductId(e.target.value)}>
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.sku} · {locale === "hy" ? p.nameHy : p.nameRu}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            {t("stock.qty")}
-            <input type="number" step="0.001" value={qty} onChange={(e: { target: HTMLInputElement }) => setQty(Number(e.target.value))} />
-          </label>
+    <div className="page">
+      <div className="page-head">
+        <h1>{t("app.stock")}</h1>
+        <div className="filters">
+          <BranchFilter value={branchId} onChange={setBranchId} />
         </div>
-        <div className="paygrid">
-          <button type="button" onClick={() => setType("receive")}>
-            {t("stock.receive")}
-          </button>
-          <button type="button" onClick={() => setType("writeoff")}>
-            {t("stock.writeoff")}
-          </button>
-          <button type="button" onClick={() => setType("inventory")}>
-            {t("stock.count")}
-          </button>
-        </div>
-        <label className="field">
-          {t("stock.note")}
-          <input value={note} onChange={(e: { target: HTMLInputElement }) => setNote(e.target.value)} />
-        </label>
-        <button className="btn btn-primary" type="submit">
-          {t("stock.apply")} ({type === "receive" ? t("stock.receive") : type === "writeoff" ? t("stock.writeoff") : t("stock.count")})
-        </button>
-      </form>
-      <form className="card" style={{ marginTop: 16 }} onSubmit={(e: FormEvent) => void onTransfer(e)}>
-        <h3>{t("branch.transfer")}</h3>
-        <div className="grid-2">
-          <label className="field">
-            {t("branch.from")}
-            <select value={fromBranchId} onChange={(e: { target: HTMLSelectElement }) => setFromBranchId(e.target.value)}>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.publicId} · {b.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            {t("branch.to")}
-            <select value={toBranchId} onChange={(e: { target: HTMLSelectElement }) => setToBranchId(e.target.value)}>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.publicId} · {b.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <button className="btn btn-navy" type="submit">
-          {t("stock.transferApply")}
-        </button>
-      </form>
-      <div className="card" style={{ marginTop: 16 }}>
-        <h3>{t("stock.import")}</h3>
-        <p className="muted">{t("stock.importHint")}</p>
-        <input
-          type="file"
-          accept=".csv,.tsv,.txt,.xlsx"
-          onChange={(e: { target: HTMLInputElement }) => {
-            const file = e.target.files?.[0];
-            if (file) void onImport(file);
-            e.target.value = "";
-          }}
-        />
       </div>
-      <table className="table" style={{ marginTop: 16 }}>
-        <thead>
-          <tr>
-            <th>SKU</th>
-            <th>{t("products.nameHy")}</th>
-            <th>{t("products.stock")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {products.map((p) => (
-            <tr key={p.id}>
-              <td>{p.sku}</td>
-              <td>{locale === "hy" ? p.nameHy : p.nameRu}</td>
-              <td>{p.stockQty}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {message ? <p className="banner">{message}</p> : null}
+      <div className="split">
+        <section>
+          <label className="search-box">
+            <Icon name="search" />
+            <input
+              placeholder={t("products.search")}
+              aria-label={t("products.search")}
+              value={q}
+              onChange={(e: { target: HTMLInputElement }) => setQ(e.target.value)}
+            />
+          </label>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>{t("products.name")}</th>
+                  <th className="num">{t("products.stock")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((p) => (
+                  <tr key={p.id} className={p.id === productId ? "picked" : ""} onClick={() => setProductId(p.id)}>
+                    <td>
+                      <b>{label(p)}</b>
+                      <div className="muted small">{p.sku}</div>
+                    </td>
+                    <td className="num">
+                      <span className={p.stockQty <= 0 ? "tag bad" : p.stockQty <= (p.minStockQty ?? 0) ? "tag warn" : "tag"}>
+                        {p.stockQty} {unitLabel(p.unit, t)}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <aside className="card sticky">
+          <div className="segmented" role="tablist">
+            {(["move", ...(branches.length > 1 ? ["transfer"] : []), "import"] as Array<"move" | "transfer" | "import">).map((id) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+                {id === "move" ? t("stock.move") : id === "transfer" ? t("branch.transfer") : t("stock.tabImport")}
+              </button>
+            ))}
+          </div>
+          {tab === "move" ? (
+            <form onSubmit={(e: FormEvent) => void onMove(e)}>
+              {productField}
+              <div className="methods">
+                {(["receive", "writeoff", "inventory"] as const).map((id) => (
+                  <button key={id} type="button" className={type === id ? "active" : ""} aria-pressed={type === id} onClick={() => setType(id)}>
+                    {id === "receive" ? t("stock.receive") : id === "writeoff" ? t("stock.writeoff") : t("stock.count")}
+                  </button>
+                ))}
+              </div>
+              {qtyField}
+              {noteField}
+              <button className="btn btn-primary btn-wide" type="submit" disabled={!productId}>
+                {t("stock.apply")}
+              </button>
+            </form>
+          ) : tab === "transfer" ? (
+            <form onSubmit={(e: FormEvent) => void onTransfer(e)}>
+              {productField}
+              {branchSelect(fromBranchId, setFromBranchId, t("branch.from"))}
+              {branchSelect(toBranchId, setToBranchId, t("branch.to"))}
+              {qtyField}
+              {noteField}
+              <button className="btn btn-primary btn-wide" type="submit" disabled={!productId}>
+                {t("stock.transferApply")}
+              </button>
+            </form>
+          ) : (
+            <label className="dropfile">
+              <Icon name="stock" size={28} />
+              <b>{t("stock.import")}</b>
+              <span className="muted small">{t("stock.importHint")}</span>
+              <input
+                type="file"
+                accept=".csv,.tsv,.txt,.xlsx"
+                onChange={(e: { target: HTMLInputElement }) => {
+                  const file = e.target.files?.[0];
+                  if (file) void onImport(file);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }

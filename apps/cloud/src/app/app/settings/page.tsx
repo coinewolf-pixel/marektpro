@@ -131,9 +131,11 @@ export default function SettingsPage() {
   if (!admin) return <p className="error">{t("error.forbidden")}</p>;
 
   return (
-    <div>
-      <form className="card" onSubmit={(e: FormEvent) => void onSave(e)}>
-        <h1 style={{ fontSize: 32 }}>{t("app.settings")}</h1>
+    <div className="page">
+      <div className="page-head">
+        <h1>{t("app.settings")}</h1>
+      </div>
+      <form className="card narrow" onSubmit={(e: FormEvent) => void onSave(e)}>
         <p>
           {t("ids.store")}: <span className="id-chip">{storePublicId}</span>
         </p>
@@ -142,13 +144,14 @@ export default function SettingsPage() {
           <input value={storeName} onChange={(e: { target: HTMLInputElement }) => setStoreName(e.target.value)} />
         </label>
         <h3>{t("settings.industries")}</h3>
-        <label className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <label className="check">
           <input type="checkbox" checked={allIndustries} onChange={(e: { target: HTMLInputElement }) => setAllIndustries(e.target.checked)} />
           {t("settings.allIndustries")}
         </label>
         <p className="muted">{t("settings.allIndustriesHelp")}</p>
+        <div className="checks">
         {RETAIL_INDUSTRIES.map((row) => (
-          <label key={row.id} className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+          <label key={row.id} className="check">
             <input
               type="checkbox"
               disabled={allIndustries}
@@ -160,6 +163,7 @@ export default function SettingsPage() {
             {locale === "hy" ? row.nameHy : row.nameRu}
           </label>
         ))}
+        </div>
         <h3>{t("settings.hdm")}</h3>
         <label className="field">
           {t("settings.host")}
@@ -175,22 +179,22 @@ export default function SettingsPage() {
         </label>
         <fieldset className="field">
           <legend>{t("settings.useExtPOS")}</legend>
-          <label className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+          <label className="check">
             <input type="radio" name="useExtPOS" checked={!useExtPOS} onChange={() => setUseExtPOS(false)} />
             {t("settings.useExtPosBuiltin")}
           </label>
-          <label className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+          <label className="check">
             <input type="radio" name="useExtPOS" checked={useExtPOS} onChange={() => setUseExtPOS(true)} />
             {t("settings.useExtPosExternal")}
           </label>
         </fieldset>
         <p className="muted">{t("settings.useExtPOSHelp")}</p>
         <h3>{t("settings.hardware")}</h3>
-        <label className="field" style={{ flexDirection: "row", gap: 8 }}>
+        <label className="check">
           <input type="checkbox" checked={scannerEnabled} onChange={(e: { target: HTMLInputElement }) => setScannerEnabled(e.target.checked)} />
           {t("hw.scanner")}
         </label>
-        <label className="field" style={{ flexDirection: "row", gap: 8 }}>
+        <label className="check">
           <input type="checkbox" checked={scalesEnabled} onChange={(e: { target: HTMLInputElement }) => setScalesEnabled(e.target.checked)} />
           {t("hw.scales")}
         </label>
@@ -204,7 +208,7 @@ export default function SettingsPage() {
         {saved ? <p>{t("settings.saved")}</p> : null}
       </form>
 
-      <div className="card" style={{ marginTop: 16 }}>
+      <div className="card">
         <h2>{t("settings.branches")}</h2>
         <table className="table">
           <thead>
@@ -229,7 +233,7 @@ export default function SettingsPage() {
           </tbody>
         </table>
         {role === "owner" ? (
-          <form onSubmit={(e: FormEvent) => void onCreateBranch(e)} style={{ marginTop: 16 }}>
+          <form onSubmit={(e: FormEvent) => void onCreateBranch(e)}>
             <h3>{t("branch.add")}</h3>
             <label className="field">
               {t("branch.name")}
@@ -255,7 +259,7 @@ export default function SettingsPage() {
         ) : null}
       </div>
 
-      <div className="card" style={{ marginTop: 16 }}>
+      <div className="card">
         <h2>{t("settings.terminals")}</h2>
         <p className="muted">{t("download.pasteHint")}</p>
         <p>
@@ -267,7 +271,7 @@ export default function SettingsPage() {
             {branch.name ? ` · ${branch.name}` : ""}
           </p>
         ))}
-        <p style={{ margin: "12px 0 16px" }}>
+        <p>
           <DownloadWindowsButton />
         </p>
         <table className="table">

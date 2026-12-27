@@ -1,25 +1,31 @@
 import { hasPermission } from "@marketpro/shared";
 import {
-  completeSale,
-  currentShift,
   getQueues,
-  getTerminal,
   listProducts,
   listStoreBranches,
   lookupBarcode,
-  openShift,
   previewSale,
   saveQueue,
 } from "@/lib/domain";
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
-import { requirePermission, requireSession, stripCost } from "@/lib/rbac-http";
+import { requirePermission, requireSession, scopedBranchId, scopedTerminalId, stripCost } from "@/lib/rbac-http";
+import { enqueueJob, onlineTills } from "@/lib/print-bridge";
+import type { SessionPayload } from "@/lib/session";
 import type { QueueLine } from "@/lib/types";
+
+/** Кассы (.exe), которые сейчас на связи и видны этому сотруднику. */
+function availableTills(session: SessionPayload, branchId: string | null | undefined) {
+  const till = scopedTerminalId(session, null);
+  return onlineTills(session.storeId, scopedBranchId(session, branchId)).filter((t) => !till || till === "all" || t.terminalId === till);
+}
 
 export async function GET(request: Request) {
   const session = requirePermission(request, "pos");
   if (session instanceof Response) return session;
   const url = new URL(request.url);
   const branchId = branchParam(request);
+  // лёгкая проверка связи с кассой: без чтения базы
+  if (url.searchParams.get("tills")) return ok({ tills: availableTills(session, branchId) });
   const barcode = url.searchParams.get("barcode");
   if (barcode) {
     return ok({ match: await lookupBarcode(session.storeId, barcode, branchId) });
@@ -27,8 +33,7 @@ export async function GET(request: Request) {
   return ok({
     products: (await listProducts(session.storeId, branchId)).map((p) => stripCost(session.role, p)),
     queues: await getQueues(session.storeId, branchId),
-    shift: await currentShift(session.storeId, branchId) ?? null,
-    terminal: await getTerminal(session.storeId, branchId ?? undefined) ?? null,
+    tills: availableTills(session, branchId),
     branches: await listStoreBranches(session.storeId),
   });
 }
@@ -41,48 +46,68 @@ export async function POST(request: Request) {
   }
   try {
     const body = await readJson<{
-      action: "preview" | "sale" | "queue" | "openShift";
+      action: "sale" | "queue" | "openShift";
       lines?: QueueLine[];
       cashAmd?: number;
       cardAmd?: number;
-      idramAmd?: number;
+      paymentMethod?: "cash" | "card" | "mixed";
+      terminalId?: string;
+      partnerTin?: string | null;
       slot?: number;
       openingCashAmd?: number;
       idempotencyKey?: string;
       branchId?: string;
     }>(request);
 
-    if (body.action === "openShift") {
-      const shift = await openShift(session.storeId, session.userId, body.openingCashAmd ?? 0, body.branchId);
-      return ok({ shift });
+    if (body.action === "openShift" || body.action === "sale") {
+      const till = availableTills(session, body.branchId).find((t) => t.terminalId === body.terminalId);
+      if (!till) return ok({ error: "till_offline" }, 409);
+
+      if (body.action === "openShift") {
+        const job = enqueueJob({
+          id: body.idempotencyKey,
+          storeId: session.storeId,
+          terminalId: till.terminalId,
+          kind: "openShift",
+          userId: session.userId,
+          payload: { openingCashAmd: Math.max(0, Math.round(body.openingCashAmd ?? 0)) },
+        });
+        return ok({ jobId: job.id });
+      }
+
+      const method = body.paymentMethod ?? "cash";
+      const lines = (body.lines ?? []).filter((l) => l.qty > 0);
+      if (lines.length === 0) return ok({ error: "empty_cart" }, 400);
+      const cash = method === "cash" ? Number.MAX_SAFE_INTEGER : method === "mixed" ? Math.max(0, Math.round(body.cashAmd ?? 0)) : 0;
+      // смену и ՀԴՄ проверяет сама касса: у неё самое свежее состояние; цены берём из каталога сервера, а не из браузера
+      const preview = await previewSale(session.storeId, lines, { cash: 0, card: 0, idram: 0 }, till.branchId, till.terminalId);
+      if (!preview.ok) return ok({ error: preview.error }, 400);
+      const job = enqueueJob({
+        id: body.idempotencyKey,
+        storeId: session.storeId,
+        terminalId: till.terminalId,
+        kind: "sale",
+        userId: session.userId,
+        payload: {
+          lines: preview.items.map((item, idx) => ({
+            productId: item.product.id,
+            qty: item.qty,
+            unitPriceAmd: item.price,
+            discountPct: lines[idx]?.discountPct ?? 0,
+          })),
+          paymentMethod: method,
+          cashAmd: Math.min(cash, preview.total),
+          expectedTotalAmd: preview.total,
+          partnerTin: body.partnerTin?.trim() || null,
+        },
+      });
+      return ok({ jobId: job.id });
     }
     if (body.action === "queue") {
       const queue = await saveQueue(session.storeId, session.userId, body.slot ?? 1, body.lines ?? [], body.branchId);
       return ok({ queue });
     }
-    if (body.action === "preview") {
-      return ok(
-        await previewSale(
-          session.storeId,
-          body.lines ?? [],
-          {
-            cash: body.cashAmd ?? 0,
-            card: body.cardAmd ?? 0,
-            idram: body.idramAmd ?? 0,
-          },
-          body.branchId
-        )
-      );
-    }
-    const receipt = await completeSale(session.storeId, session.userId, {
-      lines: body.lines ?? [],
-      cashAmd: body.cashAmd ?? 0,
-      cardAmd: body.cardAmd ?? 0,
-      idramAmd: body.idramAmd ?? 0,
-      idempotencyKey: body.idempotencyKey,
-      branchId: body.branchId,
-    });
-    return ok({ receipt });
+    return ok({ error: "unknown_action" }, 400);
   } catch (error) {
     return handleDomain(error);
   }

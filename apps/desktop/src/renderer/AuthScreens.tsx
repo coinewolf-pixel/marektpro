@@ -8,10 +8,10 @@ const PIN_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"] 
 export function LanguageToggle({ locale, onChange }: { locale: Locale; onChange: (locale: Locale) => void }) {
   return (
     <div className="lang">
-      <button className="ghost" type="button" onClick={() => onChange("hy")}>
+      <button className={locale === "hy" ? "active" : ""} type="button" aria-pressed={locale === "hy"} onClick={() => onChange("hy")}>
         {dt(locale, "lang.hy")}
       </button>
-      <button className="ghost" type="button" onClick={() => onChange("ru")}>
+      <button className={locale === "ru" ? "active" : ""} type="button" aria-pressed={locale === "ru"} onClick={() => onChange("ru")}>
         {dt(locale, "lang.ru")}
       </button>
     </div>

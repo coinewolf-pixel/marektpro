@@ -8,6 +8,8 @@ export const metadata = {
   description: "Մանրածախ դրամարկղ, պահեստ և Հայաստանի 2027 ՀԴՄ համապատասխանություն · Розничная касса, склад и соответствие ՀԴՄ 2027",
 };
 
+export const viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#081122" };
+
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await getLocale();
   return (

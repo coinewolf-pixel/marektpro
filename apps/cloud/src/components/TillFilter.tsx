@@ -39,8 +39,11 @@ export function TillFilter({
       });
   }, [branchId, onChange, value]);
 
+  // один вариант: выбирать нечего
+  if (tills.length < 2) return null;
+
   return (
-    <label className="field" style={{ maxWidth: 420, marginBottom: 16 }}>
+    <label className="field filter">
       {t("till.label")}
       <select
         value={value}
@@ -53,7 +56,7 @@ export function TillFilter({
         <option value="all">{t("till.all")}</option>
         {tills.map((till) => (
           <option key={till.id} value={till.id}>
-            {till.publicId} · {till.name}
+            {till.name} · {till.publicId}
           </option>
         ))}
       </select>

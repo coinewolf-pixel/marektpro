@@ -2,7 +2,8 @@
 
 import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { useEffect, useState } from "react";
-import { hasPermission, type Role } from "@marketpro/shared";
+import { formatAmdAmount, hasPermission, type Role } from "@marketpro/shared";
+import { formatDateTime } from "@/lib/format";
 import { useLocale } from "@/components/LocaleProvider";
 import { BranchFilter, readStoredBranch } from "@/components/BranchFilter";
 import { TillFilter, readStoredTill, tillQuery } from "@/components/TillFilter";
@@ -14,6 +15,8 @@ interface Receipt {
   cashAmd: number;
   cardAmd: number;
   idramAmd: number;
+  hdmRseq: number | null;
+  hdmFiscal: string | null;
   createdAt: string;
   items: Array<{ rpid: number; productName: string; qty: number; adgCode: string }>;
 }
@@ -22,6 +25,7 @@ export default function ReceiptsPage() {
   const { t } = useLocale();
   const [role, setRole] = useState<Role>("cashier");
   const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [branchId, setBranchId] = useState("all");
   const [terminalId, setTerminalId] = useState("all");
   const canReturn = hasPermission(role, "pos_return");
@@ -36,6 +40,7 @@ export default function ReceiptsPage() {
     setRole(me.user.role);
     const data = (await fetch(`/api/receipts${tillQuery(branchId, terminalId)}`).then((r) => r.json())) as { receipts: Receipt[] };
     setReceipts(data.receipts);
+    setLoaded(true);
   }
 
   useEffect(() => {
@@ -43,69 +48,58 @@ export default function ReceiptsPage() {
   }, [branchId, terminalId]);
   useAutoRefresh(load);
 
-  async function refund(receipt: Receipt, partial: boolean) {
-    const first = receipt.items[0];
-    const half = first ? Math.max(0.001, Number((first.qty / 2).toFixed(3))) : 1;
-    const items = partial && first ? [{ rpid: first.rpid, quantity: first.qty > 1 ? half : Math.min(1, first.qty) }] : undefined;
-    if (partial && first && first.qty <= 1 && receipt.items.length === 1) {
-      items![0]!.quantity = first.qty;
-    }
-    if (partial && first && first.qty > 1) {
-      items![0]!.quantity = half;
-    }
-    await fetch("/api/receipts", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ receiptId: receipt.id, items, method: "proportional" }),
-    });
-    await load();
-  }
+  const money = (n: number) => `${formatAmdAmount(n)} ${t("common.amd")}`;
 
   return (
-    <div>
-      <h1 style={{ fontSize: 32 }}>{t("receipts.journal")}</h1>
-      <BranchFilter value={branchId} onChange={setBranchId} />
-      <TillFilter value={terminalId} branchId={branchId} onChange={setTerminalId} />
-      <table className="table">
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>{t("hero.total")}</th>
-            <th>{t("dash.cash")}</th>
-            <th>{t("dash.card")}</th>
-            <th>{t("dash.idram")}</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {receipts.map((r) => (
-            <tr key={r.id}>
-              <td>
-                {r.type === "sale" ? t("receipts.sale") : t("receipts.returnType")} · {r.createdAt.slice(0, 19).replace("T", " ")}
-                <div className="muted">
-                  {r.items.map((i) => `${i.productName} ${i.adgCode}`).join(", ")}
-                </div>
-              </td>
-              <td>{r.totalAmd}</td>
-              <td>{r.cashAmd}</td>
-              <td>{r.cardAmd}</td>
-              <td>{r.idramAmd}</td>
-              <td>
-                {canReturn && r.type === "sale" ? (
-                  <>
-                    <button className="btn btn-ghost" type="button" onClick={() => void refund(r, false)}>
-                      {t("receipts.full")}
-                    </button>
-                    <button className="btn btn-ghost" type="button" onClick={() => void refund(r, true)}>
-                      {t("receipts.partial")}
-                    </button>
-                  </>
-                ) : null}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="page">
+      <div className="page-head">
+        <h1>{t("receipts.journal")}</h1>
+        <div className="filters">
+          <BranchFilter value={branchId} onChange={setBranchId} />
+          <TillFilter value={terminalId} branchId={branchId} onChange={setTerminalId} />
+        </div>
+      </div>
+      {canReturn ? <p className="hint">{t("receipts.returnNote")}</p> : null}
+      {loaded && receipts.length === 0 ? <div className="card empty">{t("receipts.empty")}</div> : null}
+      {receipts.length > 0 ? (
+        <div className="table-wrap">
+          <table className="table stack">
+            <thead>
+              <tr>
+                <th>{t("receipts.date")}</th>
+                <th>{t("receipts.goods")}</th>
+                <th>{t("receipts.fiscal")}</th>
+                <th className="num">{t("dash.cash")}</th>
+                <th className="num">{t("dash.card")}</th>
+                <th className="num">{t("pos.total")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {receipts.map((r) => (
+                <tr key={r.id}>
+                  <td data-label={t("receipts.date")}>
+                    <span className={r.type === "sale" ? "tag" : "tag warn"}>
+                      {r.type === "sale" ? t("receipts.sale") : t("receipts.returnType")}
+                    </span>{" "}
+                    <span className="nowrap">{formatDateTime(r.createdAt)}</span>
+                  </td>
+                  <td data-label={t("receipts.goods")}>{r.items.map((i) => `${i.productName} × ${i.qty}`).join(", ")}</td>
+                  <td data-label={t("receipts.fiscal")}>{r.hdmFiscal ? `№ ${r.hdmRseq ?? "—"} · ${r.hdmFiscal}` : "—"}</td>
+                  <td data-label={t("dash.cash")} className="num">
+                    {money(r.cashAmd)}
+                  </td>
+                  <td data-label={t("dash.card")} className="num">
+                    {money(r.cardAmd + r.idramAmd)}
+                  </td>
+                  <td data-label={t("pos.total")} className="num strong">
+                    {money(r.totalAmd)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
     </div>
   );
 }
