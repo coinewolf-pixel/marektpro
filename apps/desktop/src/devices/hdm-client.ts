@@ -225,6 +225,10 @@ class SocketReader {
     }
   }
 
+  get isClosed(): boolean {
+    return this.closedError !== null;
+  }
+
   private fail(err: Error): void {
     this.closedError = err;
     const pending = this.waiters.splice(0);
@@ -237,8 +241,47 @@ export class TcpHdmClient implements HdmClient {
   readonly magic = HDM_HEADER_MAGIC;
   private seq = 0;
   private sessionKey: Buffer | null = null;
+  /**
+   * Сессия оператора привязана к одному TCP-соединению: ключ сессии, выданный при входе (Op 2), действует
+   * только на этом соединении. Поэтому все операции сессии идут по одному сокету; новое соединение =
+   * новый вход. (На новом соединении аппарат отвечал кодом 102 «ошибка шифрования сессии».)
+   */
+  private socket: net.Socket | null = null;
+  private reader: SocketReader | null = null;
 
   constructor(private readonly config: HdmConnectionConfig) {}
+
+  /** Закрывает соединение и сбрасывает сессию. */
+  close(): void {
+    this.sessionKey = null;
+    this.seq = 0;
+    const socket = this.socket;
+    this.socket = null;
+    this.reader = null;
+    if (socket) {
+      socket.end();
+      socket.destroy();
+    }
+  }
+
+  private async ensureSocket(timeoutMs: number): Promise<{ socket: net.Socket; reader: SocketReader }> {
+    if (this.socket && this.reader && !this.socket.destroyed && !this.reader.isClosed) {
+      return { socket: this.socket, reader: this.reader };
+    }
+    this.close();
+    const socket = await this.connect(timeoutMs);
+    const reader = new SocketReader(socket);
+    socket.once("close", () => {
+      if (this.socket === socket) {
+        this.socket = null;
+        this.reader = null;
+        this.sessionKey = null;
+      }
+    });
+    this.socket = socket;
+    this.reader = reader;
+    return { socket, reader };
+  }
 
   nextSeq(): number {
     this.seq += 1;
@@ -264,12 +307,10 @@ export class TcpHdmClient implements HdmClient {
   }
 
   async logout(): Promise<void> {
-    if (!this.sessionKey) return;
     try {
-      await this.exchange(HDM_OP.LOGOUT, { seq: this.nextSeq() });
+      if (this.sessionKey) await this.exchange(HDM_OP.LOGOUT, { seq: this.nextSeq() });
     } finally {
-      this.sessionKey = null;
-      this.seq = 0;
+      this.close();
     }
   }
 
@@ -338,6 +379,15 @@ export class TcpHdmClient implements HdmClient {
    * LIST (op 1, только пароль интеграции) -> LOGIN (op 2, оператор и PIN) -> TIME (op 12).
    */
   async ping(): Promise<{ ok: boolean; detail: string }> {
+    try {
+      return await this.pingSteps();
+    } finally {
+      // проверка не должна оставлять оператора залогиненным и соединение открытым
+      await this.logout().catch(() => undefined);
+    }
+  }
+
+  private async pingSteps(): Promise<{ ok: boolean; detail: string }> {
     let step = "LIST";
     const fail = (err: unknown) => ({
       ok: false,
@@ -381,8 +431,7 @@ export class TcpHdmClient implements HdmClient {
 
   private async exchange(op: number, payload: unknown): Promise<Record<string, unknown>> {
     const timeoutMs = this.config.timeoutMs ?? 8000;
-    const socket = await this.connect(timeoutMs);
-    const reader = new SocketReader(socket);
+    const { socket, reader } = await this.ensureSocket(timeoutMs);
     try {
       const key = usesPasswordKey(op) ? derivePasswordKey(this.config.password) : this.requireSessionKey();
       const encrypted = encrypt3Des(encodeJson(payload), key);
@@ -397,9 +446,10 @@ export class TcpHdmClient implements HdmClient {
       }
       if (body.length === 0) return {};
       return decodeJson(decrypt3Des(body, key));
-    } finally {
-      socket.end();
-      socket.destroy();
+    } catch (err) {
+      // после любой ошибки соединение и сессия сбрасываются: следующая операция начнёт с нового входа
+      this.close();
+      throw err;
     }
   }
 
