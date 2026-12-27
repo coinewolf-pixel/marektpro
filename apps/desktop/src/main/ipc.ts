@@ -351,6 +351,19 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     return runtime.testHdm(target);
   });
 
+  ipcMain.handle("spy:start", async () => {
+    requirePerm("shift_admin");
+    return runtime.spyStart();
+  });
+  ipcMain.handle("spy:stop", async () => {
+    requirePerm("shift_admin");
+    runtime.spyStop();
+  });
+  ipcMain.handle("spy:state", async () => {
+    requirePerm("shift_admin");
+    return runtime.spyState();
+  });
+
   ipcMain.handle("network:getLocalInfo", async () => {
     requirePerm("shift_admin");
     return runtime.getLocalNetworkInfo();
