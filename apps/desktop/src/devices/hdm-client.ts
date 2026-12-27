@@ -451,7 +451,11 @@ export class TcpHdmClient implements HdmClient {
   }
 
   private async exchange(op: number, payload: unknown): Promise<Record<string, unknown>> {
-    const timeoutMs = this.config.timeoutMs ?? 8000;
+    // Печать чека/отчёта аппарат делает дольше обычных запросов: короткий таймаут давал
+    // "TCP timeout" при уже напечатанном чеке (риск дубля при повторе).
+    const base = this.config.timeoutMs ?? 8000;
+    const printOps: number[] = [HDM_OP.SALE_RECEIPT, HDM_OP.RETURN_RECEIPT, HDM_OP.REPORT, HDM_OP.CASH_IN_OUT];
+    const timeoutMs = printOps.includes(op) ? Math.max(base, 45000) : base;
     const { socket, reader } = await this.ensureSocket(timeoutMs);
     try {
       const key = usesPasswordKey(op) ? derivePasswordKey(this.config.password) : this.requireSessionKey();
