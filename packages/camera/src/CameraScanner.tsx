@@ -131,7 +131,7 @@ export function CameraScanner({ wasmUrl, texts, message, paused = false, onScan,
             <CameraIcon name="sun" />
           </button>
         ) : null}
-        <button type="button" aria-label={texts.close} title={texts.close} onClick={onClose}>
+        <button type="button" data-back aria-label={texts.close} title={texts.close} onClick={onClose}>
           <CameraIcon name="close" />
         </button>
       </div>

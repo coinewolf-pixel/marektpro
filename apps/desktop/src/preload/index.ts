@@ -8,6 +8,7 @@ import type { MarketProBridge } from "../shared/bridge.js";
 export type { MarketProBridge };
 
 const bridge: MarketProBridge = {
+  platform: (process.platform as string) === "android" ? "android" : "windows",
   getSession: () => ipcRenderer.invoke("session:get"),
   login: (userId, pin) => ipcRenderer.invoke("session:login", userId, pin),
   unlockPin: (pin, userId) => ipcRenderer.invoke("session:unlockPin", pin, userId),

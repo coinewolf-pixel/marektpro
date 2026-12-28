@@ -5,6 +5,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/cloud/package.json apps/cloud/package.json
 COPY apps/desktop/package.json apps/desktop/package.json
+COPY apps/mobile/package.json apps/mobile/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/hdm-protocol/package.json packages/hdm-protocol/package.json
 COPY packages/camera/package.json packages/camera/package.json

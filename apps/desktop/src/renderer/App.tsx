@@ -46,6 +46,7 @@ import { dt, unitLabel, type DesktopI18nKey } from "./i18n";
 import { CartRow } from "./CartRow";
 import { Icon, type IconName } from "./Icon";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type ProductForm } from "./ProductDrawer";
+import { CameraButton, CameraScan, onPhone } from "./Camera";
 import { HelpButton } from "./HelpPanel";
 import { LowStock, stockLeft, type StockAlerts } from "./LowStock";
 import { ReceiveView } from "./ReceiveView";
@@ -119,6 +120,12 @@ export function App() {
   const [tenderInput, setTenderInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [payFailed, setPayFailed] = useState(false);
+  /** Телефон: оплата открывается поверх чека, на компьютере она всегда рядом. */
+  const [payOpen, setPayOpen] = useState(false);
+  const [camera, setCamera] = useState(false);
+  const [lastScan, setLastScan] = useState("");
+  /** Клавиатура телефона появляется, только когда человек сам нажал на поле поиска. */
+  const [typing, setTyping] = useState(false);
   const [successNote, setSuccessNote] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [hw, setHw] = useState<HardwareStatus | null>(null);
@@ -284,19 +291,22 @@ export function App() {
       if (!payFailed) setError(null);
       if (match) {
         await addProduct(match.product, match.qty);
+        setLastScan(`${productName(locale, match.product)} · ${formatAmdAmount(match.product.salePriceAmd)} ֏`);
         setQuery("");
         return;
       }
-      const found = await api.searchProducts(barcode);
+      // штрихкод обязан совпасть целиком: поиск по части кода положил бы в чек чужой товар
+      const found = /^\d{8,}$/.test(barcode) ? products.filter((p) => p.sku === barcode) : await api.searchProducts(barcode);
       if (found[0]) await addProduct(found[0], 1);
       else {
         setPayFailed(false);
+        setLastScan(`${dt(locale, "products.notFound")} ${barcode}`);
         setError(`${dt(locale, "products.notFound")} ${barcode}`);
         // код в поле поиска спрятал бы все товары; набранное вручную название остаётся для правки
         if (/^\d{8,}$/.test(barcode)) setQuery("");
       }
     },
-    [addProduct, api, locale, payFailed]
+    [addProduct, api, locale, payFailed, products]
   );
 
   useEffect(() => {
@@ -390,6 +400,7 @@ export function App() {
       setTenderInput("");
       setPayment("cash");
       setPayFailed(false);
+      setPayOpen(false);
       setSuccessNote(
         `${result.changeAmd > 0 ? `${dt(locale, "pay.changeLive")}: ${formatAmdAmount(result.changeAmd)} ֏. ` : ""}${dt(locale, "pay.successReady")} · ${dt(locale, "status.hdm")} ${result.fiscal.crn} · #${result.fiscal.rseq}`
       );
@@ -514,6 +525,25 @@ export function App() {
     );
   }
 
+  const openShift = () => void api.openShift(0).then(() => { setShiftOpen(true); setError(null); setPayFailed(false); });
+  const notes = (
+    <>
+      {successNote && <div className="success-banner">{successNote}</div>}
+      {error && (
+        <div className="pay-fail-banner">
+          <div className="error">{error}</div>
+          {payFailed && cart.length > 0 ? (
+            <div className="row">
+              <button className="primary" onClick={() => void checkout()}>{dt(locale, "pay.retry")}</button>
+              {payment === "cash" ? null : (
+                <button onClick={() => { pickPayment("cash"); window.setTimeout(() => tenderRef.current?.focus(), 0); }}>{dt(locale, "pay.switchCash")}</button>
+              )}
+            </div>
+          ) : null}
+        </div>
+      )}
+    </>
+  );
   const tabs = visiblePosTabs(user?.role);
   const openTab = (id: PosTab) => {
     setTab(id);
@@ -585,8 +615,10 @@ export function App() {
         </header>
 
       {tab === "pos" && canSell && (
-        <div className="till">
+        <div className={`till ${payOpen ? "paying" : ""}`}>
           <section className="till-main">
+            {camera && <CameraScan locale={locale} message={lastScan} paused={printing !== null || payOpen || asking} onScan={(code) => void handleScan(code)} onClose={() => setCamera(false)} />}
+            <div className="phone-only">{notes}</div>
             <div className="till-bar">
               <label className="search-box">
                 <Icon name="search" />
@@ -594,6 +626,9 @@ export function App() {
                   id="barcode-input"
                   ref={scanRef}
                   autoComplete="off"
+                  inputMode={onPhone() && !typing ? "none" : "search"}
+                  onPointerDown={() => setTyping(true)}
+                  onBlur={() => setTyping(false)}
                   value={query}
                   placeholder={dt(locale, "pos.searchHint")}
                   aria-label={dt(locale, "pos.searchHint")}
@@ -611,6 +646,7 @@ export function App() {
                     <Icon name="close" size={18} />
                   </button>
                 ) : null}
+                <CameraButton locale={locale} active={camera} onClick={() => setCamera(!camera)} />
               </label>
               {products.some((p) => p.weightPlu) ? (
                 <button className="scale-btn" onClick={() => void addFromScales()}><Icon name="scales" />{dt(locale, "status.scales")}</button>
@@ -657,30 +693,27 @@ export function App() {
             </div>
           </section>
 
+          <div className="till-dock phone-only">
+            <span>{dt(locale, "pay.total")}<strong>{formatAmdAmount(total)} ֏</strong></span>
+            {shiftOpen ? (
+              <button className="primary" disabled={cart.length === 0} onClick={() => setPayOpen(true)}>{dt(locale, "pay.now")}</button>
+            ) : (
+              <button className="accent" onClick={openShift}>{dt(locale, "shift.open")}</button>
+            )}
+          </div>
+
           <aside className="till-pay">
+            <button data-back className="pay-back phone-only" onClick={() => setPayOpen(false)}>← {dt(locale, "pay.backToCart")}</button>
             <div className="till-status">
               <i className={`dot ${shiftOpen ? hdmState.dot : "warn"}`} />
               <span>{dt(locale, shiftOpen ? hdmState.label : "pos.shiftClosed")}</span>
               {shiftOpen ? null : (
-                <button className="accent" onClick={() => void api.openShift(0).then(() => { setShiftOpen(true); setError(null); setPayFailed(false); })}>
+                <button className="accent" onClick={openShift}>
                   {dt(locale, "shift.open")}
                 </button>
               )}
             </div>
-            {successNote && <div className="success-banner">{successNote}</div>}
-            {error && (
-              <div className="pay-fail-banner">
-                <div className="error">{error}</div>
-                {payFailed && cart.length > 0 ? (
-                  <div className="row">
-                    <button className="primary" onClick={() => void checkout()}>{dt(locale, "pay.retry")}</button>
-                    {payment === "cash" ? null : (
-                      <button onClick={() => { pickPayment("cash"); window.setTimeout(() => tenderRef.current?.focus(), 0); }}>{dt(locale, "pay.switchCash")}</button>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            )}
+            {notes}
             <div className="till-total"><span>{dt(locale, "pay.total")}</span><strong>{formatAmdAmount(total)} ֏</strong></div>
             <div className="methods" role="group">
               {PAY_METHODS.map((m) => (
@@ -700,7 +733,7 @@ export function App() {
                         ref={tenderRef}
                         id="tendered-input"
                         className="tender-input"
-                        inputMode="numeric"
+                        inputMode={onPhone() ? "none" : "numeric"}
                         autoComplete="off"
                         placeholder={payment === "cash" && total > 0 ? formatAmdAmount(total) : "0"}
                         value={tenderInput}
@@ -861,10 +894,10 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
                   <span className={r.type === "sale" ? "tag" : "tag warn"}>{r.type === "sale" ? dt(locale, "receipts.sale") : dt(locale, "receipts.return")}</span> {formatDate(r.createdAt)}
                 </td>
                 <td>{r.items.map((i) => `${i.productName} × ${i.qty}`).join(", ")}</td>
-                <td className="muted nowrap">{r.hdmCrn} / {r.hdmRseq}</td>
-                <td className="num">{formatAmdAmount(r.cashAmd)}</td>
-                <td className="num">{formatAmdAmount(r.cardAmd)}</td>
-                <td className="num"><b>{formatAmdAmount(r.totalAmd)} ֏</b></td>
+                <td className="muted nowrap" data-label={dt(locale, "status.hdm")}>{r.hdmCrn} / {r.hdmRseq}</td>
+                <td className="num" data-label={dt(locale, "pos.cash")}>{formatAmdAmount(r.cashAmd)}</td>
+                <td className="num" data-label={dt(locale, "pos.card")}>{formatAmdAmount(r.cardAmd)}</td>
+                <td className="num" data-label={dt(locale, "pay.total")}><b>{formatAmdAmount(r.totalAmd)} ֏</b></td>
                 <td className="num">
                   {canReturn && r.type === "sale" && (
                     <button onClick={() => { setSelected(r); setMsg(""); setQty(Object.fromEntries(r.items.map((i) => [i.rpid, i.qty]))); }}>{dt(locale, "pos.return")}</button>
@@ -953,7 +986,7 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
         </div>
       </div>
       <div className="searchrow">
-        <input autoFocus value={search} placeholder={dt(locale, "products.search")} aria-label={dt(locale, "products.search")} onChange={(e) => setSearch(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.select(); }} />
+        <input autoFocus={!onPhone()} value={search} placeholder={dt(locale, "products.search")} aria-label={dt(locale, "products.search")} onChange={(e) => setSearch(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.select(); }} />
         {canStock && <button className="accent" onClick={() => setReceiving({ startWith: null })}>{dt(locale, "receive.open")}</button>}
         {canStock && <button onClick={() => setForm(EMPTY_PRODUCT)}>+ {dt(locale, "products.add")}</button>}
       </div>
@@ -975,10 +1008,10 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
             {shown.slice(0, limit).map((p) => (
               <tr key={p.id}>
                 <td className="cart-name"><b>{productName(locale, p)}</b><span>{p.sku}{p.barcodes[0] ? ` · ${p.barcodes[0]}` : ""}{p.isQuickTile ? " · ★" : ""}</span></td>
-                <td><span className="badge">{p.adgCode}</span></td>
-                <td className="num"><b>{formatAmdAmount(p.salePriceAmd)} ֏</b></td>
-                {canCost && <td className="num muted">{p.costPriceAmd == null ? "—" : `${formatAmdAmount(p.costPriceAmd)} ֏`}</td>}
-                <td className="num"><span className={p.stockQty <= 0 ? "tag bad" : alerts.has(p.id) ? "tag warn" : "tag"} title={alerts.has(p.id) ? stockLeft(locale, p, alerts.get(p.id)!) : undefined}>{p.stockQty} {unitLabel(locale, p.unit)}</span></td>
+                <td data-label={dt(locale, "products.adg")}><span className="badge">{p.adgCode}</span></td>
+                <td className="num" data-label={dt(locale, "products.price")}><b>{formatAmdAmount(p.salePriceAmd)} ֏</b></td>
+                {canCost && <td className="num muted" data-label={dt(locale, "products.cost")}>{p.costPriceAmd == null ? "—" : `${formatAmdAmount(p.costPriceAmd)} ֏`}</td>}
+                <td className="num" data-label={dt(locale, "products.stock")}><span className={p.stockQty <= 0 ? "tag bad" : alerts.has(p.id) ? "tag warn" : "tag"} title={alerts.has(p.id) ? stockLeft(locale, p, alerts.get(p.id)!) : undefined}>{p.stockQty} {unitLabel(locale, p.unit)}</span></td>
                 <td className="actions">
                   <button disabled={busy} onClick={() => void run(() => window.marketpro.printLabels([{ productId: p.id, copies: 1 }]))}>{dt(locale, "products.printTag")}</button>
                   {canStock && <button title={dt(locale, "products.receive")} aria-label={dt(locale, "products.receive")} onClick={() => setReceiving({ startWith: p.id })}>+</button>}
@@ -1217,6 +1250,7 @@ function HardwareView({ locale, settings, isOwner, onSaved }: { locale: Locale; 
           ))}
         </div>
         <p className="hint">{dt(locale, "hw.pcIpHint")}</p>
+        {onPhone() && <p className="low-note">{dt(locale, "hw.phoneHdm")}</p>}
       </section>
         <UpdateSettingsCard locale={locale} />
         <section className="block">

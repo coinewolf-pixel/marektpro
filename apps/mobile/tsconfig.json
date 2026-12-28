@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "noEmit": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "paths": {
+      "@marketpro/camera": ["../../packages/camera/src/index.ts"],
+      "@marketpro/hdm-protocol": ["../../packages/hdm-protocol/src/index.ts"],
+      "@marketpro/shared": ["../../packages/shared/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "../desktop/src/**/*.d.ts"]
+}

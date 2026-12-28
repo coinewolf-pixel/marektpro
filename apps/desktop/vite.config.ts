@@ -21,6 +21,7 @@ export default defineConfig({
   plugins: [resolveTsFromJsExtension(), react()],
   resolve: {
     alias: {
+      "@marketpro/camera": path.resolve(__dirname, "../../packages/camera/src/index.ts"),
       "@marketpro/hdm-protocol": path.resolve(__dirname, "../../packages/hdm-protocol/src/index.ts"),
       "@marketpro/shared": path.resolve(__dirname, "../../packages/shared/src/index.ts"),
     },

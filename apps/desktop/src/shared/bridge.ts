@@ -22,6 +22,8 @@ import type {
 } from "./types.js";
 
 export interface MarketProBridge {
+  /** Одна и та же касса работает на компьютере и на телефоне. */
+  platform: "windows" | "android";
   getSession(): Promise<SessionState & { users: UserRecord[] }>;
   login(userId: string, pin: string): Promise<UserRecord>;
   unlockPin(pin: string, userId?: string): Promise<UserRecord>;

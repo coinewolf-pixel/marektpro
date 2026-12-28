@@ -17,6 +17,7 @@ import {
 } from "@marketpro/shared";
 import { listenForScans } from "../devices/scanner";
 import type { DeliveryRecord, ProductRecord } from "../shared/types";
+import { CameraButton, CameraScan, onPhone } from "./Camera";
 import { DeliveryList } from "./DeliveryList";
 import { EMPTY_PRODUCT, ProductDrawer, type ProductForm } from "./ProductDrawer";
 import { dt, unitLabel } from "./i18n";
@@ -82,6 +83,8 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
   });
   const [query, setQuery] = useState("");
   const [form, setForm] = useState<ProductForm | null>(null);
+  const [camera, setCamera] = useState(false);
+  const [lastCode, setLastCode] = useState("");
   const [clearing, setClearing] = useState(false);
   const [received, setReceived] = useState<Array<{ productId: string; qty: number; unit: string }> | null>(null);
   const [past, setPast] = useState<{ deliveries: DeliveryRecord[]; suppliers: string[] }>({ deliveries: [], suppliers: [] });
@@ -111,6 +114,10 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
     }
   }, [draft]);
 
+  // на телефоне курсор в поле поднимает клавиатуру; сканер и камера работают и без него
+  const refocus = () => {
+    if (!onPhone()) inputRef.current?.focus();
+  };
   const update = (change: (lines: ReceiveLine[]) => ReceiveLine[]) => {
     setReceived(null);
     setDraft((prev) => ({ ...prev, lines: change(settleReceive(prev.lines, products)) }));
@@ -120,17 +127,25 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
   const remove = (target: ReceiveLine) => update((rows) => rows.filter((row) => row.productId !== target.productId || row.code !== target.code));
 
   const scan = (code: string) => {
+    setLastCode(code);
     // сначала закрываем поле количества, в котором стоял курсор: набранное до скана число сохраняется
     (document.activeElement as HTMLElement | null)?.blur();
     setQuery("");
     update((rows) => receiveScan(rows, code, products));
-    inputRef.current?.focus();
+    refocus();
+  };
+  /** Что вышло из последнего скана камерой: товар и сколько его уже в списке, или код без карточки. */
+  const scanAnswer = () => {
+    if (!lastCode || !lines[0]) return "";
+    const { productId, qty } = lines[0];
+    const product = productId ? byId.get(productId) : undefined;
+    return product ? `${name(product)} · ${qty} ${unitLabel(locale, product.unit)}` : `${lastCode} · ${dt(locale, "receive.unknown")}`;
   };
   const latest = useRef({ scan, blocked: false });
   latest.current = { scan, blocked: Boolean(form) || busy };
   useEffect(() => listenForScans((code) => latest.current.scan(code), () => latest.current.blocked), []);
   useEffect(() => {
-    if (!form) inputRef.current?.focus();
+    if (!form) refocus();
   }, [form]);
 
   const needle = query.trim().toLowerCase();
@@ -175,9 +190,9 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
       <div className="page-head">
         <div>
           <h2>{dt(locale, "receive.title")}</h2>
-          <span className="muted">{dt(locale, "receive.hint")}</span>
+          <span className="muted wide-only">{dt(locale, "receive.hint")}</span>
         </div>
-        <button onClick={onClose}>{dt(locale, "receive.back")}</button>
+        <button data-back onClick={onClose}>{dt(locale, "receive.back")}</button>
       </div>
 
       <div className="invoice-head">
@@ -197,6 +212,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
       </div>
       {twice && <div className="low-note">{dt(locale, "delivery.twice").replace("{date}", new Date(twice.createdAt).toLocaleDateString("ru-RU"))}</div>}
 
+      {camera && <CameraScan locale={locale} message={scanAnswer()} paused={Boolean(form) || busy} onScan={scan} onClose={() => setCamera(false)} />}
       <div className="scanbox">
         <input
           ref={inputRef}
@@ -209,10 +225,11 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
             if (e.key === "Escape") setQuery("");
           }}
         />
+        <CameraButton locale={locale} active={camera} onClick={() => setCamera(!camera)} />
         {needle.length >= 2 && (
           <div className="scan-matches">
             {matches.map((p) => (
-              <button key={p.id} onClick={() => { update((rows) => receiveProduct(rows, p.id)); setQuery(""); inputRef.current?.focus(); }}>
+              <button key={p.id} onClick={() => { update((rows) => receiveProduct(rows, p.id)); setQuery(""); refocus(); }}>
                 <b>{name(p)}</b><span className="muted">{p.barcodes[0] ?? p.sku} · {p.stockQty} {unitLabel(locale, p.unit)}</span>
               </button>
             ))}
@@ -261,8 +278,8 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
                     <b>{product ? name(product) : line.isPlu ? `PLU ${line.code}` : line.code}</b>
                     <span>{product ? (product.barcodes[0] ?? product.sku) : dt(locale, "receive.unknown")}</span>
                   </td>
-                  <td className="num muted">{product ? `${product.stockQty} ${unitLabel(locale, product.unit)}` : "—"}</td>
-                  <td>
+                  <td className="num muted" data-label={dt(locale, "receive.now")}>{product ? `${product.stockQty} ${unitLabel(locale, product.unit)}` : "—"}</td>
+                  <td data-label={dt(locale, "receive.qty")}>
                     <span className="stepper">
                       <button aria-label="−" onClick={() => (line.qty > 1 ? patch(line, { qty: roundQty(line.qty - 1) }) : remove(line))}>−</button>
                       <NumberInput value={line.qty} parse={parseQty} label={dt(locale, "receive.qty")} onCommit={(qty) => patch(line, { qty })} />
@@ -270,7 +287,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
                     </span>
                   </td>
                   {canCost && (
-                    <td>
+                    <td data-label={dt(locale, "products.cost")}>
                       {product && (
                         <span className="cost">
                           <NumberInput
@@ -283,8 +300,8 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
                       )}
                     </td>
                   )}
-                  {canCost && <td className="num">{product && costOf(line) !== null ? `${formatAmdAmount(lineMoney(line.qty, costOf(line)!, 0).totalAmd)} ֏` : "—"}</td>}
-                  <td className="num">{product ? <b>{roundQty(product.stockQty + line.qty)} {unitLabel(locale, product.unit)}</b> : "—"}</td>
+                  {canCost && <td className="num" data-label={dt(locale, "delivery.sum")}>{product && costOf(line) !== null ? `${formatAmdAmount(lineMoney(line.qty, costOf(line)!, 0).totalAmd)} ֏` : "—"}</td>}
+                  <td className="num" data-label={dt(locale, "receive.after")}>{product ? <b>{roundQty(product.stockQty + line.qty)} {unitLabel(locale, product.unit)}</b> : "—"}</td>
                   <td className="actions">
                     {!product && (
                       <button className="accent" onClick={() => setForm({ ...EMPTY_PRODUCT, ...(line.isPlu ? { weightPlu: line.code, unit: "կգ" } : { barcodes: line.code }) })}>
@@ -314,7 +331,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
               if (!clearing) return setClearing(true);
               setClearing(false);
               setDraft(newDraft());
-              inputRef.current?.focus();
+              refocus();
             }}
           >
             {dt(locale, clearing ? "receive.clearSure" : "receive.clear")}

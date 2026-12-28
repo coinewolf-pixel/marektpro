@@ -17,3 +17,4 @@ release/
 apps/cloud/public/downloads/*.exe
 deploy/downloads/*.exe
 downloads/*.exe
+e2e-shots/

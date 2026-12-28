@@ -20,7 +20,7 @@ import {
   type ScanTarget,
 } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
-import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
+import { DownloadTill } from "@/components/DownloadTill";
 import { unitLabel } from "@/lib/units";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon, type IconName } from "@/components/Icon";
@@ -366,7 +366,7 @@ export default function PosPage() {
         <Icon name="alert" /> {t("pos.tillOffline")}
       </strong>
       <p>{t("pos.tillOfflineHelp")}</p>
-      <DownloadWindowsButton className="btn btn-ghost" />
+      <DownloadTill className="btn btn-ghost" />
     </div>
   ) : till ? (
     <div className="till-status">

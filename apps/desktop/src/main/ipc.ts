@@ -148,7 +148,7 @@ function sessionPayload(runtime: DesktopRuntime) {
   };
 }
 
-export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void {
+export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "getState" | "check" | "install">): void {
   const { db } = runtime;
   currentUser = null;
   pendingLoginUserId = null;

@@ -261,6 +261,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                   type="number"
                   value={form.costPriceAmd ?? ""}
                   min={0}
+                  step="0.01"
                   onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, costPriceAmd: e.target.value === "" ? null : Number(e.target.value) })}
                 />
               </label>
