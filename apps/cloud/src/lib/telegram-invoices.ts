@@ -1,7 +1,8 @@
 import { formatAmdAmount } from "@marketpro/shared";
-import { getInvoiceByBillNo, getStore, markInvoicePaid } from "./domain";
+import { getInvoiceByBillNo, getStore } from "./domain";
 import { termLabel } from "./billing";
 import type { CloudI18nKey } from "./i18n";
+import { confirmPayment } from "./payments";
 import { answerOwnerButton, notifyOwner, type TelegramButton, type TelegramCallback } from "./telegram-bot";
 import type { Invoice } from "./types";
 
@@ -29,7 +30,7 @@ export async function handleInvoiceButton(query: TelegramCallback): Promise<void
       return { text: `${invoice.status === "paid" ? "✅" : "✖️"} ${t(`billing.invoice.${invoice.status}` as CloudI18nKey)}\n${line(t, invoice, storeName)}`, buttons: [] };
     }
     if (match[1] === "yes") {
-      const paid = await markInvoicePaid(invoice.billNo, null);
+      const paid = await confirmPayment(invoice.billNo);
       return { text: `✅ ${t("bot.activated")}\n${line(t, paid, storeName)}`, buttons: [] };
     }
     if (match[1] === "pay") {

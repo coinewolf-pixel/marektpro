@@ -201,7 +201,7 @@ export default function AdminStorePage() {
       <section>
         <h2>{t("admin.payments")}</h2>
         {history.length > 0 ? (
-          <PaymentsTable payments={history} plans={plans} hideStore busy={busy} onAct={(action, billNo) => void run("/api/admin/payments", { action, billNo })} />
+          <PaymentsTable payments={history} plans={plans} hideStore onChanged={reload} />
         ) : (
           <div className="card empty">{t("admin.noPayments")}</div>
         )}

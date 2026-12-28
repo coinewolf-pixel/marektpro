@@ -32,6 +32,7 @@ export default function BillingPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [chosen, setChosen] = useState("");
+  const [copied, setCopied] = useState("");
   /** Человек вернулся со страницы Idram: ждём подтверждение, оно приходит серверу отдельно. */
   const [back, setBack] = useState<"" | "waiting" | "paid" | "failed">("");
 
@@ -172,16 +173,26 @@ export default function BillingPage() {
               {contacts.bankAccount}, {companyBank(contacts, locale)}
             </dd>
           </dl>
-          <p className="muted">
-            {t("billing.invoiceHint")}
-            {invoice.validUntil ? ` ${t("billing.payUntil")} ${formatDate(invoice.validUntil)}.` : null}
-          </p>
+          <div className="pay-purpose">
+            <span>{t("invoice.purpose")}</span>
+            <b>{invoice.billNo}</b>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void navigator.clipboard.writeText(invoice.billNo).then(() => setCopied(invoice.billNo))}>
+              {t(copied === invoice.billNo ? "idram.copied" : "idram.copy")}
+            </button>
+            <p>
+              {t("invoice.purposeHint")}
+              {invoice.validUntil ? ` ${t("billing.payUntil")} ${formatDate(invoice.validUntil)}.` : null}
+            </p>
+          </div>
           <div className="form-foot">
             {data.idram.enabled ? (
               <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void pay(invoice.planId, invoice, "idram")}>
                 {t("billing.payIdram")}
               </button>
             ) : null}
+            <a className="btn btn-ghost" href={`/api/billing/invoice?no=${invoice.billNo}&lang=${locale}&format=pdf`} download>
+              {t("invoice.pdf")}
+            </a>
             <a className="btn btn-ghost" href={`/api/billing/invoice?no=${invoice.billNo}&lang=${locale}`} target="_blank" rel="noopener noreferrer">
               {t("invoice.open")}
             </a>

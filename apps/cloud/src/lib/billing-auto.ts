@@ -1,13 +1,9 @@
-import { formatAmdAmount } from "@marketpro/shared";
-import { evaluateSubscription, periodEnd, termLabel } from "./billing";
-import { companyBank, companyName, type SiteContacts } from "./contacts";
+import { evaluateSubscription, periodEnd } from "./billing";
 import { ensureInvoice, setStoreStatus } from "./domain";
-import { formatDay } from "./format";
-import { appUrl } from "./google-oauth";
-import { ct, type CloudI18nKey, type Locale } from "./i18n";
 import { idramConfig } from "./idram";
+import { sendInvoiceMail, type MailStage } from "./invoice-mail";
 import { LEGAL } from "./legal-config";
-import { mailConfigured, sendMail } from "./mailer";
+import { mailConfigured } from "./mailer";
 import { readDb } from "./persistence";
 import { readSetting, writeSetting } from "./platform-settings";
 import { promoEnd, quote } from "./offer";
@@ -16,7 +12,6 @@ import { yearOffer } from "./offer-store";
 import { siteContacts } from "./site-contacts";
 import { notifyInvoice } from "./telegram-invoices";
 import { notifyOwner } from "./telegram-bot";
-import type { Invoice } from "./types";
 
 /**
  * Счета без участия человека: за несколько дней до конца срока магазин получает счёт в кабинете и на почту,
@@ -51,7 +46,7 @@ export async function saveBillingAuto(patch: Partial<Record<keyof BillingAuto, u
 }
 
 /** Письмо зависит от того, сколько осталось: счёт заранее, последний день, льготные дни, доступ закрыт. */
-export type NoticeStage = "invoice" | "last" | "grace" | "closed";
+export type NoticeStage = Exclude<MailStage, "paid">;
 
 export function noticeStage(leftMs: number): Exclude<NoticeStage, "closed"> | null {
   if (leftMs > INVOICE_DAYS * DAY) return null;
@@ -65,32 +60,6 @@ interface Notice {
   end: string;
   sent: NoticeStage[];
   tries: number;
-}
-
-export function renderInvoiceMail(stage: NoticeStage, input: { invoice: Invoice; storeName: string; planHy: string; planRu: string; end: number; contacts: SiteContacts; idram: boolean; year?: { amountAmd: number; fullAmd: number; until: number } | null }) {
-  const { invoice, storeName, end, contacts } = input;
-  const date = (ms: number) => new Intl.DateTimeFormat("ru-RU", { timeZone: "Asia/Yerevan", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(ms));
-  const part = (locale: Locale) => {
-    const t = (key: CloudI18nKey) => ct(locale, key);
-    return [
-      `${storeName}. ${t(`mail.${stage}` as CloudI18nKey)}`.replace("{date}", date(end)).replace("{grace}", date(end + LEGAL.graceDays * DAY)),
-      "",
-      `${t("mail.bill")} ${invoice.billNo}`,
-      `${t("billing.plan")}: ${locale === "hy" ? input.planHy : input.planRu}`,
-      `${t("billing.term")}: ${termLabel(invoice.months, t)}${invoice.extraTills ? `, ${t("billing.extraTills")}: ${invoice.extraTills}` : ""}`,
-      `${t("hero.total")}: ${formatAmdAmount(invoice.amountAmd)} ${t("common.amd")}`,
-      `${t("billing.receiver")}: ${companyName(contacts, locale)}, ${t("contacts.tin")} ${contacts.tin}`,
-      `${t("billing.account")}: ${contacts.bankAccount}, ${companyBank(contacts, locale)}`,
-      t("billing.invoiceHint"),
-      ...(input.year ? ["", t("mail.promo").replace("{date}", formatDay(input.year.until, locale)).replace("{price}", formatAmdAmount(input.year.amountAmd)).replace("{full}", formatAmdAmount(input.year.fullAmd))] : []),
-      "",
-      `${t(input.idram ? "mail.payOnline" : "mail.open")}: ${appUrl().replace(/\/+$/, "")}/app/billing`,
-    ].join("\n");
-  };
-  return {
-    subject: `MarketPro: ${ct("hy", "mail.bill")} ${invoice.billNo} / ${ct("ru", "mail.bill")} ${invoice.billNo}`,
-    text: `${part("hy")}\n\n— — —\n\n${part("ru")}\n\nMarketPro · ${contacts.supportEmail || contacts.email}`,
-  };
 }
 
 export interface CycleResult {
@@ -155,7 +124,7 @@ export async function runBillingCycle(now = Date.now()): Promise<CycleResult> {
       const year = invoice.months === 1 ? quote(plan, 12, invoice.extraTills, offer, now) : null;
       if (!stage || !canMail || !owner?.email || notice.sent.includes(stage) || notice.tries >= MAIL_TRIES) continue;
       try {
-        await sendMail({ to: owner.email, ...renderInvoiceMail(stage, { invoice, storeName: store.name, planHy: plan.nameHy, planRu: plan.nameRu, end, contacts, idram, year: year?.promo ? { ...year, until: promoEnd(offer) } : null }) });
+        await sendInvoiceMail(owner.email, stage, { invoice, storeName: store.name, planHy: plan.nameHy, planRu: plan.nameRu, end, contacts, idram, year: year?.promo ? { ...year, until: promoEnd(offer) } : null });
         notices[key] = { ...notice, sent: [...notice.sent, stage], tries: 0 };
         result.mailed += 1;
       } catch (error) {

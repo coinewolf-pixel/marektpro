@@ -1376,7 +1376,7 @@ function assertFits(db: DatabaseShape, organizationId: string, plan: TariffPlan,
  * Открытый счёт. У магазина один счёт на один и тот же заказ, как бы он ни платил:
  * выбрал перевод, а потом Idram, и номер остаётся прежним.
  */
-function openInvoice(db: DatabaseShape, organizationId: string, order: Order, method: string, offer: YearOffer): { invoice: Invoice; created: boolean } {
+function openInvoice(db: DatabaseShape, organizationId: string, order: Order, method: string, offer: YearOffer, billNo: string): { invoice: Invoice; created: boolean } {
   const { planId, months, extraTills } = order;
   const plan = planOf(db, planId);
   const price = quote(plan, months, extraTills, offer);
@@ -1394,7 +1394,7 @@ function openInvoice(db: DatabaseShape, organizationId: string, order: Order, me
     id: newId(),
     organizationId,
     storeId: db.stores.find((s) => s.organizationId === organizationId)?.id ?? "",
-    billNo: newBillNo(db),
+    billNo,
     planId,
     amountAmd: price.amountAmd,
     months,
@@ -1413,6 +1413,7 @@ function openInvoice(db: DatabaseShape, organizationId: string, order: Order, me
 /** Счёт по выбору магазина. */
 export async function createInvoice(organizationId: string, order: PlanId | (Pick<Order, "planId"> & Partial<Order>), method: string) {
   const offer = await yearOffer();
+  const billNo = await freeBillNo();
   const wanted = typeof order === "string" ? { planId: order } : order;
   return mutateDb({ organization: organizationId }, (db) => {
     const full: Order = { months: 1, extraTills: 0, ...wanted };
@@ -1420,7 +1421,7 @@ export async function createInvoice(organizationId: string, order: PlanId | (Pic
     if (!(PAY_MONTHS as readonly number[]).includes(full.months)) throw new DomainError("invalid_months");
     if (!Number.isInteger(full.extraTills) || full.extraTills < 0 || full.extraTills > MAX_EXTRA_TILLS || (full.extraTills > 0 && !plan.extraTillAmd)) throw new DomainError("invalid_tills");
     assertFits(db, organizationId, plan, full.extraTills);
-    return openInvoice(db, organizationId, full, method, offer).invoice;
+    return openInvoice(db, organizationId, full, method, offer, billNo).invoice;
   });
 }
 
@@ -1437,7 +1438,8 @@ export async function ensureInvoice(organizationId: string, planId: PlanId): Pro
   const last = own.filter((i) => i.status === "paid" && i.planId === planId).sort((a, b) => (b.paidAt ?? "").localeCompare(a.paidAt ?? ""))[0];
   const extraTills = db.subscriptions.find((s) => s.organizationId === organizationId)?.extraTills ?? 0;
   const order = { planId, months: last?.months === 12 ? 12 : 1, extraTills };
-  return mutateDb({ organization: organizationId }, (fresh) => openInvoice(fresh, organizationId, order, "bank", offer));
+  const billNo = await freeBillNo();
+  return mutateDb({ organization: organizationId }, (fresh) => openInvoice(fresh, organizationId, order, "bank", offer, billNo));
 }
 
 export async function setStoreStatus(storeId: string, status: Store["status"]): Promise<void> {
@@ -1447,12 +1449,12 @@ export async function setStoreStatus(storeId: string, status: Store["status"]): 
   });
 }
 
-function newBillNo(db: DatabaseShape): string {
-  // две последние цифры случайные: счета разных магазинов, выписанные в одну миллисекунду, не совпадут
-  let billNo: string;
-  do billNo = `MP${Date.now()}${randomInt(10, 100)}`;
-  while (db.invoices.some((i) => i.billNo === billNo));
-  return billNo;
+/** Короткий номер счёта: его пишут от руки в назначении платежа, и по нему видно, кто заплатил. */
+async function freeBillNo(): Promise<string> {
+  for (;;) {
+    const billNo = `MP${randomInt(100_000, 1_000_000)}`;
+    if (!(await getInvoiceByBillNo(billNo))) return billNo;
+  }
 }
 
 /** Оплачено: тариф и лимиты включаются только теперь, а оставшиеся дни прошлого периода сохраняются. */
@@ -1489,6 +1491,7 @@ export async function recordPayment(input: { storeId: string; planId: string; mo
   if (!(MANUAL_PAYMENT_METHODS as readonly string[]).includes(method)) throw new DomainError("invalid_method");
   if ((method === "free") !== (amountAmd === 0)) throw new DomainError("invalid_amount");
   if (input.extraTills !== undefined && (!Number.isInteger(input.extraTills) || input.extraTills < 0 || input.extraTills > 1000)) throw new DomainError("invalid_tills");
+  const billNo = await freeBillNo();
   return mutateDb({ store: input.storeId }, (db) => {
     const store = db.stores.find((s) => s.id === input.storeId);
     if (!store) throw new DomainError("not_found", 404);
@@ -1500,7 +1503,7 @@ export async function recordPayment(input: { storeId: string; planId: string; mo
       id: newId(),
       organizationId: store.organizationId,
       storeId: store.id,
-      billNo: newBillNo(db),
+      billNo,
       planId: input.planId,
       amountAmd,
       months,
@@ -1533,13 +1536,14 @@ export async function getInvoiceByBillNo(billNo: string) {
   return invoice && shownInvoice(invoice);
 }
 
-export async function markInvoicePaid(billNo: string, transId: string | null) {
+export async function markInvoicePaid(billNo: string, transId: string | null, method?: ManualPaymentMethod) {
   return mutateDb({ who: { billNo } }, (db) => {
     const invoice = db.invoices.find((i) => i.billNo === billNo);
     if (!invoice) throw new DomainError("invoice_missing", 404);
     if (invoice.status === "paid") return invoice;
     invoice.status = "paid";
     invoice.idramTransId = transId;
+    if (method) invoice.method = method;
     invoice.paidAt = nowIso();
     activateSubscription(db, invoice.organizationId, invoice);
     return invoice;

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
-import path from "node:path";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import { rankClassifiers, suggestClassifiers } from "@marketpro/shared";
+import { dataPath } from "./data-path";
 
 export interface ClassifierHit {
   code: string;
@@ -18,29 +18,12 @@ interface AdgtFile {
   items: Array<{ code: string; name_hy: string; kind: string }>;
 }
 
-function dataPath(file: string): string {
-  const candidates = [
-    path.join(process.cwd(), "data", "classifiers", file),
-    path.join(process.cwd(), "..", "..", "data", "classifiers", file),
-    path.join(process.cwd(), "..", "data", "classifiers", file),
-  ];
-  for (const candidate of candidates) {
-    try {
-      readFileSync(candidate);
-      return candidate;
-    } catch {
-      /* try next */
-    }
-  }
-  return candidates[0]!;
-}
-
 let cache: ClassifierHit[] | null = null;
 
 export function loadClassifiers(): ClassifierHit[] {
   if (cache) return cache;
-  const atg = JSON.parse(readFileSync(dataPath("atg_aa_2026_official.json"), "utf8")) as AtgFile;
-  const adgt = JSON.parse(readFileSync(dataPath("adgt_services_official.json"), "utf8")) as AdgtFile;
+  const atg = JSON.parse(readFileSync(dataPath("classifiers", "atg_aa_2026_official.json"), "utf8")) as AtgFile;
+  const adgt = JSON.parse(readFileSync(dataPath("classifiers", "adgt_services_official.json"), "utf8")) as AdgtFile;
   const goods: ClassifierHit[] = atg.items.map((item) => ({
     code: item.code,
     nameHy: item.name_hy,

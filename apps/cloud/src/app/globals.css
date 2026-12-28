@@ -244,6 +244,13 @@ a.stat:hover { border-color: var(--blue); }
 .page > section:not(.card, .promo) { display: flex; flex-direction: column; gap: 12px; }
 .table td a { color: var(--link); font-weight: 700; }
 .facts a { color: var(--link); }
+.stmt { display: grid; gap: 8px; margin-top: 16px; }
+.stmt li { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.stmt li > :nth-child(2) { flex: 1 1 200px; }
+.pay-purpose { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; margin: 18px 0; padding: 14px 18px; border: 2px solid var(--blue); border-radius: var(--radius-s); }
+.pay-purpose b { grid-column: 1; font-size: 26px; line-height: 1.25; letter-spacing: 0.04em; }
+.pay-purpose .btn { grid-column: 2; grid-row: 1 / 3; }
+.pay-purpose p { grid-column: 1 / -1; margin-top: 6px; color: var(--muted); }
 .card > .facts + .btn, .card > .limits { margin-top: 16px; }
 .limits { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 10px; align-items: end; }
 .limits .field { margin: 0; }

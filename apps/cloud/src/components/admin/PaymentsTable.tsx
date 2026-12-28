@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { formatAmdAmount } from "@marketpro/shared";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -8,29 +9,51 @@ import type { AdminPayment } from "@/lib/admin";
 import { termLabel } from "@/lib/billing";
 import { formatDate } from "@/lib/format";
 import type { CloudI18nKey } from "@/lib/i18n";
-import type { AdminPlan } from "./useAdminData";
+import { useAdminApi, type AdminPlan } from "./useAdminData";
 
-export function PaymentsTable({ payments, plans, hideStore, busy, onAct }: {
+/** Счета магазинов: подтвердить оплату, отправить счёт на почту или отменить. */
+export function PaymentsTable({ payments, plans, hideStore, onChanged }: {
   payments: AdminPayment[];
   plans: AdminPlan[];
   hideStore?: boolean;
-  busy: boolean;
-  onAct: (action: "confirm" | "cancel", billNo: string) => void;
+  onChanged: () => Promise<unknown>;
 }) {
   const { t, locale } = useLocale();
+  const api = useAdminApi();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function act(action: "confirm" | "cancel" | "send", billNo: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const { sentTo } = await api<{ sentTo?: string }>("/api/admin/payments", { action, billNo });
+      if (sentTo) setNotice(t("admin.invoiceSent").replace("{email}", sentTo));
+      else await onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const planName = (code: string) => {
     const plan = plans.find((p) => p.code === code);
     return plan ? (locale === "hy" ? plan.nameHy : plan.nameRu) : code;
   };
   return (
-    <div className="table-wrap">
+    <>
+      {error ? <p className="error">{error}</p> : null}
+      {notice ? <p className="banner">{notice}</p> : null}
+      <div className="table-wrap">
       <table className="table stack">
         <thead>
           <tr>
             <th>{hideStore ? t("admin.bill") : t("admin.store")}</th>
             <th>{t("billing.date")}</th>
             <th>{t("billing.plan")}</th>
-            <th>{t("admin.method")}</th>
             <th className="num">{t("admin.amount")}</th>
             <th>{t("billing.state")}</th>
             <th aria-label={t("admin.actions")} />
@@ -45,9 +68,11 @@ export function PaymentsTable({ payments, plans, hideStore, busy, onAct }: {
               </td>
               <td data-label={t("billing.date")}>{formatDate(row.paidAt ?? row.createdAt)}</td>
               <td data-label={t("billing.plan")}>
-                {planName(row.planId)}, {termLabel(row.months, t)}
+                <div>
+                  {planName(row.planId)}, {termLabel(row.months, t)}
+                  <div className="muted small">{t(`admin.method.${row.method}` as CloudI18nKey) || row.method}</div>
+                </div>
               </td>
-              <td data-label={t("admin.method")}>{t(`admin.method.${row.method}` as CloudI18nKey) || row.method}</td>
               <td data-label={t("admin.amount")} className="num strong">
                 {formatAmdAmount(row.amountAmd)} {t("common.amd")}
               </td>
@@ -64,16 +89,19 @@ export function PaymentsTable({ payments, plans, hideStore, busy, onAct }: {
                       disabled={busy}
                       label={t("admin.moneyCame")}
                       sure={t("admin.moneyCameSure")}
-                      onConfirm={() => onAct("confirm", row.billNo)}
+                      onConfirm={() => void act("confirm", row.billNo)}
                     >
                       {t("admin.moneyCame")}
                     </ConfirmButton>
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act("send", row.billNo)}>
+                      {t("admin.sendInvoice")}
+                    </button>
                     <ConfirmButton
                       className="btn btn-ghost btn-sm"
                       disabled={busy}
                       label={t("common.cancel")}
                       sure={t("admin.cancelSure")}
-                      onConfirm={() => onAct("cancel", row.billNo)}
+                      onConfirm={() => void act("cancel", row.billNo)}
                     >
                       {t("common.cancel")}
                     </ConfirmButton>
@@ -84,6 +112,7 @@ export function PaymentsTable({ payments, plans, hideStore, busy, onAct }: {
           ))}
         </tbody>
       </table>
-    </div>
+      </div>
+    </>
   );
 }

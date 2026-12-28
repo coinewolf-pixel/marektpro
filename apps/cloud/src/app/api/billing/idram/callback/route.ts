@@ -1,7 +1,8 @@
 import { formatAmdAmount } from "@marketpro/shared";
 import { notifyOwner } from "@/lib/telegram-bot";
-import { getInvoiceByBillNo, getStore, markInvoicePaid } from "@/lib/domain";
+import { getInvoiceByBillNo, getStore } from "@/lib/domain";
 import { amountsMatch, idramConfig, verifyIdramChecksum, type IdramCallbackFields } from "@/lib/idram";
+import { confirmPayment } from "@/lib/payments";
 
 async function parseFields(request: Request): Promise<IdramCallbackFields> {
   const contentType = request.headers.get("content-type") ?? "";
@@ -38,7 +39,7 @@ export async function POST(request: Request) {
 
   if (!verifyIdramChecksum(fields, cfg.secretKey, cfg.recAccount)) return plain("NO", 400);
   const first = invoice.status !== "paid";
-  await markInvoicePaid(invoice.billNo, fields.EDP_TRANS_ID ?? "");
+  await confirmPayment(invoice.billNo, { transId: fields.EDP_TRANS_ID ?? "" });
   const store = await getStore(invoice.storeId);
   if (first) void notifyOwner((t) => `✅ ${t("bot.paid")}\n${store?.name ?? ""}\n№ ${invoice.billNo} · ${formatAmdAmount(invoice.amountAmd)} ֏`, "invoice");
   return plain("OK");
