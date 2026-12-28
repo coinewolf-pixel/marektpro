@@ -135,3 +135,9 @@ CREATE TABLE IF NOT EXISTS master_catalog (
 );
 CREATE INDEX IF NOT EXISTS idx_master_catalog_barcode ON master_catalog(barcode);
 
+-- Касса работает годами: без этих индексов журнал чеков и итоги смены перебирали бы все строки.
+CREATE INDEX IF NOT EXISTS idx_receipt_items_receipt ON receipt_items(receipt_id);
+CREATE INDEX IF NOT EXISTS idx_receipts_shift ON receipts(shift_id);
+CREATE INDEX IF NOT EXISTS idx_receipts_created ON receipts(created_at);
+CREATE INDEX IF NOT EXISTS idx_receipts_original ON receipts(original_receipt_id);
+CREATE INDEX IF NOT EXISTS idx_cash_ops_shift ON cash_ops(shift_id);

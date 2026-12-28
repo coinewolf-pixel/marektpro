@@ -6,6 +6,7 @@ import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { unitLabel } from "@/lib/units";
 import { Icon } from "@/components/Icon";
+import { MoreButton, useMoreRows } from "@/components/MoreRows";
 import type { CabinetProduct as Product } from "@/components/ProductDrawer";
 import { ImportCodes } from "@/components/ImportCodes";
 import type { CodelessRow, LineCodes } from "@/lib/product-import";
@@ -130,16 +131,22 @@ export default function StockPage() {
     await load();
   }
 
+  const shown = products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const rows = useMoreRows(shown, q);
+
   if (!loaded && !canStock) return <p className="muted">{t("common.loading")}</p>;
   if (!canStock) return <p className="error">{t("error.forbidden")}</p>;
 
   const label = (p: Product) => (locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy;
-  const shown = products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(q.trim().toLowerCase()));
+  // в списке выбора найденное поиском и уже выбранный товар: тысячи пунктов телефон не потянет
+  const picked = products.find((p) => p.id === productId);
+  const found = shown.slice(0, 200);
+  const choices = picked && !found.includes(picked) ? [picked, ...found] : found;
   const productField = (
     <label className="field">
       {t("app.products")}
       <select value={productId} onChange={(e: { target: HTMLSelectElement }) => setProductId(e.target.value)}>
-        {products.map((p) => (
+        {choices.map((p) => (
           <option key={p.id} value={p.id}>
             {label(p)} · {p.sku}
           </option>
@@ -221,7 +228,7 @@ export default function StockPage() {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((p) => (
+                {rows.visible.map((p) => (
                   <tr key={p.id} className={p.id === productId ? "picked" : ""} onClick={() => setProductId(p.id)}>
                     <td>
                       <b>{label(p)}</b>
@@ -237,6 +244,7 @@ export default function StockPage() {
               </tbody>
             </table>
           </div>
+          <MoreButton left={rows.left} onClick={rows.more} />
         </section>
 
         <aside className="card sticky">

@@ -57,6 +57,8 @@ const QUEUE_SLOTS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 /** Больше плиток на экран не помещается, дальше быстрее найти товар поиском. */
 const GOODS_SHOWN = 60;
+const ROWS_FIRST = 100;
+const ROWS_NEXT = 300;
 
 const TABS: Record<PosTab, { label: DesktopI18nKey; icon: IconName }> = {
   pos: { label: "tab.pos", icon: "pos" },
@@ -842,7 +844,10 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
   const [receiving, setReceiving] = useState<{ startWith: string | null } | null>(null);
   const [armed, setArmed] = useState("");
   const [search, setSearch] = useState("");
+  const [limit, setLimit] = useState(ROWS_FIRST);
   const { busy, error, run } = useDeviceAction(locale);
+  // поиск идёт по всем товарам, а строк на экране столько, чтобы касса не подвисала
+  useEffect(() => setLimit(ROWS_FIRST), [search]);
   const needle = search.trim().toLowerCase();
   const shown = needle ? products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)) : products;
   const totalUnits = products.reduce((sum, p) => sum + (p.stockQty > 0 ? p.stockQty : 0), 0);
@@ -894,7 +899,7 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
             </tr>
           </thead>
           <tbody>
-            {shown.map((p) => (
+            {shown.slice(0, limit).map((p) => (
               <tr key={p.id}>
                 <td className="cart-name"><b>{productName(locale, p)}</b><span>{p.sku}{p.barcodes[0] ? ` · ${p.barcodes[0]}` : ""}{p.isQuickTile ? " · ★" : ""}</span></td>
                 <td><span className="badge">{p.adgCode}</span></td>
@@ -924,6 +929,7 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
           </tbody>
         </table>
       )}
+      {shown.length > limit && <button className="more-rows" onClick={() => setLimit((n) => n + ROWS_NEXT)}>{dt(locale, "products.more")}: {shown.length - limit}</button>}
       {canStock && form && (
         <ProductDrawer
           locale={locale}
