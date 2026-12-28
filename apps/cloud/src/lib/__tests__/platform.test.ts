@@ -218,7 +218,12 @@ describe("platform owner panel", () => {
   it("reads the common base from an ordinary shop file: its own column names, lost zeros, one language", () => {
     const file = (text: string) => parseCatalogUpload("base.csv", Buffer.from(text));
     expect(file("Наименование;Код ԱՏԳ ԱԱ;Штрихкод\nМолоко;401;4850000000013\n").rows).toMatchObject([{ nameHy: "Молоко", nameRu: "Молоко", atgCode: "0401", barcode: "4850000000013" }]);
-    expect(file("Наименование;Цена\nМолоко;500\n").errors).toMatchObject([{ message: "missing_required_columns" }]);
+    expect(file("Цена;Штрихкод\n500;4850000000013\n").errors).toMatchObject([{ message: "missing_required_columns" }]);
+    // колонки с кодом нет вообще: строка возвращается с подсказкой и загружается с выбранным кодом
+    const codeless = file("Наименование;Цена\nМолоко;500\n");
+    expect(codeless).toMatchObject({ rows: [], needCode: [{ line: 2, nameRu: "Молоко", given: "" }] });
+    expect(codeless.needCode[0]!.suggestions[0]!.code).toBe("0401");
+    expect(parseCatalogUpload("base.csv", Buffer.from("Наименование;Цена\nМолоко;500\n"), { 2: "0401" })).toMatchObject({ rows: [{ nameHy: "Молоко", atgCode: "0401" }], errors: [], needCode: [] });
     expect(parseCatalogUpload("t.csv", Buffer.from(catalogTemplateCsv()))).toMatchObject({ errors: [], rows: [{ barcode: "", nameRu: "Молоко 1 л" }] });
   });
 });

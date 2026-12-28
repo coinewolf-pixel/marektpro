@@ -1,3 +1,4 @@
+import type { CodelessRow, LineCodes } from "./product-import";
 import {
   catalogItemVisibleForStore,
   inferIndustryFromCategory,
@@ -268,9 +269,10 @@ export async function importMasterCatalogCsv(text: string): Promise<CatalogImpor
   return importMasterCatalogRows(parsed.rows, parsed.errors);
 }
 
-export async function importMasterCatalogFile(filename: string, buffer: Buffer): Promise<CatalogImportResult> {
-  const parsed = parseCatalogUpload(filename, buffer);
-  return importMasterCatalogRows(parsed.rows, parsed.errors);
+/** Строки без кода ԱՏԳ не теряются: они возвращаются с подсказками, и файл отправляется ещё раз с выбранными кодами. */
+export async function importMasterCatalogFile(filename: string, buffer: Buffer, codes: LineCodes = {}): Promise<CatalogImportResult & { needCode: CodelessRow[] }> {
+  const parsed = parseCatalogUpload(filename, buffer, codes);
+  return { ...(await importMasterCatalogRows(parsed.rows, parsed.errors)), needCode: parsed.needCode };
 }
 
 function contributeIntoDb(

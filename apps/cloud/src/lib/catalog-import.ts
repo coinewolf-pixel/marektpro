@@ -1,6 +1,6 @@
 import { inferIndustryFromCategory, isRetailIndustry, parseBooleanFlag } from "@marketpro/shared";
 import { isOfficialAtgGoodsCode } from "./classifiers";
-import { normalizeAtg, normalizeBarcode, readDelimited, readTable } from "./product-import";
+import { codelessRow, normalizeAtg, normalizeBarcode, readDelimited, readTable, type CodelessRow, type LineCodes } from "./product-import";
 
 export const CATALOG_TEMPLATE_HEADER = [
   "barcode",
@@ -36,6 +36,8 @@ export interface CatalogImportIssue {
 export interface CatalogImportParseResult {
   rows: CatalogImportRow[];
   errors: CatalogImportIssue[];
+  /** Строки, которым не хватает только кода ԱՏԳ. */
+  needCode: CodelessRow[];
 }
 
 const HEADER_ALIASES: Record<string, string[]> = {
@@ -74,11 +76,12 @@ function cell(cols: string[], index: number): string {
   return index >= 0 ? (cols[index] ?? "").trim() : "";
 }
 
-export function parseCatalogTable(table: string[][]): CatalogImportParseResult {
+export function parseCatalogTable(table: string[][], codes: LineCodes = {}): CatalogImportParseResult {
   const errors: CatalogImportIssue[] = [];
   const rows: CatalogImportRow[] = [];
+  const needCode: CodelessRow[] = [];
   if (table.length < 2) {
-    return { rows, errors: [{ line: 1, field: "file", message: "empty_file" }] };
+    return { rows, needCode, errors: [{ line: 1, field: "file", message: "empty_file" }] };
   }
   const header = table[0]!.map((h) => h.trim().toLowerCase().replace(/\s+/g, ""));
   const idx = {
@@ -96,9 +99,9 @@ export function parseCatalogTable(table: string[][]): CatalogImportParseResult {
   if (idx.atgCode < 0) idx.atgCode = header.findIndex((h) => /(атг|ատգ|atg|adg)/.test(h));
   // файл только на одном языке тоже подходит: название запишется в оба поля
   if (idx.nameHy < 0) idx.nameHy = idx.nameRu;
-  if (idx.nameHy < 0 || idx.atgCode < 0) {
+  if (idx.nameHy < 0) {
     errors.push({ line: 1, field: "header", message: "missing_required_columns" });
-    return { rows, errors };
+    return { rows, errors, needCode };
   }
 
   table.slice(1).forEach((cols, offset) => {
@@ -107,7 +110,8 @@ export function parseCatalogTable(table: string[][]): CatalogImportParseResult {
     const barcode = normalizeBarcode(cell(cols, idx.barcode));
     const nameHy = cell(cols, idx.nameHy) || cell(cols, idx.nameRu);
     const nameRu = cell(cols, idx.nameRu) || nameHy;
-    const atgCode = normalizeAtg(cell(cols, idx.atgCode));
+    const given = normalizeAtg(cell(cols, idx.atgCode));
+    const atgCode = codes[line] ?? given;
     const unit = cell(cols, idx.unit) || "հատ";
     const categoryHy = cell(cols, idx.categoryHy) || "Նպարեղեն";
     const categoryRu = cell(cols, idx.categoryRu) || categoryHy;
@@ -115,21 +119,25 @@ export function parseCatalogTable(table: string[][]): CatalogImportParseResult {
     const industry = isRetailIndustry(industryRaw) ? industryRaw : inferIndustryFromCategory(categoryHy);
     const defaultQuickTile = parseBooleanFlag(cell(cols, idx.defaultQuickTile), !barcode);
     if (!nameHy) errors.push({ line, field: "nameHy", message: "required" });
-    if (!atgCode) errors.push({ line, field: "atgCode", message: "required" });
-    else if (!isOfficialAtgGoodsCode(atgCode)) errors.push({ line, field: "atgCode", message: "invalid_atg" });
     if (barcode && !/^[0-9A-Za-z\-]+$/.test(barcode)) errors.push({ line, field: "barcode", message: "invalid_barcode" });
     if (industryRaw && !isRetailIndustry(industryRaw)) errors.push({ line, field: "industry", message: "invalid_industry" });
     if (!unit) errors.push({ line, field: "unit", message: "required" });
     if (errors.some((e) => e.line === line)) return;
+    if (!isOfficialAtgGoodsCode(atgCode)) {
+      const row = codelessRow(line, nameHy, nameRu, given);
+      needCode.push({ ...row, suggestions: row.suggestions.filter((s) => isOfficialAtgGoodsCode(s.code)) });
+      errors.push({ line, field: "atgCode", message: atgCode ? "invalid_atg" : "required" });
+      return;
+    }
     rows.push({ barcode, nameHy, nameRu, atgCode, unit, categoryHy, categoryRu, industry, defaultQuickTile, line });
   });
-  return { rows, errors };
+  return { rows, errors, needCode };
 }
 
 export function parseCatalogCsv(text: string): CatalogImportParseResult {
   return parseCatalogTable(readDelimited(text));
 }
 
-export function parseCatalogUpload(filename: string, buffer: Buffer): CatalogImportParseResult {
-  return parseCatalogTable(readTable(filename, buffer));
+export function parseCatalogUpload(filename: string, buffer: Buffer, codes: LineCodes = {}): CatalogImportParseResult {
+  return parseCatalogTable(readTable(filename, buffer), codes);
 }

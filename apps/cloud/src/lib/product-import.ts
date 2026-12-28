@@ -1,5 +1,5 @@
 import { unzipSync, strFromU8 } from "fflate";
-import { isOfficialClassifierCode } from "./classifiers";
+import { isOfficialClassifierCode, suggestForName } from "./classifiers";
 
 export interface ImportRow {
   /** Пусто, если в файле нет колонки артикула. */
@@ -18,6 +18,36 @@ export interface ImportRowError {
   /** Номер строки в файле (как в Excel: заголовок = 1). */
   line: number;
   reason: "name_required" | "classifier_invalid" | "price_invalid" | "qty_invalid";
+  /** Для строк без верного кода: что это за товар и какие коды ему подходят. */
+  codeless?: CodelessRow;
+}
+
+/** Строка файла, которой не хватает только кода ԱՏԳ: человек выбирает его на экране, править файл не нужно. */
+export interface CodelessRow {
+  line: number;
+  nameHy: string;
+  nameRu: string;
+  /** Что стояло в файле (пусто или неверный код). */
+  given: string;
+  suggestions: Array<{ code: string; nameHy: string; nameRu: string }>;
+}
+
+/** Выбранные на экране коды: номер строки файла → код. */
+export type LineCodes = Record<number, string>;
+
+export function codelessRow(line: number, nameHy: string, nameRu: string, given: string): CodelessRow {
+  return { line, nameHy, nameRu, given, suggestions: suggestForName(nameHy, nameRu).map(({ code, nameHy: hy, nameRu: ru }) => ({ code, nameHy: hy, nameRu: ru })) };
+}
+
+/** Коды из формы: только номера строк и непустые значения, остальное отбрасывается. */
+export function readLineCodes(raw: unknown): LineCodes {
+  if (typeof raw !== "string" || !raw) return {};
+  try {
+    const data = JSON.parse(raw) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(data).filter(([line, code]) => /^\d+$/.test(line) && typeof code === "string" && code.trim()).map(([line, code]) => [Number(line), String(code).trim()]));
+  } catch {
+    return {};
+  }
 }
 
 export interface ParsedImport {
@@ -166,7 +196,7 @@ export function normalizeBarcode(value: string | undefined): string {
   return v;
 }
 
-export function mapTable(table: Table): ParsedImport {
+export function mapTable(table: Table, codes: LineCodes = {}): ParsedImport {
   const headerIndex = table.findIndex((row) => row.some((c) => c.trim() !== ""));
   if (headerIndex < 0) return { rows: [], errors: [] };
   const header = table[headerIndex]!.map(normalizeHeader);
@@ -196,7 +226,8 @@ export function mapTable(table: Table): ParsedImport {
     const pick = (i: number) => (i >= 0 ? (cells[i] ?? "").trim() : "");
     const nameHy = pick(col.name) || pick(col.nameRu);
     const nameRu = pick(col.nameRu) || nameHy;
-    const adgCode = normalizeAtg(pick(col.adg));
+    const given = normalizeAtg(pick(col.adg));
+    const adgCode = codes[line] ?? given;
     const price = toNumber(pick(col.price));
     const qty = col.qty >= 0 ? toNumber(pick(col.qty)) : null;
     const cost = col.cost >= 0 ? toNumber(pick(col.cost)) : null;
@@ -205,16 +236,16 @@ export function mapTable(table: Table): ParsedImport {
       errors.push({ line, reason: "name_required" });
       continue;
     }
-    if (!isOfficialClassifierCode(adgCode)) {
-      errors.push({ line, reason: "classifier_invalid" });
-      continue;
-    }
     if (price === null || Number.isNaN(price) || price < 0) {
       errors.push({ line, reason: "price_invalid" });
       continue;
     }
     if ((qty !== null && (Number.isNaN(qty) || qty < 0)) || (cost !== null && (Number.isNaN(cost) || cost < 0))) {
       errors.push({ line, reason: "qty_invalid" });
+      continue;
+    }
+    if (!isOfficialClassifierCode(adgCode)) {
+      errors.push({ line, reason: "classifier_invalid", codeless: codelessRow(line, nameHy, nameRu, given) });
       continue;
     }
     rows.push({
@@ -236,8 +267,21 @@ export function readTable(fileName: string, buffer: Buffer): Table {
   return fileName.toLowerCase().endsWith(".xlsx") ? readXlsx(buffer) : readDelimited(buffer.toString("utf8"));
 }
 
-export function parseProductFile(fileName: string, buffer: Buffer): ParsedImport {
-  return mapTable(readTable(fileName, buffer));
+export function parseProductFile(fileName: string, buffer: Buffer, codes: LineCodes = {}): ParsedImport {
+  return mapTable(readTable(fileName, buffer), codes);
+}
+
+/**
+ * Ответ на файл с ошибками. Если не хватает только кодов ԱՏԳ, их список уходит на экран выбора;
+ * другие ошибки (цена, название) сначала исправляют в файле.
+ */
+export function importProblems(errors: ImportRowError[]) {
+  const others = errors.filter((e) => e.reason !== "classifier_invalid");
+  return {
+    errors: (others.length > 0 ? others : errors).slice(0, 50).map(({ line, reason }) => ({ line, reason })),
+    errorCount: others.length > 0 ? others.length : errors.length,
+    needCode: others.length > 0 ? [] : errors.flatMap((e) => (e.codeless ? [e.codeless] : [])),
+  };
 }
 
 export function productTemplateCsv(): string {

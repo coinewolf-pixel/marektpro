@@ -8,8 +8,8 @@ import {
 } from "../index";
 
 describe("Retail industries", () => {
-  it("exposes 11 bilingual verticals including All/Supermarket store mode helpers", () => {
-    expect(RETAIL_INDUSTRIES).toHaveLength(11);
+  it("exposes 16 bilingual verticals including All/Supermarket store mode helpers", () => {
+    expect(RETAIL_INDUSTRIES).toHaveLength(16);
     expect(RETAIL_INDUSTRIES.map((row) => row.id)).toEqual([
       "grocery",
       "household",
@@ -21,6 +21,11 @@ describe("Retail industries", () => {
       "pharmacy",
       "clothing",
       "stationery",
+      "kids_toys",
+      "furniture",
+      "sports",
+      "flowers_gifts",
+      "jewelry",
       "other",
     ]);
     for (const row of RETAIL_INDUSTRIES) {

@@ -9,6 +9,11 @@ export const RETAIL_INDUSTRY_IDS = [
   "pharmacy",
   "clothing",
   "stationery",
+  "kids_toys",
+  "furniture",
+  "sports",
+  "flowers_gifts",
+  "jewelry",
   "other",
 ] as const;
 
@@ -32,6 +37,11 @@ export const RETAIL_INDUSTRIES: readonly RetailIndustryDef[] = [
   { id: "pharmacy", nameHy: "Դեղատուն", nameRu: "Аптека" },
   { id: "clothing", nameHy: "Հագուստ և կոշիկ", nameRu: "Одежда и обувь" },
   { id: "stationery", nameHy: "Գրենական պիտույքներ", nameRu: "Канцтовары" },
+  { id: "kids_toys", nameHy: "Մանկական ապրանքներ և խաղալիքներ", nameRu: "Детские товары и игрушки" },
+  { id: "furniture", nameHy: "Կահույք", nameRu: "Мебель" },
+  { id: "sports", nameHy: "Սպորտային ապրանքներ", nameRu: "Спорттовары" },
+  { id: "flowers_gifts", nameHy: "Ծաղիկներ և նվերներ", nameRu: "Цветы и подарки" },
+  { id: "jewelry", nameHy: "Ոսկերչական իրեր և ժամացույցներ", nameRu: "Украшения и часы" },
   { id: "other", nameHy: "Այլ", nameRu: "Другое" },
 ];
 
@@ -108,6 +118,11 @@ export function inferIndustryFromCategory(category: string | null | undefined): 
   if (/(գրեն|канц|paper|pen)/.test(raw)) return "stationery";
   if (/(կոսմետ|космет|hygiene|shampoo|soap)/.test(raw)) return "cosmetics";
   if (/(տնտես|хоз|household|clean|быт)/.test(raw)) return "household";
+  if (/(խաղալ|մանկ|игруш|детск|toy)/.test(raw)) return "kids_toys";
+  if (/(կահույք|мебел|furnitur)/.test(raw)) return "furniture";
+  if (/(սպորտ|спорт|sport)/.test(raw)) return "sports";
+  if (/(ծաղիկ|նվեր|цвет|подар|flower|gift)/.test(raw)) return "flowers_gifts";
+  if (/(ոսկ|ժամացույց|ювелир|украшен|часы|jewel)/.test(raw)) return "jewelry";
   return "grocery";
 }
 

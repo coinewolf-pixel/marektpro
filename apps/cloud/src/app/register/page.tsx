@@ -46,7 +46,7 @@ export default function RegisterPage() {
     consent: false,
   });
   const [industries, setIndustries] = useState<string[]>(["grocery"]);
-  const [allIndustries, setAllIndustries] = useState(false);
+  const [allIndustries, setAllIndustries] = useState(true);
 
   function set<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));

@@ -7,6 +7,8 @@ import { useLocale } from "@/components/LocaleProvider";
 import { unitLabel } from "@/lib/units";
 import { Icon } from "@/components/Icon";
 import type { CabinetProduct as Product } from "@/components/ProductDrawer";
+import { ImportCodes } from "@/components/ImportCodes";
+import type { CodelessRow, LineCodes } from "@/lib/product-import";
 import { ReceivePanel } from "@/components/ReceivePanel";
 import { BranchFilter, branchQuery, readStoredBranch, type BranchOption } from "@/components/BranchFilter";
 
@@ -27,6 +29,8 @@ export default function StockPage() {
   const [tab, setTab] = useState<"move" | "transfer" | "import">("move");
   const [mode, setMode] = useState<"scan" | "list">("scan");
   const [loaded, setLoaded] = useState(false);
+  const [codeless, setCodeless] = useState<{ file: File; rows: CodelessRow[] } | null>(null);
+  const [importing, setImporting] = useState(false);
   const canStock = hasPermission(role, "stock");
 
   useEffect(() => {
@@ -91,16 +95,28 @@ export default function StockPage() {
     await load();
   }
 
-  async function onImport(file: File) {
+  async function onImport(file: File, codes?: LineCodes) {
     const form = new FormData();
     form.set("file", file);
+    if (codes) form.set("codes", JSON.stringify(codes));
+    setImporting(true);
+    setMessage("");
     if (branchId !== "all") form.set("branchId", branchId);
-    const res = await fetch("/api/stock", { method: "POST", body: form });
+    const res = await fetch("/api/stock", { method: "POST", body: form }).catch(() => null);
+    if (!res) {
+      setImporting(false);
+      setMessage(t("error.network"));
+      return;
+    }
     const result = (await res.json().catch(() => null)) as {
+      needCode?: CodelessRow[];
       imported?: number;
       errorCount?: number;
       errors?: Array<{ line: number; reason: string }>;
     } | null;
+    setImporting(false);
+    setCodeless(result?.needCode?.length ? { file, rows: result.needCode } : null);
+    if (result?.needCode?.length) return;
     if (result && (result.errorCount ?? 0) > 0) {
       const lines = (result.errors ?? [])
         .slice(0, 10)
@@ -182,6 +198,9 @@ export default function StockPage() {
       ) : (
       <>
       {message ? <p className="banner">{message}</p> : null}
+      {codeless ? (
+        <ImportCodes key={codeless.file.name + codeless.rows.length} rows={codeless.rows} busy={importing} onSubmit={(codes) => void onImport(codeless.file, codes)} onCancel={() => setCodeless(null)} />
+      ) : null}
       <div className="split">
         <section>
           <label className="search-box">
@@ -263,6 +282,7 @@ export default function StockPage() {
               <input
                 type="file"
                 accept=".csv,.tsv,.txt,.xlsx"
+                disabled={importing}
                 onChange={(e: { target: HTMLInputElement }) => {
                   const file = e.target.files?.[0];
                   if (file) void onImport(file);

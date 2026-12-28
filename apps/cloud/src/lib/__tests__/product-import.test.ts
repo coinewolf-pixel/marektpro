@@ -1,6 +1,6 @@
 import { zipSync, strToU8 } from "fflate";
 import { describe, expect, it } from "vitest";
-import { mapTable, parseProductFile, readDelimited, readXlsx } from "../product-import";
+import { importProblems, mapTable, parseProductFile, readDelimited, readLineCodes, readXlsx } from "../product-import";
 
 function xlsx(sheetRows: string, shared: string[] = []): Buffer {
   const sst = `<?xml version="1.0"?><sst>${shared.map((s) => `<si><t>${s}</t></si>`).join("")}</sst>`;
@@ -38,11 +38,28 @@ describe("product import from Excel / CSV", () => {
       readDelimited("name,adg,price\nOk,1905,100\n,1905,100\nBadCode,9999,100\nBadPrice,1905,abc\n")
     );
     expect(parsed.rows).toHaveLength(1);
-    expect(parsed.errors).toEqual([
+    expect(parsed.errors.map(({ line, reason }) => ({ line, reason }))).toEqual([
       { line: 3, reason: "name_required" },
       { line: 4, reason: "classifier_invalid" },
       { line: 5, reason: "price_invalid" },
     ]);
+  });
+
+  it("lets the shop choose missing ԱՏԳ codes on the screen instead of editing the file", () => {
+    const file = readDelimited("название;цена;атг\nМолоко 1 л;620;\nШампунь;1500;9999\nХлеб;250;1905\nДеталь XZ;100;\n");
+    const problems = importProblems(mapTable(file).errors);
+    expect(problems.needCode.map((r) => [r.line, r.given, r.suggestions[0]?.code])).toEqual([[2, "", "0401"], [3, "9999", "3305"], [5, "", undefined]]);
+    const done = mapTable(file, readLineCodes(JSON.stringify({ 2: "0401", 3: "3305", 5: "7326" })));
+    expect(done.errors).toEqual([]);
+    expect(done.rows.map((r) => r.adgCode)).toEqual(["0401", "3305", "1905", "7326"]);
+    // выдуманный код, присланный мимо экрана, не проходит
+    expect(mapTable(file, { 2: "0000", 3: "3305", 5: "7326" }).errors).toMatchObject([{ line: 2, reason: "classifier_invalid" }]);
+    expect(readLineCodes("не json")).toEqual({});
+  });
+
+  it("asks to fix prices in the file first, and only then about the codes", () => {
+    const problems = importProblems(mapTable(readDelimited("название;цена\nМолоко;620\nСыр;abc\n")).errors);
+    expect(problems).toMatchObject({ errorCount: 1, errors: [{ line: 3, reason: "price_invalid" }], needCode: [] });
   });
 
   it("turns scientific-notation barcodes from Excel back into digits", () => {

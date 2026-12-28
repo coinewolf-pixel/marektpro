@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { generateInternalBarcode, suggestQuickTile } from "@marketpro/shared";
+import { AtgField } from "@/components/AtgField";
 import { useLocale } from "@/components/LocaleProvider";
 import { Icon } from "@/components/Icon";
 
@@ -80,17 +81,9 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
   const [form, setForm] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-  const [hits, setHits] = useState<Array<{ code: string; nameHy: string; nameRu: string }>>([]);
   const [catalogHits, setCatalogHits] = useState<CatalogHit[]>([]);
   const [searchAllVerticals, setSearchAllVerticals] = useState(false);
   const catalogSearchSeq = useRef(0);
-
-  async function searchClassifier(value: string) {
-    const data = (await fetch(`/api/classifiers?q=${encodeURIComponent(value)}`).then((r) => r.json())) as {
-      items: Array<{ code: string; nameHy: string; nameRu: string }>;
-    };
-    setHits(data.items);
-  }
 
   async function searchCatalog(value: string) {
     const seq = ++catalogSearchSeq.current;
@@ -223,6 +216,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                 required
               />
             </label>
+            <AtgField value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
             <label className="field">
               {t("products.price")}
               <input
@@ -283,18 +277,6 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
               <input value={form.weightPlu} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, weightPlu: e.target.value })} />
             </label>
             <label className="field">
-              {t("products.adg")}
-              <input
-                value={form.adgCode}
-                onChange={(e: { target: HTMLInputElement }) => {
-                  const value = e.target.value;
-                  setForm({ ...form, adgCode: value });
-                  void searchClassifier(value);
-                }}
-                required
-              />
-            </label>
-            <label className="field">
               {t("products.dep")}
               <input
                 type="number"
@@ -321,24 +303,6 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                     {hit.barcode ? `${hit.barcode} · ` : ""}
                     {hit.atgCode}
                   </span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-          {hits.length > 0 ? (
-            <div className="hits">
-              <span className="muted small">{t("products.classifier")}</span>
-              {hits.map((hit) => (
-                <button
-                  key={hit.code}
-                  type="button"
-                  onClick={() => {
-                    setForm({ ...form, adgCode: hit.code });
-                    setHits([]);
-                  }}
-                >
-                  <b>{hit.code}</b>
-                  <span className="muted small">{locale === "hy" ? hit.nameHy : hit.nameRu}</span>
                 </button>
               ))}
             </div>

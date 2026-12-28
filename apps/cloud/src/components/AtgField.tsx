@@ -1,0 +1,127 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useLocale } from "@/components/LocaleProvider";
+
+export interface AtgHit {
+  code: string;
+  nameHy: string;
+  nameRu: string;
+}
+
+const fetchHits = (source: string, query: string) =>
+  fetch(`${source}?${query}`)
+    .then((r) => (r.ok ? r.json() : { items: [] }))
+    .then((d: { items: AtgHit[] }) => d.items)
+    .catch(() => [] as AtgHit[]);
+
+/**
+ * Код ԱՏԳ товара: подбирается по названию одним нажатием, ищется по цифрам и обычным словам,
+ * а выбранный код сразу показывает своё официальное название.
+ */
+export function AtgField({ value, nameHy, nameRu, onChange, source = "/api/classifiers" }: {
+  value: string;
+  nameHy: string;
+  nameRu: string;
+  onChange: (code: string) => void;
+  /** Администратор ищет через свой адрес: у него нет магазина. */
+  source?: string;
+}) {
+  const { t, locale } = useLocale();
+  const load = (query: string) => fetchHits(source, query);
+  const [hits, setHits] = useState<AtgHit[]>([]);
+  const [suggested, setSuggested] = useState<AtgHit[]>([]);
+  const [chosen, setChosen] = useState<AtgHit | null>(null);
+  const [checked, setChecked] = useState(true);
+  const seq = useRef(0);
+  const title = (hit: AtgHit) => (locale === "hy" ? hit.nameHy : hit.nameRu) || hit.nameHy;
+  const code = value.trim();
+  const full = /^\d{4}$|^\d{2}\.\d{2}$/.test(code);
+
+  // подсказка по названию: пока код не выбран
+  useEffect(() => {
+    if (code || (nameHy.trim().length < 3 && nameRu.trim().length < 3)) {
+      setSuggested([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      void load(`name=${encodeURIComponent(nameHy)}&nameRu=${encodeURIComponent(nameRu)}`).then(setSuggested);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [code, nameHy, nameRu]);
+
+  // название выбранного кода, в том числе у уже сохранённого товара
+  useEffect(() => {
+    if (!full) {
+      setChosen(null);
+      setChecked(true);
+      return;
+    }
+    if (chosen?.code === code) return;
+    setChecked(true);
+    let live = true;
+    void load(`q=${encodeURIComponent(code)}`).then((items) => {
+      if (!live) return;
+      const exact = items.find((i) => i.code === code) ?? null;
+      setChosen(exact);
+      setChecked(exact !== null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [code, full]);
+
+  function type(text: string) {
+    onChange(text);
+    const turn = ++seq.current;
+    if (text.trim().length < 2) return setHits([]);
+    void load(`q=${encodeURIComponent(text)}`).then((items) => {
+      if (turn === seq.current) setHits(items.length === 1 && items[0]!.code === text.trim() ? [] : items);
+    });
+  }
+
+  function pick(hit: AtgHit) {
+    seq.current += 1;
+    setChosen(hit);
+    setChecked(true);
+    setHits([]);
+    onChange(hit.code);
+  }
+
+  return (
+    <div className="field atg">
+      <label>
+        {t("products.adg")}
+        <input
+          value={value}
+          autoComplete="off"
+          placeholder={t("atg.placeholder")}
+          required
+          aria-invalid={!checked}
+          onChange={(e: { target: HTMLInputElement }) => type(e.target.value)}
+        />
+      </label>
+      {chosen && hits.length === 0 ? <span className="atg-name">{title(chosen)}</span> : null}
+      {checked ? null : <span className="error small">{t("products.pickAdg")}</span>}
+      {suggested.length > 0 && hits.length === 0 ? (
+        <div className="atg-list">
+          <span className="muted small">{t("atg.suggested")}</span>
+          {suggested.map((hit) => (
+            <button key={hit.code} type="button" onClick={() => pick(hit)}>
+              <b>{hit.code}</b> {title(hit)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {hits.length > 0 ? (
+        <div className="atg-list scroll">
+          {hits.map((hit) => (
+            <button key={hit.code} type="button" onClick={() => pick(hit)}>
+              <b>{hit.code}</b> {title(hit)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}

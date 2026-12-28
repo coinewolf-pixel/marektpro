@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
+import { rankClassifiers, suggestClassifiers } from "@marketpro/shared";
 
 export interface ClassifierHit {
   code: string;
@@ -58,18 +59,15 @@ export function loadClassifiers(): ClassifierHit[] {
   return cache;
 }
 
+/** Поиск по коду, официальному и обычному названию («кола», «շամպուն»). Пустой запрос: начало списка. */
 export function searchClassifiers(query: string, limit = 20): ClassifierHit[] {
-  const q = query.trim().toLowerCase();
   const all = loadClassifiers();
-  if (!q) return all.slice(0, limit);
-  return all
-    .filter(
-      (item) =>
-        item.code.toLowerCase().includes(q) ||
-        item.nameHy.toLowerCase().includes(q) ||
-        item.nameRu.toLowerCase().includes(q)
-    )
-    .slice(0, limit);
+  return query.trim() ? rankClassifiers(all, query, limit) : all.slice(0, limit);
+}
+
+/** Коды, подходящие товару по названию: магазин выбирает один из них. */
+export function suggestForName(nameHy: string, nameRu = "", limit = 4): ClassifierHit[] {
+  return suggestClassifiers(loadClassifiers(), nameHy, nameRu, limit).map(({ code, nameHy: hy, nameRu: ru, kind }) => ({ code, nameHy: hy, nameRu: ru, kind }));
 }
 
 export function isOfficialClassifierCode(code: string): boolean {
