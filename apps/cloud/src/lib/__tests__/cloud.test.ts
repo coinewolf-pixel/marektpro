@@ -23,8 +23,8 @@ describe("Gold Cars LLC legal identity", () => {
     expect(LEGAL.bankAccount).toBe("1570096460664600");
     expect(LEGAL.email).toBe("legal@marketpro.am");
     expect(LEGAL.supportEmail).toBe("support@marketpro.am");
-    expect(DEFAULT_CONTACTS).toMatchObject({ phone: "", whatsapp: "", telegram: "" });
-    expect(supportUrl(DEFAULT_CONTACTS)).toBe("mailto:support@marketpro.am");
+    expect(DEFAULT_CONTACTS).toMatchObject({ phone: "", whatsapp: "", telegram: "@marketpro_am" });
+    expect(supportUrl(DEFAULT_CONTACTS)).toBe("https://t.me/marketpro_am");
     expect(telegramUrl("@other_handle")).toBe("https://t.me/other_handle");
   });
 });

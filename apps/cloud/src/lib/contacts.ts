@@ -18,7 +18,7 @@ export interface SiteContacts {
   bankAccount: string;
 }
 
-/** Телефона и Telegram по умолчанию нет: пустое поле лучше выдуманного номера, по которому никто не ответит. */
+/** Телефона по умолчанию нет: пустое поле лучше выдуманного номера, по которому никто не ответит. */
 export const DEFAULT_CONTACTS: SiteContacts = {
   companyNameHy: LEGAL.companyNameHy,
   companyNameRu: LEGAL.companyNameRu,
@@ -29,7 +29,7 @@ export const DEFAULT_CONTACTS: SiteContacts = {
   supportEmail: LEGAL.supportEmail,
   phone: "",
   whatsapp: "",
-  telegram: "",
+  telegram: LEGAL.telegram,
   bankNameHy: LEGAL.bankNameHy,
   bankNameRu: LEGAL.bankNameRu,
   bankAccount: LEGAL.bankAccount,

@@ -7,6 +7,7 @@ import type { AdminPayment, AdminStore } from "@/lib/admin";
 import type { SiteContacts } from "@/lib/contacts";
 import { DEFAULT_OFFER, type YearOffer } from "@/lib/offer";
 import type { IdramStatus } from "@/lib/idram";
+import type { MailStatus } from "@/lib/mailer";
 import type { BotStatus } from "@/lib/telegram-bot";
 import type { TariffPlan } from "@/lib/types";
 import type { CloudI18nKey } from "@/lib/i18n";
@@ -17,6 +18,7 @@ export type AdminPlan = Pick<TariffPlan, "id" | "code" | "nameHy" | "nameRu" | "
 const KNOWN_ERRORS = [
   "invalid_months", "invalid_amount", "invalid_method", "invalid_plan", "invalid_limit", "invoice_closed", "file_required", "empty_file",
   "invalid_classifier", "barcode_taken", "invalid_offer", "invalid_tills", "idram_account", "idram_secret",
+  "mail_host", "mail_user", "mail_login", "mail_connect",
 ] as const;
 const BOT_ERRORS = ["telegram_token", "telegram_unreachable", "telegram_refused", "telegram_not_linked"] as const;
 
@@ -26,6 +28,7 @@ export interface PlatformSettings {
   bot: BotStatus | null;
   billing: { enabled: boolean; suspend: boolean; mail: boolean };
   idram: IdramStatus;
+  mail: MailStatus;
   newYear: boolean;
 }
 

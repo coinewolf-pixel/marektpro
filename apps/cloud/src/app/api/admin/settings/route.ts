@@ -1,10 +1,11 @@
 import { adminFromRequest } from "@/lib/admin";
+import { DomainError } from "@/lib/domain-error";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { billingAuto, runBillingCycle, saveBillingAuto } from "@/lib/billing-auto";
 import { appUrl } from "@/lib/google-oauth";
-import { isLocale } from "@/lib/i18n";
+import { ct, isLocale } from "@/lib/i18n";
 import { idramStatus, removeIdram, saveIdram } from "@/lib/idram";
-import { mailConfigured } from "@/lib/mailer";
+import { mailConfigured, mailStatus, removeMail, saveMail, sendMail } from "@/lib/mailer";
 import { newYearEnabled, saveNewYear } from "@/lib/new-year-store";
 import { jsonError } from "@/lib/rbac-http";
 import { saveContacts, storedContacts } from "@/lib/site-contacts";
@@ -14,7 +15,8 @@ import { botStatus, connectBot, disconnectBot, notifyOwner, sendTest, updateBot,
 const everything = async () => ({
   contacts: await storedContacts(),
   bot: await botStatus(),
-  billing: { ...(await billingAuto()), mail: mailConfigured() },
+  billing: { ...(await billingAuto()), mail: await mailConfigured() },
+  mail: await mailStatus(),
   idram: await idramStatus(appUrl()),
   newYear: await newYearEnabled(),
 });
@@ -39,6 +41,10 @@ export async function POST(request: Request) {
       billing?: { enabled?: boolean; suspend?: boolean };
       recAccount?: string;
       secretKey?: string;
+      host?: string;
+      port?: string;
+      user?: string;
+      password?: string;
     }>(request);
     if (body.action === "contacts") {
       const { requisitesChanged } = await saveContacts(body.contacts ?? {});
@@ -54,6 +60,17 @@ export async function POST(request: Request) {
       await saveIdram(body);
       await notifyOwner((t) => `⚠️ ${t("bot.idramChanged")}\n${admin.email}`);
     } else if (body.action === "idram.remove") await removeIdram();
+    else if (body.action === "mail.save") {
+      await saveMail(body);
+      await notifyOwner((text) => `⚠️ ${text("bot.mailChanged")}\n${admin.email}`);
+    } else if (body.action === "mail.remove") await removeMail();
+    else if (body.action === "mail.test") {
+      const line = (key: "mail.testSubject" | "mail.testText") => `${ct("hy", key)} / ${ct("ru", key)}`;
+      await sendMail({ to: admin.email, subject: line("mail.testSubject"), text: line("mail.testText") }).catch((error: Error) => {
+        console.error("test mail failed", error.message);
+        throw new DomainError("mail_connect");
+      });
+    }
     else if (body.action === "newYear") await saveNewYear(Boolean(body.newYear));
     else return jsonError("bad_request", 400);
     return ok(await everything());

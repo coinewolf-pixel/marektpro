@@ -69,13 +69,13 @@ const link = async () => {
 
 describe("site contacts", () => {
   it("never shows an invented phone and accepts a Telegram link or a name", () => {
-    expect(supportUrl(DEFAULT_CONTACTS)).toMatch(/^mailto:/);
+    expect(supportUrl({ ...DEFAULT_CONTACTS, telegram: "" })).toMatch(/^mailto:/);
     expect(normalizeContact("telegram", "https://t.me/My_Shop?x=1")).toBe("@My_Shop");
     expect(normalizeContact("bankAccount", "1570 0964 6066 4600")).toBe("1570096460664600");
     expect(contactIssue("phone", "")).toBeNull();
     expect(contactIssue("phone", "позвони")).toBe("invalid");
     expect(contactIssue("tin", "")).toBe("required");
-    expect(offerCopy("ru").body.join(" ")).not.toMatch(/WhatsApp|Telegram|000000|undefined|, ,|\(\s*,/);
+    expect(offerCopy("ru").body.join(" ")).not.toMatch(/WhatsApp|000000|undefined|, ,|\(\s*,/);
   });
 
   it("is changed only by the platform owner and reaches the offer", async () => {
@@ -108,7 +108,7 @@ describe("telegram bot", () => {
     const { bot } = await connect();
     const code = new URL(bot.linkUrl).searchParams.get("start")!;
     expect((await say(SHOP, `/start ${code}`, undefined, "forged")).status).toBe(403);
-    expect((await siteContacts()).telegram).toBe("");
+    expect((await siteContacts()).telegram).toBe("@marketpro_am");
     await say(SHOP, "/start wrong-code");
     await say(OWNER, `/start ${code}`);
     await say(SHOP, `/start ${code}`);
@@ -144,7 +144,7 @@ describe("telegram bot", () => {
     await saveSettings(admin({ action: "bot.disconnect" }));
     expect(calls.map((c) => c.method)).not.toContain("sendMessage");
     expect((await say(SHOP, "есть кто?")).status).toBe(403);
-    expect((await siteContacts()).telegram).toBe("");
+    expect((await siteContacts()).telegram).toBe("@marketpro_am");
   });
 
   it("warns the owner when payment details change", async () => {

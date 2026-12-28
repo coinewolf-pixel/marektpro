@@ -82,11 +82,9 @@ export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promi
   if (skipMail) return { ok: true };
   lastTestCode = { email, code, purpose };
   const message = renderOtpEmail(code);
-  await sendMail({
-    to: email,
-    subject: message.subject,
-    text: message.text,
-    html: message.html,
+  await sendMail({ to: email, subject: message.subject, text: message.text, html: message.html }).catch((error: Error) => {
+    console.error("otp mail failed", error.message);
+    throw new DomainError("mail_unavailable", 503);
   });
   return { ok: true };
 }

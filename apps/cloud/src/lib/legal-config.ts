@@ -13,6 +13,9 @@ export const LEGAL = {
   addressRu: "РА, г. Ереван, ул. Абовяна 1",
   email: "legal@marketpro.am",
   supportEmail: "support@marketpro.am",
+  telegram: "@marketpro_am",
+  /** Почтовый сервер, на котором открыт ящик поддержки. */
+  mailHost: "server5.hayhost.am",
   bankNameHy: "«Ամերիաբանկ» ՓԲԸ",
   bankNameRu: "ЗАО «Америабанк»",
   bankAccount: "1570096460664600",
