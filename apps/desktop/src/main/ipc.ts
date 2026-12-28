@@ -5,6 +5,7 @@ import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
 import { resolveScan } from "./runtime.js";
 import { listWindowsPrinters, printLabels } from "../devices/label-printer.js";
+import { customReportPeriod, shiftReportPeriod } from "./report-period.js";
 import { executeFiscalSale, requireConfiguredHdm } from "./checkout.js";
 import { CloudAuthClient } from "./cloud-auth.js";
 import { cloudPageUrl } from "../shared/cloud-url.js";
@@ -334,19 +335,23 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
   ipcMain.handle("shift:close", async (_e, closingCashAmd: number) => {
     requirePerm("shift_admin");
     requireConfiguredHdm(db.getSettings());
+    const open = db.getOpenShift();
+    if (!open) throw new Error("No open shift");
+    if (!Number.isFinite(closingCashAmd) || closingCashAmd < 0) throw new Error("CLOSING_CASH");
     const hdm = runtime.getHdm();
-    await hdm.printReport(2);
+    await hdm.printReport(2, shiftReportPeriod(open.openedAt, db.lastShiftClosedAt()));
     await hdm.logout().catch(() => undefined);
     const shift = db.closeShift(closingCashAmd, "Z");
     runtime.bridge.poke();
     return shift;
   });
 
-  ipcMain.handle("shift:xReport", async () => {
+  ipcMain.handle("shift:xReport", async (_e, period?: { from: number; to: number } | null) => {
     requirePerm("shift_admin");
     requireConfiguredHdm(db.getSettings());
+    const range = period ? customReportPeriod(period) : shiftReportPeriod(db.getOpenShift()?.openedAt ?? null, db.lastShiftClosedAt());
     const hdm = runtime.getHdm();
-    await hdm.printReport(1);
+    await hdm.printReport(1, range);
     await hdm.logout().catch(() => undefined);
   });
 

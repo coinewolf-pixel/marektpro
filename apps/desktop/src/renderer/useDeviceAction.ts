@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
+import { hdmErrorCode, hdmErrorText } from "../shared/hdm-errors.js";
 import { dt } from "./i18n";
 
 /** Сообщение главного процесса словами для человека; незнакомое показываем как есть. */
@@ -15,6 +16,10 @@ export function deviceErrorText(locale: Locale, raw: string): string {
   if (text.startsWith("label_printer_missing")) return dt(locale, "label.missing");
   if (text.startsWith("label_print")) return `${dt(locale, "label.failed")} ${text.replace(/^label_print_\w+:?\s*/, "")}`.trim();
   if (/ESC\/POS printer|EHOSTUNREACH|ECONNREFUSED|ENETUNREACH/.test(text)) return dt(locale, "label.noPrinter");
+  const hdmCode = hdmErrorCode(text);
+  if (hdmCode !== null) return hdmErrorText(locale, hdmCode);
+  if (text.includes("CLOSING_CASH")) return dt(locale, "error.closingCash");
+  if (text.includes("REPORT_PERIOD")) return dt(locale, "error.reportPeriod");
   if (/ՀԴՄ (TCP|connect)/.test(text)) return dt(locale, "error.hdmNoAnswer");
   if (text.includes("HDM_NOT_CONFIGURED")) return dt(locale, "error.hdmNotConfigured");
   if (/No open shift|SHIFT_CLOSED/.test(text)) return dt(locale, "pay.needShift");

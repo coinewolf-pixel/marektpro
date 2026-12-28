@@ -44,7 +44,9 @@ import { EMPTY_PRODUCT, ProductDrawer, productToForm, type ProductForm } from ".
 import { ReceiveView } from "./ReceiveView";
 import { ThemeToggle } from "./ThemeToggle";
 import { savePref, savedMenuMini } from "./prefs";
+import { ShiftView, type ShiftInfo } from "./ShiftView";
 import { deviceErrorText, useDeviceAction } from "./useDeviceAction";
+import { hdmErrorCode, hdmErrorText } from "../shared/hdm-errors.js";
 
 /** Человек не успевает нажать Enter так быстро после последней цифры. */
 const SCANNER_ENTER_MS = 200;
@@ -704,7 +706,7 @@ export function App() {
         <ReceiptsView locale={locale} receipts={receipts} canReturn={canReturn} onReload={() => api.listReceipts().then(setReceipts)} />
       )}
       {tab === "shift" && canShiftAdmin && (
-        <ShiftView locale={locale} info={shiftInfo} canAdmin={canShiftAdmin} onReload={() => api.getShift().then(setShiftInfo)} />
+        <ShiftView locale={locale} info={shiftInfo as ShiftInfo | null} onReload={() => api.getShift().then(setShiftInfo)} />
       )}
       {tab === "products" && canStock && (
         <ProductsView locale={locale} products={products} canStock={canStock} canCost={canCost} onReload={refreshCatalog} />
@@ -831,66 +833,6 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function ShiftView({ locale, info, canAdmin, onReload }: { locale: Locale; info: any; canAdmin: boolean; onReload: () => void }) {
-  const [amount, setAmount] = useState(1000);
-  const [opening, setOpening] = useState(20000);
-  const [closing, setClosing] = useState(0);
-  const { busy, error, run } = useDeviceAction(locale);
-  const act = (action: () => Promise<unknown>) => void run(action).then((ok) => { if (ok) onReload(); });
-  const open = Boolean(info?.shift);
-  return (
-    <div className="view">
-      <div className="page-head">
-        <h2>{dt(locale, "tab.shift")}</h2>
-        <span className={open ? "tag ok" : "tag warn"}>{open ? `${dt(locale, "shift.statusOpen")} · ${formatDate(info.shift.openedAt)}` : dt(locale, "shift.statusClosed")}</span>
-      </div>
-      {error && <div className="pay-fail-banner error">{error}</div>}
-      {info?.totals && (
-        <div className="stat-cards wide">
-          <div className="stat-card"><span>{dt(locale, "shift.sales")}</span><strong>{formatAmdAmount(info.totals.salesAmd)} ֏</strong></div>
-          <div className="stat-card"><span>{dt(locale, "shift.returns")}</span><strong>{formatAmdAmount(info.totals.returnsAmd)} ֏</strong></div>
-          <div className="stat-card"><span>{dt(locale, "shift.openingCash")}</span><strong>{formatAmdAmount(info.shift?.openingCashAmd ?? 0)} ֏</strong></div>
-        </div>
-      )}
-      <div className="cards">
-        {!open && (
-          <section className="block">
-            <h3>{dt(locale, "shift.open")}</h3>
-            <p className="hint">{dt(locale, "pay.needShift")}</p>
-            <label>{dt(locale, "shift.openingCash")}<input type="number" value={opening} onChange={(e) => setOpening(Number(e.target.value) || 0)} /></label>
-            <button className="accent" disabled={busy} onClick={() => act(() => window.marketpro.openShift(opening))}>{dt(locale, "shift.open")}</button>
-          </section>
-        )}
-        {open && (
-          <section className="block">
-            <h3>{dt(locale, "shift.cashIn")} / {dt(locale, "shift.cashOut")}</h3>
-            <label>{dt(locale, "shift.amount")}<input type="number" value={amount} onChange={(e) => setAmount(Number(e.target.value) || 0)} /></label>
-            <div className="row">
-              <button disabled={busy || amount <= 0} onClick={() => act(() => window.marketpro.cashOp(true, amount, "in"))}>{dt(locale, "pos.cashIn")}</button>
-              <button disabled={busy || amount <= 0} onClick={() => act(() => window.marketpro.cashOp(false, amount, "out"))}>{dt(locale, "pos.cashOut")}</button>
-            </div>
-          </section>
-        )}
-        {open && (
-          <section className="block">
-            <h3>{dt(locale, "pos.xReport")}</h3>
-            <p className="hint">{dt(locale, "shift.xHint")}</p>
-            <button disabled={busy} onClick={() => act(() => window.marketpro.printXReport())}>{dt(locale, "pos.xReport")}</button>
-          </section>
-        )}
-        {canAdmin && open && (
-          <section className="block">
-            <h3>{dt(locale, "shift.close")}</h3>
-            <p className="hint">{dt(locale, "shift.zHint")}</p>
-            <label>{dt(locale, "shift.closingCash")}<input type="number" value={closing} onChange={(e) => setClosing(Number(e.target.value) || 0)} /></label>
-            <button className="accent" disabled={busy} onClick={() => act(() => window.marketpro.closeShift(closing))}>{dt(locale, "shift.close")} / {dt(locale, "pos.zReport")}</button>
-          </section>
-        )}
-      </div>
     </div>
   );
 }
@@ -1050,13 +992,8 @@ function hdmTestMessage(locale: Locale, result: HdmTestResult): string {
   if (result.code === "timeout") return dt(locale, "hw.testTimeout");
   // причина показывается кассиру и в поддержке: код ошибки ՀԴՄ или сообщение сети (пароль и токены сюда не попадают)
   const reason = result.detail.trim().slice(0, 160);
-  const codeMatch = /response code (\d+)/.exec(reason);
-  const stepMatch = /^(LIST|LOGIN|TIME):/.exec(reason);
-  if (codeMatch) {
-    const key = `hdm.err.${codeMatch[1]}` as Parameters<typeof dt>[1];
-    const known = dt(locale, key);
-    if (known) return `${dt(locale, "hw.testFail")} · ${stepMatch ? `[${stepMatch[1]}] ` : ""}${codeMatch[1]}. ${known}`;
-  }
+  const code = hdmErrorCode(reason);
+  if (code !== null) return `${dt(locale, "hw.testFail")} · ${hdmErrorText(locale, code)}`;
   return reason ? `${dt(locale, "hw.testFail")} · ${reason}` : dt(locale, "hw.testFail");
 }
 

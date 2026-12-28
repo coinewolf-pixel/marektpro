@@ -52,7 +52,7 @@ Every fiscal receipt (except prepayment receipts) MUST list each item individual
 | `4` | `SALE_RECEIPT` | Print fiscal sale receipt (`mode: 2` itemized) |
 | `5` | `LAST_COPY` | Print copy of last receipt |
 | `6` | `RETURN_RECEIPT` | **Print & register return receipt** (full, partial by amount, or partial by `returnItemList`) |
-| `9` | `REPORT` | Print report: `reportType: 1` = X-report, `reportType: 2` = Z-report |
+| `9` | `REPORT` | Print report: `reportType: 1` = X-report, `reportType: 2` = Z-report. `startDate` and `endDate` are **mandatory**: without them the device prints an empty period (`00-01-00`) and "no transactions". Built by `buildReportPayload()`: milliseconds, at most two months (error 170), no filters (more than one is error 169). The manual does not state the unit; if a device answers 170 to a short period, the client repeats once in seconds |
 | `10` | `LOOKUP_RETURN` | **Read-only** lookup of original returnable receipt data by `crn` + `receiptId` |
 | `11` | `CASH_IN_OUT` | Cash drawer deposit (`isCashIn: true`) / withdrawal (`isCashIn: false`) |
 | `13` | `DATE_TIME` | Get device date/time / test check (per firmware revision) |

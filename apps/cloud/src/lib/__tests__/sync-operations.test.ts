@@ -61,6 +61,7 @@ describe("till events become receipts, stock and shifts the owner sees on the we
     const closed = (await listShifts(storeId, "all"))[0]!;
     expect(closed.closedAt).not.toBeNull();
     expect(closed.expectedCashAmd).toBe(1000 + 750 + 500 - 250);
+    expect(closed).toMatchObject({ salesCount: 1, salesAmd: 750, returnsAmd: 250, cashAmd: 500, cardAmd: 0 });
     const dash = await dashboard(storeId, "all", "all");
     expect(JSON.stringify(dash)).toContain("750");
   });

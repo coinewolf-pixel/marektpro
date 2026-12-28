@@ -72,6 +72,21 @@ export interface ShiftRecord {
   status: "open" | "closed";
 }
 
+/** Итоги открытой смены по кассе: те же суммы, что печатает ՀԴՄ, плюс наличные в ящике. */
+export interface ShiftTotals {
+  salesCount: number;
+  salesAmd: number;
+  cashSalesAmd: number;
+  cardSalesAmd: number;
+  returnsCount: number;
+  returnsAmd: number;
+  cashReturnsAmd: number;
+  cardReturnsAmd: number;
+  cashInAmd: number;
+  cashOutAmd: number;
+  expectedCashAmd: number;
+}
+
 export interface ReceiptItemRecord {
   id: string;
   receiptId: string;

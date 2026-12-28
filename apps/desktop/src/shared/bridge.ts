@@ -57,7 +57,8 @@ export interface MarketProBridge {
   getShift(): Promise<unknown>;
   openShift(openingCashAmd: number): Promise<unknown>;
   closeShift(closingCashAmd: number): Promise<unknown>;
-  printXReport(): Promise<void>;
+  /** Без периода: текущая смена. */
+  printXReport(period?: { from: number; to: number }): Promise<void>;
   cashOp(isCashIn: boolean, amountAmd: number, description: string): Promise<unknown>;
   getSettings(): Promise<DesktopSettings>;
   saveSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>;

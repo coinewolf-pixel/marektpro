@@ -762,12 +762,35 @@ function expectedCash(db: Awaited<ReturnType<typeof readDb>>, shift: Shift): num
   return shift.openingCashAmd + cashSales - cashReturns + cashIn - cashOut;
 }
 
+/** Итоги смены по её чекам: продажи, наличные, карта, возвраты. */
+function shiftSums(receipts: Receipt[]) {
+  const sums = { salesCount: 0, salesAmd: 0, cashAmd: 0, cardAmd: 0, returnsAmd: 0 };
+  for (const r of receipts) {
+    const sign = r.type === "return" ? -1 : 1;
+    if (r.type === "return") sums.returnsAmd += r.totalAmd;
+    else {
+      sums.salesCount += 1;
+      sums.salesAmd += r.totalAmd;
+    }
+    sums.cashAmd += sign * r.cashAmd;
+    sums.cardAmd += sign * r.cardAmd;
+  }
+  return sums;
+}
+
 export async function listShifts(storeId: string, branchId?: string | null, terminalId?: string | null) {
   const db = await readDb();
   const filter = resolveBranchFilter(db, storeId, branchId);
+  const byShift = new Map<string, Receipt[]>();
+  for (const r of db.receipts) {
+    if (r.storeId !== storeId) continue;
+    const list = byShift.get(r.shiftId);
+    if (list) list.push(r);
+    else byShift.set(r.shiftId, [r]);
+  }
   return db.shifts
     .filter((s) => s.storeId === storeId && (filter === "all" || s.branchId === filter) && matchesTill(s.terminalId, terminalId))
-    .map((s) => ({ ...s, expectedCashAmd: s.expectedCashAmd ?? expectedCash(db, s) }))
+    .map((s) => ({ ...s, expectedCashAmd: s.expectedCashAmd ?? expectedCash(db, s), ...shiftSums(byShift.get(s.id) ?? []) }))
     .sort((a, b) => b.openedAt.localeCompare(a.openedAt));
 }
 

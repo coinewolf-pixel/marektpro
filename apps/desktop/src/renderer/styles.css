@@ -183,6 +183,11 @@ table.data .actions button + button { margin-left: 6px; }
 .stat-card.warn strong { color: var(--amber); }
 .stat-cards.wide .stat-card { flex: 1; padding: 17px 20px; }
 .stat-cards.wide strong { font-size: 28px; }
+.sum-row { display: flex; justify-content: space-between; gap: 16px; font-size: 15px; color: var(--muted); }
+.sum-row b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sum-row.strong { color: var(--text); font-weight: 600; }
+.sum-row.strong b { font-size: 18px; }
+.block.shift-sums { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 40px; }
 .block { display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--line-soft); border-radius: 18px; background: var(--surface); min-width: 0; }
 .block label, .formgrid label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); min-width: 0; }
 .block input:not([type="checkbox"]):not([type="radio"]), .formgrid input:not([type="checkbox"]), .formgrid select { width: 100%; font-size: 16px; }

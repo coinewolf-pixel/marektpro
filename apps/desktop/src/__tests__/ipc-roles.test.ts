@@ -68,7 +68,15 @@ describe("roles inside the till program", () => {
     expect(await call("receipts:list")).toEqual([]);
     expect((await call("settings:get")).hdmPassword).toBe("device-secret");
     await call("shift:xReport");
-    expect(hdm.printReport).toHaveBeenCalledWith(1);
+    expect(hdm.printReport).toHaveBeenLastCalledWith(1, { from: expect.any(Number), to: expect.any(Number) });
+    await call("shift:xReport", { from: Date.now() - 86_400_000, to: Date.now() - 3_600_000 });
+    await expect(call("shift:xReport", { from: 5, to: 1 })).rejects.toThrow("REPORT_PERIOD");
+    await expect(call("shift:close", Number.NaN)).rejects.toThrow("CLOSING_CASH");
+    expect(hdm.printReport).toHaveBeenCalledTimes(2);
+    await call("shift:close", 20_000);
+    expect(hdm.printReport).toHaveBeenLastCalledWith(2, { from: expect.any(Number), to: expect.any(Number) });
+    await expect(call("shift:close", 20_000)).rejects.toThrow("No open shift");
+    expect(hdm.printReport).toHaveBeenCalledTimes(3);
   });
 
   it("follows the owner's changes while the person is at the till", async () => {

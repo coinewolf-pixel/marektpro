@@ -120,6 +120,30 @@ describe("SQLite offline data layer", () => {
     expect(db.listPendingOutbox().some((e) => e.event_type === "RETURN_COMPLETED")).toBe(true);
   });
 
+  it("adds up the shift: sales, returns, cash operations and what must be in the drawer", () => {
+    const db = tempDb();
+    seedTillFixture(db);
+    const shift = db.getOpenShift()!;
+    const milk = db.listProducts().find((p) => p.sku === "MILK-1L")!;
+    const line = { productId: milk.id, sku: milk.sku, nameHy: milk.nameHy, nameRu: milk.nameRu, adgCode: milk.adgCode, dep: milk.dep, unit: milk.unit, qty: 2, unitPriceAmd: milk.salePriceAmd, discountPct: 0, lineTotalAmd: 2 * milk.salePriceAmd };
+    const sell = (cashAmd: number, cardAmd: number, rseq: number) => db.checkoutSale({ cashierId: "cashier-1", items: [line], cashAmd, cardAmd, useExtPOS: false, fiscal: { rseq, crn: "31008940", fiscal: String(rseq) } });
+    const total = line.lineTotalAmd;
+    const first = sell(total, 0, 1);
+    sell(0, total, 2);
+    db.commitReturn({ originalReceiptId: first.id, items: [{ rpid: 0, quantity: 1 }], useExtPOS: false, fiscal: { rseq: 3, crn: "31008940", fiscal: "3" } });
+    db.recordCashOp(true, 5000, "in");
+    db.recordCashOp(false, 1200, "out");
+    const half = total / 2;
+    expect(db.shiftTotals(shift.id)).toEqual({
+      salesCount: 2, salesAmd: 2 * total, cashSalesAmd: total, cardSalesAmd: total,
+      returnsCount: 1, returnsAmd: half, cashReturnsAmd: half, cardReturnsAmd: 0,
+      cashInAmd: 5000, cashOutAmd: 1200, expectedCashAmd: shift.openingCashAmd + total - half + 5000 - 1200,
+    });
+    expect(db.lastShiftClosedAt()).toBeNull();
+    db.closeShift(1000, "Z");
+    expect(Date.parse(db.lastShiftClosedAt()!)).toBeGreaterThan(Date.now() - 5000);
+  });
+
   it("persists held queues 1-9 across database reopen", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "marketpro-q-"));
     const dbPath = path.join(dir, "till.sqlite");

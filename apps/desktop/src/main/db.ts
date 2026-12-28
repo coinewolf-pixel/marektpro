@@ -16,6 +16,7 @@ import type {
   ReceiptRecord,
   ReturnInput,
   ShiftRecord,
+  ShiftTotals,
   StockReceiveInput,
   UserRecord,
 } from "../shared/types.js";
@@ -662,14 +663,43 @@ export class MarketProDb {
     return this.sqlite.prepare("SELECT * FROM cash_ops WHERE shift_id = ? ORDER BY created_at").all(shiftId);
   }
 
-  shiftTotals(shiftId: string): { salesAmd: number; returnsAmd: number; cashSalesAmd: number; cardSalesAmd: number } {
-    const sales = this.sqlite
-      .prepare(`SELECT COALESCE(SUM(total_amd),0) AS total, COALESCE(SUM(cash_amd),0) AS cash, COALESCE(SUM(card_amd),0) AS card FROM receipts WHERE shift_id = ? AND type = 'sale'`)
-      .get(shiftId) as { total: number; cash: number; card: number };
-    const returns = this.sqlite
-      .prepare(`SELECT COALESCE(SUM(total_amd),0) AS total FROM receipts WHERE shift_id = ? AND type = 'return'`)
-      .get(shiftId) as { total: number };
-    return { salesAmd: sales.total, returnsAmd: returns.total, cashSalesAmd: sales.cash, cardSalesAmd: sales.card };
+  /** Когда закрыта прошлая смена: с этого момента считается следующий X/Z-отчёт. */
+  lastShiftClosedAt(): string | null {
+    const row = this.sqlite.prepare("SELECT closed_at FROM shifts WHERE status = 'closed' AND closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 1").get() as { closed_at: string } | undefined;
+    return row?.closed_at ?? null;
+  }
+
+  shiftTotals(shiftId: string): ShiftTotals {
+    const byType = (type: "sale" | "return") =>
+      this.sqlite
+        .prepare(
+          `SELECT COUNT(*) AS count, COALESCE(SUM(total_amd),0) AS total, COALESCE(SUM(cash_amd),0) AS cash, COALESCE(SUM(card_amd),0) AS card
+           FROM receipts WHERE shift_id = ? AND type = ?`
+        )
+        .get(shiftId, type) as { count: number; total: number; cash: number; card: number };
+    const sales = byType("sale");
+    const returns = byType("return");
+    const ops = this.sqlite
+      .prepare(
+        `SELECT COALESCE(SUM(CASE WHEN is_cash_in = 1 THEN amount_amd ELSE 0 END),0) AS cashIn,
+                COALESCE(SUM(CASE WHEN is_cash_in = 0 THEN amount_amd ELSE 0 END),0) AS cashOut
+         FROM cash_ops WHERE shift_id = ?`
+      )
+      .get(shiftId) as { cashIn: number; cashOut: number };
+    const opening = (this.sqlite.prepare("SELECT opening_cash_amd AS cash FROM shifts WHERE id = ?").get(shiftId) as { cash: number } | undefined)?.cash ?? 0;
+    return {
+      salesCount: sales.count,
+      salesAmd: sales.total,
+      cashSalesAmd: sales.cash,
+      cardSalesAmd: sales.card,
+      returnsCount: returns.count,
+      returnsAmd: returns.total,
+      cashReturnsAmd: returns.cash,
+      cardReturnsAmd: returns.card,
+      cashInAmd: ops.cashIn,
+      cashOutAmd: ops.cashOut,
+      expectedCashAmd: opening + sales.cash - returns.cash + ops.cashIn - ops.cashOut,
+    };
   }
 
   saveHeldQueue(slot: number, cashierId: string, items: CartLine[]): HeldQueueRecord {

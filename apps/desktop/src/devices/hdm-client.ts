@@ -6,7 +6,7 @@ import {
   HDM_CIPHER_NAMES,
   HDM_HEADER_MAGIC,
   HDM_OP,
-  HDM_REPORT_TYPE,
+  buildReportPayload,
   buildReturnPayload,
   buildSalePayload,
   SALE_WIRE_VARIANTS,
@@ -15,6 +15,7 @@ import {
   toDecimalJson,
   type BuildReturnPayloadInput,
   type BuildSalePayloadInput,
+  type HdmReportPeriod,
   type HdmTerminalConfig,
 } from "@marketpro/hdm-protocol";
 
@@ -54,7 +55,8 @@ export interface HdmClient {
   printSale(input: Omit<BuildSalePayloadInput, "terminalConfig" | "seq">): Promise<HdmFiscalResponse>;
   printReturn(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse>;
   lookupReturnableReceipt(crn: string, receiptId: string): Promise<Record<string, unknown>>;
-  printReport(reportType: 1 | 2): Promise<void>;
+  /** X (1) или Z (2) за период: без дат аппарат печатает пустой отчёт. */
+  printReport(reportType: 1 | 2, period: HdmReportPeriod): Promise<void>;
   cashInOut(amountAmd: number, isCashIn: boolean, description: string): Promise<void>;
   ping(): Promise<{ ok: boolean; detail: string }>;
   login(): Promise<void>;
@@ -497,14 +499,26 @@ export class TcpHdmClient implements HdmClient {
     });
   }
 
-  printReport(reportType: 1 | 2): Promise<void> {
-    return this.serial(() => this.printReportImpl(reportType));
+  printReport(reportType: 1 | 2, period: HdmReportPeriod): Promise<void> {
+    return this.serial(() => this.printReportImpl(reportType, period));
   }
 
-  private async printReportImpl(reportType: 1 | 2): Promise<void> {
-    await this.ensureSession();
-    const type = reportType === 2 ? HDM_REPORT_TYPE.Z_REPORT : HDM_REPORT_TYPE.X_REPORT;
-    await this.exchange(HDM_OP.REPORT, { seq: this.nextSeq(), reportType: type });
+  private async printReportImpl(reportType: 1 | 2, period: HdmReportPeriod): Promise<void> {
+    const print = async (dateUnit: "ms" | "s") => {
+      await this.ensureSession();
+      const cmd = buildReportPayload({ seq: this.nextSeq(), reportType, ...period, dateUnit });
+      await this.exchange(cmd.op, cmd.payload as unknown as Record<string, unknown>);
+    };
+    // неверный период отсекается до соединения с аппаратом
+    buildReportPayload({ seq: 1, reportType, ...period });
+    try {
+      await print("ms");
+    } catch (err) {
+      // 170 «период длиннее двух месяцев» на заведомо коротком периоде: аппарат считает даты в секундах.
+      // Отказ приходит до печати, поэтому повтор не даёт второго отчёта.
+      if (!(err instanceof Error && /response code 170\b/.test(err.message))) throw err;
+      await print("s");
+    }
   }
 
   cashInOut(amountAmd: number, isCashIn: boolean, description: string): Promise<void> {
