@@ -227,6 +227,18 @@ export interface CheckoutResult {
   };
 }
 
+/** Запись журнала ошибок. */
+export interface TillProblem {
+  id: string;
+  area: string;
+  message: string;
+  userName: string;
+  amountAmd: number | null;
+  times: number;
+  createdAt: string;
+  lastAt: string;
+}
+
 export interface PendingSale {
   items: CartLine[];
   cashAmd: number;

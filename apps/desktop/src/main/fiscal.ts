@@ -11,7 +11,7 @@ import type { MarketProDb } from "./db.js";
 /** Номер ФН аппарат сообщает только сразу после печати. У чека, найденного позже, его взять негде. */
 export const FISCAL_UNKNOWN = "—";
 
-type Printed = Pick<HdmFiscalResponse, "rseq" | "crn" | "fiscal"> & { total?: number };
+type Printed = Pick<HdmFiscalResponse, "rseq" | "crn" | "fiscal" | "cashAsPartial"> & { total?: number };
 
 /** С карты деньги могли списаться уже после нашего ожидания, поэтому такой чек сами неудачным не объявляем. */
 function usesCard(pending: PendingFiscal): boolean {
@@ -70,7 +70,11 @@ export async function printAndRecord(options: {
     }
     fiscal = answer;
   }
-  return { receipt: record(db, pending, fiscal), fiscal: { ...fiscal, total: fiscal.total ?? options.totalAmd } };
+  const receipt = record(db, pending, fiscal);
+  const { total } = fiscal;
+  if (total && Math.abs(total - options.totalAmd) > 0.011) db.logProblem({ area: options.job.kind, message: `TOTAL_DIFFERS ${total} ≠ ${options.totalAmd} #${fiscal.rseq}`, amountAmd: options.totalAmd });
+  if (fiscal.cashAsPartial) db.logProblem({ area: "sale", message: "CASH_AS_PARTIAL", amountAmd: options.totalAmd });
+  return { receipt, fiscal: { ...fiscal, total: fiscal.total ?? options.totalAmd } };
 }
 
 /** Аппарат снова на связи: спрашиваем про чеки, оставшиеся без ответа. `left` — те, что всё ещё неясны. */

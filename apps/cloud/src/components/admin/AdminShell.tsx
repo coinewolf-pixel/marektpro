@@ -16,6 +16,7 @@ export function AdminShell({ email, children }: { email: string; children: React
       links={[
         { href: "/admin", label: t("admin.overview"), icon: "dashboard" },
         { href: "/admin/stores", label: t("admin.stores"), icon: "stock" },
+        { href: "/admin/problems", label: t("app.problems"), icon: "alert" },
         { href: "/admin/payments", label: t("admin.payments"), icon: "cash" },
         { href: "/admin/catalog", label: t("admin.base"), icon: "products" },
         { href: "/admin/plans", label: t("admin.plans"), icon: "billing" },

@@ -4,7 +4,7 @@ import { HDM_OP } from "@marketpro/hdm-protocol";
 import { TcpHdmClient, buildResponseHeader, decrypt3Des, derivePasswordKey, encrypt3Des, parseRequestHeader } from "../devices/hdm-client";
 import { customReportPeriod, shiftReportPeriod } from "../main/report-period";
 import { periodOf } from "../renderer/report-range";
-import { HDM_ERROR_CODES, hdmErrorCode, hdmErrorText } from "../shared/hdm-errors";
+import { HDM_ERROR_CODES, hdmErrorCode, hdmErrorText } from "@marketpro/hdm-protocol";
 import { deviceErrorText } from "../renderer/useDeviceAction";
 
 const SESSION_KEY = Buffer.alloc(24, 7);

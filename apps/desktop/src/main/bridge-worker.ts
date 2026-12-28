@@ -100,7 +100,11 @@ export async function runBridgeJob(options: { db: MarketProDb; getHdm: () => Hdm
     });
     return { ok: true, result: saleResult(sale.receipt) };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    const error = err instanceof Error ? err.message : String(err);
+    if (!/^(SHIFT_CLOSED|MIXED_SPLIT)/.test(error)) {
+      db.logProblem({ area: "web", message: error, userName: db.getUser(job.userId)?.nameHy, amountAmd: (job.payload as SaleJobPayload).expectedTotalAmd });
+    }
+    return { ok: false, error };
   }
 }
 

@@ -37,13 +37,14 @@ export function canViewCost(role: Role | null | undefined): boolean {
   return Boolean(role && hasPermission(role, "cost_view"));
 }
 
-export type PosTab = "pos" | "receipts" | "shift" | "products" | "hardware";
+export type PosTab = "pos" | "receipts" | "shift" | "products" | "problems" | "hardware";
 
 const TAB_PERMISSION: ReadonlyArray<[PosTab, Permission]> = [
   ["pos", "pos"],
   ["receipts", "pos_return"],
   ["shift", "shift_admin"],
   ["products", "stock"],
+  ["problems", "shift_admin"],
   ["hardware", "shift_admin"],
 ];
 

@@ -1,14 +1,16 @@
 import type { AppUpdater } from "./updater.js";
 import { ipcMain, shell } from "electron";
 import { assertPermission, formatAmdAmount, hasPermission, t, type Permission, type Role } from "@marketpro/shared";
+import type { ProblemArea } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
 import { resolveScan } from "./runtime.js";
 import { listWindowsPrinters, printLabels } from "../devices/label-printer.js";
 import { customReportPeriod, shiftReportPeriod } from "./report-period.js";
-import { executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnTestReceipt } from "./checkout.js";
+import { TEST_RECEIPT_AMD, executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnTestReceipt } from "./checkout.js";
 import { recheckPending, resolvePending } from "./fiscal.js";
 import { CloudAuthClient } from "./cloud-auth.js";
 import { cloudPageUrl } from "../shared/cloud-url.js";
+import { cartTotalAmd } from "../shared/money.js";
 import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
 import type { CartLine, CheckoutInput, CheckoutResult, DesktopSettings, ReturnInput, StockReceiveInput, UserRecord } from "../shared/types.js";
 
@@ -43,6 +45,54 @@ function requireAny(...permissions: Permission[]): UserRecord {
   const user = requireUser();
   if (!permissions.some((permission) => hasPermission(user.role, permission))) throw new Error("Forbidden");
   return user;
+}
+
+/** Это не поломка: кассир не то нажал или ему сюда нельзя. */
+const NOT_A_PROBLEM = /^(Forbidden|Not authenticated|MIXED_SPLIT|PAYMENT|EMPTY_CART|SHIFT_CLOSED|No open shift|CLOSING_CASH|REPORT_PERIOD|Return quantity|RECEIPT_NUMBER)/;
+
+/** Действие, ошибка которого должна попасть в журнал владельца. */
+async function watched<T>(runtime: DesktopRuntime, area: ProblemArea, action: () => Promise<T>, amountAmd?: number): Promise<T> {
+  try {
+    return await action();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!NOT_A_PROBLEM.test(message)) runtime.db.logProblem({ area, message, userName: currentUser?.nameHy, amountAmd });
+    throw err;
+  }
+}
+
+async function printTags(runtime: DesktopRuntime, items: Array<{ productId: string; copies: number }>): Promise<void> {
+  const { db } = runtime;
+  const labels = items.map(({ productId, copies }) => {
+    const product = db.getProduct(productId);
+    if (!product) throw new Error("product_not_found");
+    return { product, copies: Math.max(1, Math.min(500, Math.round(copies) || 1)) };
+  });
+  const { labelPrinter, labelSize } = db.getSettings();
+  if (labelPrinter) {
+    await printLabels(
+      labels.map(({ product, copies }) => ({
+        name: product.nameHy || product.nameRu,
+        priceAmd: product.salePriceAmd,
+        unit: product.unit,
+        barcode: product.barcodes[0] ?? "",
+        copies,
+      })),
+      { printer: labelPrinter, size: labelSize }
+    );
+    return;
+  }
+  for (const { product, copies } of labels) {
+    for (let i = 0; i < copies; i++) {
+      await runtime.printer.printPriceTag({
+        productName: product.nameHy,
+        barcode: product.barcodes[0] ?? "",
+        priceAmd: product.salePriceAmd,
+        unit: product.unit,
+        adgCode: product.adgCode,
+      });
+    }
+  }
 }
 
 function requireOwner(): UserRecord {
@@ -281,12 +331,12 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
 
   ipcMain.handle("checkout:sale", async (_e, input: CheckoutInput) => {
     const user = requirePerm("pos");
-    const result = await executeFiscalSale({
-      db,
-      cashierId: user.id,
-      input,
-      hdm: runtime.getHdm(),
-    });
+    const result = await watched(
+      runtime,
+      "sale",
+      () => executeFiscalSale({ db, cashierId: user.id, input, hdm: runtime.getHdm() }),
+      cartTotalAmd(input.items)
+    );
 
     // ящик и нефискальный листок не задерживают кассира: принтера может не быть, и ответа от него ждали бы секунды
     void printSlip(runtime, result);
@@ -305,7 +355,10 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
 
   ipcMain.handle("fiscal:resolve", async (_e, id: string, rseq: number | null) => {
     requirePerm("pos");
+    const job = db.listPendingFiscal().find((row) => row.id === id);
     resolvePending(db, id, rseq);
+    // ответ кассира виден владельцу: «чека нет» он сможет сверить с отчётом ՀԴՄ
+    if (job) db.logProblem({ area: "pending", message: rseq === null ? "ANSWER_ABSENT" : `ANSWER_PRINTED ${rseq}`, userName: currentUser?.nameHy, amountAmd: job.totalAmd });
     return db.listPendingFiscal();
   });
 
@@ -325,7 +378,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
 
   ipcMain.handle("returns:commit", async (_e, input: ReturnInput) => {
     requirePerm("pos_return");
-    return executeFiscalReturn({ db, input, hdm: runtime.getHdm() });
+    return watched(runtime, "return", () => executeFiscalReturn({ db, input, hdm: runtime.getHdm() }));
   });
 
   ipcMain.handle("shift:get", async () => {
@@ -354,7 +407,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     if (!open) throw new Error("No open shift");
     if (!Number.isFinite(closingCashAmd) || closingCashAmd < 0) throw new Error("CLOSING_CASH");
     const hdm = runtime.getHdm();
-    await hdm.printReport(2, shiftReportPeriod(open.openedAt, db.lastShiftClosedAt()));
+    await watched(runtime, "report", () => hdm.printReport(2, shiftReportPeriod(open.openedAt, db.lastShiftClosedAt())));
     await hdm.logout().catch(() => undefined);
     const shift = db.closeShift(closingCashAmd, "Z");
     runtime.bridge.poke();
@@ -366,7 +419,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     requireConfiguredHdm(db.getSettings());
     const range = period ? customReportPeriod(period) : shiftReportPeriod(db.getOpenShift()?.openedAt ?? null, db.lastShiftClosedAt());
     const hdm = runtime.getHdm();
-    await hdm.printReport(1, range);
+    await watched(runtime, "report", () => hdm.printReport(1, range));
     await hdm.logout().catch(() => undefined);
   });
 
@@ -374,7 +427,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     requirePerm("shift_admin");
     requireConfiguredHdm(db.getSettings());
     const hdm = runtime.getHdm();
-    await hdm.cashInOut(amountAmd, isCashIn, description);
+    await watched(runtime, "cash", () => hdm.cashInOut(amountAmd, isCashIn, description), amountAmd);
     await hdm.logout().catch(() => undefined);
     return db.recordCashOp(isCashIn, amountAmd, description);
   });
@@ -401,36 +454,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
 
   ipcMain.handle("labels:print", async (_e, items: Array<{ productId: string; copies: number }>) => {
     requireAny("pos", "stock");
-    const labels = items.map(({ productId, copies }) => {
-      const product = db.getProduct(productId);
-      if (!product) throw new Error("product_not_found");
-      return { product, copies: Math.max(1, Math.min(500, Math.round(copies) || 1)) };
-    });
-    const { labelPrinter, labelSize } = db.getSettings();
-    if (labelPrinter) {
-      await printLabels(
-        labels.map(({ product, copies }) => ({
-          name: product.nameHy || product.nameRu,
-          priceAmd: product.salePriceAmd,
-          unit: product.unit,
-          barcode: product.barcodes[0] ?? "",
-          copies,
-        })),
-        { printer: labelPrinter, size: labelSize }
-      );
-      return;
-    }
-    for (const { product, copies } of labels) {
-      for (let i = 0; i < copies; i++) {
-        await runtime.printer.printPriceTag({
-          productName: product.nameHy,
-          barcode: product.barcodes[0] ?? "",
-          priceAmd: product.salePriceAmd,
-          unit: product.unit,
-          adgCode: product.adgCode,
-        });
-      }
-    }
+    await watched(runtime, "label", () => printTags(runtime, items));
   });
 
   ipcMain.handle("labels:printers", async () => {
@@ -451,12 +475,17 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
   // тест печатает настоящий чек, поэтому он только у владельца
   ipcMain.handle("hdm:testReceipt", async () => {
     requireOwner();
-    return printTestReceipt(db, runtime.getHdm());
+    return watched(runtime, "sale", () => printTestReceipt(db, runtime.getHdm()), TEST_RECEIPT_AMD);
   });
 
   ipcMain.handle("hdm:testReceiptReturn", async (_e, receipt: { rseq: number; crn: string }) => {
     requireOwner();
-    return returnTestReceipt(db, runtime.getHdm(), receipt);
+    return watched(runtime, "return", () => returnTestReceipt(db, runtime.getHdm(), receipt), TEST_RECEIPT_AMD);
+  });
+
+  ipcMain.handle("problems:list", async () => {
+    requirePerm("shift_admin");
+    return db.listProblems();
   });
 
   ipcMain.handle("network:getLocalInfo", async () => {

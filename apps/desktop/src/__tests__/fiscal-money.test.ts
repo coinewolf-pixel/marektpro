@@ -246,3 +246,12 @@ it("проверочный чек на 10 ֏ и его возврат остав
   expect(hdm.receipts.at(-1)).toMatchObject({ type: "return", total: 10 });
   expect(db.listReceipts()).toHaveLength(0);
 });
+
+it("журнал ошибок: повтор считается, в кабинет уходит один раз, суммы и причина видны", async () => {
+  const before = db.listPendingOutbox(500).length;
+  for (let i = 0; i < 3; i++) db.logProblem({ area: "sale", message: "ՀԴՄ response code 145", userName: "Անի", amountAmd: 520 });
+  db.logProblem({ area: "report", message: "ՀԴՄ TCP timeout" });
+  expect(db.listProblems()).toMatchObject([{ area: "report", times: 1 }, { area: "sale", times: 3, amountAmd: 520, userName: "Անի" }]);
+  const sent = db.listPendingOutbox(500).slice(before);
+  expect(sent.map((e) => e.event_type)).toEqual(["TILL_PROBLEM", "TILL_PROBLEM"]);
+});

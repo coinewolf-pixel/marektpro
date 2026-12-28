@@ -308,3 +308,10 @@ table.receive .icon-btn { vertical-align: middle; font-size: 24px; padding: 0; }
 .pending-card .row > button { flex: 1; }
 button.link { background: none; border-color: transparent; color: var(--muted); }
 .hdm-test { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.problems { display: grid; gap: 12px; }
+.problem { display: grid; gap: 8px; padding: 16px 18px; border: 1px solid var(--line-soft); border-radius: 16px; background: var(--surface); }
+.problem header { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.problem p { margin: 0; }
+.problem summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.problem details[open] { display: grid; gap: 10px; justify-items: start; }
+.problem .device-log { width: 100%; }
