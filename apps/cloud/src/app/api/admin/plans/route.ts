@@ -1,6 +1,7 @@
-import { adminFromRequest, listTariffPlans, upsertTariffPlan } from "@/lib/admin";
+import { adminFromRequest, cancelPlanRaise, listTariffPlans, upsertTariffPlan } from "@/lib/admin";
 import type { YearOffer } from "@/lib/offer";
 import { saveYearOffer, yearOffer } from "@/lib/offer-store";
+import { sendPriceNotices } from "@/lib/price-notices";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import type { TariffPlan } from "@/lib/types";
 
@@ -16,9 +17,12 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (!adminFromRequest(request)) return deny();
   try {
-    const body = await readJson<Partial<TariffPlan> & { code: string; nameHy: string; nameRu: string; priceAmd: number; maxBranches: number; maxTerminals: number; offer?: Partial<YearOffer> }>(request);
+    const body = await readJson<Partial<TariffPlan> & { code: string; nameHy: string; nameRu: string; priceAmd: number; maxBranches: number; maxTerminals: number; offer?: Partial<YearOffer>; cancelRaise?: boolean }>(request);
     if (body.offer) return ok({ offer: await saveYearOffer(body.offer) });
-    return ok({ plan: await upsertTariffPlan(body) });
+    if (body.cancelRaise) return ok({ plan: await cancelPlanRaise(body.code) });
+    const plan = await upsertTariffPlan(body);
+    if (plan.nextPriceAt) void sendPriceNotices().catch((error: Error) => console.error("price notices failed", error.message));
+    return ok({ plan });
   } catch (error) {
     return handleDomain(error);
   }

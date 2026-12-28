@@ -28,7 +28,8 @@ export function PublicHeader() {
           <ThemeToggle />
           <LanguageSwitcher />
           <Link className="btn btn-primary" href="/register">
-            {t("nav.register")}
+            <span className="full-label">{t("nav.register")}</span>
+            <span className="short-label">{t("nav.registerShort")}</span>
           </Link>
         </div>
       </div>

@@ -3,6 +3,8 @@
 import { useState, type ReactNode } from "react";
 import { formatAmdAmount } from "@marketpro/shared";
 import { DEFAULT_OFFER, perDayAmd, promoActive, quote, type YearOffer } from "@/lib/offer";
+import { formatDay } from "@/lib/format";
+import { NOTICE_DAYS, raiseFor } from "@/lib/price-change";
 import { Icon } from "./Icon";
 import { useLocale } from "./LocaleProvider";
 import { SupportButton } from "./SupportButton";
@@ -15,6 +17,9 @@ export interface PublicPlan {
   maxBranches: number;
   maxTerminals: number;
   extraTillAmd: number;
+  nextPriceAmd: number | null;
+  nextExtraTillAmd: number | null;
+  nextPriceAt: string | null;
 }
 
 /** Что выбрано на карточке: срок и кассы сверх тарифа. */
@@ -55,6 +60,7 @@ export function PlanCards({ plans, offer = DEFAULT_OFFER, current, currentExtra 
         {plans.map((plan) => {
           const extraTills = plan.extraTillAmd > 0 ? (extras[plan.code] ?? 0) : 0;
           const price = quote(plan, months, extraTills, offer);
+          const raise = raiseFor(plan, extraTills);
           const setExtra = (n: number) => setExtras({ ...extras, [plan.code]: Math.min(MAX_EXTRA, Math.max(0, n)) });
           return (
             <article className={plan.code === current ? "price current" : "price"} key={plan.code}>
@@ -105,6 +111,11 @@ export function PlanCards({ plans, offer = DEFAULT_OFFER, current, currentExtra 
                   </span>
                 </div>
               ) : null}
+              {raise ? (
+                <p className="price-next">
+                  {t("price.from").replace("{date}", formatDay(raise.at, locale))} {formatAmdAmount(raise.newAmd)} {amd} / {t("billing.month")}
+                </p>
+              ) : null}
               <div className="price-actions">{action(plan, { months, extraTills })}</div>
             </article>
           );
@@ -118,6 +129,7 @@ export function PlanCards({ plans, offer = DEFAULT_OFFER, current, currentExtra 
           </div>
         </article>
       </div>
+      <p className="muted small">{t("price.rule").replace("{n}", String(NOTICE_DAYS))}</p>
     </div>
   );
 }

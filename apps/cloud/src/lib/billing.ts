@@ -52,3 +52,8 @@ export function termLabel(months: number, t: (key: CloudI18nKey) => string): str
   if (months === 12) return t("billing.term12");
   return `${months} ${t("billing.termN")}`;
 }
+
+/** Конец оплаченного срока или пробного периода. */
+export function periodEnd(sub: Subscription): number {
+  return Date.parse(sub.status === "trial" ? sub.trialEndsAt : sub.currentPeriodEnd);
+}

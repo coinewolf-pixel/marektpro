@@ -5,6 +5,8 @@ const nextConfig = {
   transpilePackages: ["@marketpro/hdm-protocol", "@marketpro/shared"],
   outputFileTracingRoot: path.join(__dirname, "../.."),
   serverExternalPackages: ["@prisma/client", "prisma", "nodemailer"],
+  // праздничные картинки не меняются: браузер скачивает их один раз
+  headers: async () => [{ source: "/holiday/:file*", headers: [{ key: "cache-control", value: "public, max-age=2592000" }] }],
   webpack: (config: { resolve: { extensionAlias?: Record<string, string[]> } }) => {
     config.resolve.extensionAlias = {
       ".js": [".ts", ".tsx", ".js"],

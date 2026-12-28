@@ -444,6 +444,10 @@ model TariffPlan {
   maxTerminals Int
   /// Каждая касса сверх тарифа, драмов в месяц; 0: добавить нельзя.
   extraTillAmd Int      @default(0)
+  /// Объявленное повышение: магазины узнают о нём за 14 дней.
+  nextPriceAmd     Int?
+  nextExtraTillAmd Int?
+  nextPriceAt      DateTime?
   isActive     Boolean  @default(true)
   sortOrder    Int      @default(0)
   featuresJson Json

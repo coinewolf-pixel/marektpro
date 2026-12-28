@@ -39,6 +39,7 @@ import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids
 import { LEGAL, type PlanId } from "./legal-config";
 import { PAY_MONTHS, periodDays, promoEnd, quote, type YearOffer } from "./offer";
 import { yearOffer } from "./offer-store";
+import { raiseFor } from "./price-change";
 import { hashPassword, verifyPassword } from "./password";
 import { hashPin, isValidCashierPin } from "./pin";
 import type { ImportRow } from "./product-import";
@@ -1259,6 +1260,7 @@ export async function ownerNotices(organizationId: string) {
   const price = sub && plan && !paidAhead ? quote(plan, 12, sub.extraTills, offer) : null;
   return {
     billing: reminderFor(db, organizationId),
+    raise: sub && plan ? raiseFor(plan, sub.extraTills) : null,
     promo: price?.promo ? { percent: offer.promo.percent, until: new Date(promoEnd(offer)).toISOString(), amountAmd: price.amountAmd, fullAmd: price.fullAmd } : null,
   };
 }

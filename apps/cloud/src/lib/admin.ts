@@ -7,6 +7,7 @@ import { evaluateSubscription, isPlanId, shownInvoice } from "./billing";
 import { newId, nowIso } from "./ids";
 import { sessionSecret } from "./session";
 import { limitsForStore } from "./normalize";
+import { cancelRaise, changePrice } from "./price-change";
 import type { InvoiceStatus, SubscriptionStatus, TariffPlan } from "./types";
 
 export const ADMIN_COOKIE = "mp_admin";
@@ -215,6 +216,17 @@ export async function listTariffPlans(activeOnly = false): Promise<TariffPlan[]>
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+/** Владелец передумал повышать цену: магазины снова видят прежнюю. */
+export async function cancelPlanRaise(code: string): Promise<TariffPlan> {
+  return mutateDb({}, (db) => {
+    const plan = db.tariffPlans.find((p) => p.code === code);
+    if (!plan) throw new DomainError("not_found", 404);
+    cancelRaise(plan);
+    plan.updatedAt = nowIso();
+    return plan;
+  });
+}
+
 export async function upsertTariffPlan(
   input: Partial<TariffPlan> & { code: string; nameHy: string; nameRu: string; priceAmd: number; maxBranches: number; maxTerminals: number }
 ): Promise<TariffPlan> {
@@ -230,10 +242,9 @@ export async function upsertTariffPlan(
       // код тарифа записан в подписках магазинов, поэтому у существующего он не меняется
       existing.nameHy = input.nameHy;
       existing.nameRu = input.nameRu;
-      existing.priceAmd = input.priceAmd;
+      changePrice(existing, input);
       existing.maxBranches = input.maxBranches;
       existing.maxTerminals = input.maxTerminals;
-      if (input.extraTillAmd !== undefined) existing.extraTillAmd = input.extraTillAmd;
       if (input.isActive !== undefined) existing.isActive = input.isActive;
       if (input.sortOrder !== undefined) existing.sortOrder = input.sortOrder;
       if (input.featuresJson) existing.featuresJson = input.featuresJson;
@@ -249,6 +260,9 @@ export async function upsertTariffPlan(
       maxBranches: input.maxBranches,
       maxTerminals: input.maxTerminals,
       extraTillAmd: input.extraTillAmd ?? 0,
+      nextPriceAmd: null,
+      nextExtraTillAmd: null,
+      nextPriceAt: null,
       isActive: input.isActive ?? true,
       sortOrder: input.sortOrder ?? db.tariffPlans.length + 1,
       featuresJson: input.featuresJson ?? {},

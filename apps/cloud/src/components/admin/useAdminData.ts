@@ -11,7 +11,7 @@ import type { BotStatus } from "@/lib/telegram-bot";
 import type { TariffPlan } from "@/lib/types";
 import type { CloudI18nKey } from "@/lib/i18n";
 
-export type AdminPlan = Pick<TariffPlan, "id" | "code" | "nameHy" | "nameRu" | "priceAmd" | "maxBranches" | "maxTerminals" | "extraTillAmd" | "isActive" | "sortOrder">;
+export type AdminPlan = Pick<TariffPlan, "id" | "code" | "nameHy" | "nameRu" | "priceAmd" | "maxBranches" | "maxTerminals" | "extraTillAmd" | "nextPriceAmd" | "nextExtraTillAmd" | "nextPriceAt" | "isActive" | "sortOrder">;
 
 /** Коды ошибок сервера, у которых есть перевод; остальные показываем общей фразой. */
 const KNOWN_ERRORS = [
@@ -26,6 +26,7 @@ export interface PlatformSettings {
   bot: BotStatus | null;
   billing: { enabled: boolean; suspend: boolean; mail: boolean };
   idram: IdramStatus;
+  newYear: boolean;
 }
 
 export function useAdminApi() {
