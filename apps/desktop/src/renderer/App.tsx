@@ -46,6 +46,7 @@ import { dt, unitLabel, type DesktopI18nKey } from "./i18n";
 import { CartRow } from "./CartRow";
 import { Icon, type IconName } from "./Icon";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type ProductForm } from "./ProductDrawer";
+import { LowStock, stockLeft, type StockAlerts } from "./LowStock";
 import { ReceiveView } from "./ReceiveView";
 import { ThemeToggle } from "./ThemeToggle";
 import { savePref, savedMenuMini } from "./prefs";
@@ -108,6 +109,7 @@ export function App() {
   const [user, setUser] = useState<UserRecord | null>(null);
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [products, setProducts] = useState<ProductRecord[]>([]);
+  const [alerts, setAlerts] = useState<StockAlerts>(new Map());
   const [queues, setQueues] = useState<HeldQueueRecord[]>([]);
   const [slot, setSlot] = useState(1);
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -147,10 +149,16 @@ export function App() {
 
   const canSell = user ? hasPermission(user.role, "pos") : false;
 
+  const loadAlerts = useCallback(async () => {
+    const rows = await api.stockAlerts().catch(() => []);
+    setAlerts(new Map(rows.map(({ productId, ...alert }) => [productId, alert])));
+  }, [api]);
+
   const refreshCatalog = useCallback(async () => {
     setProducts(await api.listProducts());
+    void loadAlerts();
     if (canSell) setQueues(await api.listQueues());
-  }, [api, canSell]);
+  }, [api, canSell, loadAlerts]);
 
   const refreshStatus = useCallback(async () => {
     setSync(await api.getSyncStatus());
@@ -178,6 +186,7 @@ export function App() {
     setShiftOpen(Boolean(session.shift));
     if (session.user && session.gate === "pos") {
       setProducts(await api.listProducts());
+      void loadAlerts();
       // очереди есть только у тех, кто продаёт; кладовщик работает без них
       if (hasPermission(session.user.role, "pos")) {
         const list = await api.listQueues();
@@ -187,7 +196,7 @@ export function App() {
       }
     }
     await refreshStatus();
-  }, [api, refreshStatus]);
+  }, [api, loadAlerts, refreshStatus]);
 
   useEffect(() => {
     void applySession();
@@ -629,13 +638,17 @@ export function App() {
             </div>
 
             <div className="till-goods">
-              <h2>{dt(locale, needle ? "pos.found" : quickGoods.length > 0 ? "pos.quickTiles" : "pos.allGoods")}</h2>
+              <div className="goods-head">
+                <h2>{dt(locale, needle ? "pos.found" : quickGoods.length > 0 ? "pos.quickTiles" : "pos.allGoods")}</h2>
+                <LowStock locale={locale} products={products} alerts={alerts} name={(p) => productName(locale, p)} />
+              </div>
               {goods.length === 0 ? <p className="hint">{dt(locale, needle ? "products.notFound" : "pos.quickTilesEmpty")}</p> : null}
               <div className="goods-grid">
                 {goods.map((p) => (
                   <button key={p.id} className="good" onClick={() => void addProduct(p, 1)}>
                     <b>{productName(locale, p)}</b>
                     <span>{formatAmdAmount(p.salePriceAmd)} ֏</span>
+                    {alerts.has(p.id) ? <em className={alerts.get(p.id)!.level}>{stockLeft(locale, p, alerts.get(p.id)!)}</em> : null}
                   </button>
                 ))}
               </div>
@@ -744,7 +757,7 @@ export function App() {
         <ShiftView locale={locale} info={shiftInfo as ShiftInfo | null} onReload={() => api.getShift().then(setShiftInfo)} />
       )}
       {tab === "products" && canStock && (
-        <ProductsView locale={locale} products={products} canStock={canStock} canCost={canCost} onReload={refreshCatalog} />
+        <ProductsView locale={locale} products={products} alerts={alerts} canStock={canStock} canCost={canCost} onReload={refreshCatalog} />
       )}
       {tab === "problems" && canShiftAdmin && <ProblemsView locale={locale} />}
       {tab === "hardware" && settings && canShiftAdmin && (
@@ -894,17 +907,19 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
   );
 }
 
-function ProductsView({ locale, products, canStock, canCost, onReload }: { locale: Locale; products: ProductRecord[]; canStock: boolean; canCost: boolean; onReload: () => Promise<void> }) {
+function ProductsView({ locale, products, alerts, canStock, canCost, onReload }: { locale: Locale; products: ProductRecord[]; alerts: StockAlerts; canStock: boolean; canCost: boolean; onReload: () => Promise<void> }) {
   const [form, setForm] = useState<ProductForm | null>(null);
   const [receiving, setReceiving] = useState<{ startWith: string | null } | null>(null);
   const [armed, setArmed] = useState("");
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(ROWS_FIRST);
+  const [onlyLow, setOnlyLow] = useState(false);
   const { busy, error, run } = useDeviceAction(locale);
   // поиск идёт по всем товарам, а строк на экране столько, чтобы касса не подвисала
   useEffect(() => setLimit(ROWS_FIRST), [search]);
   const needle = search.trim().toLowerCase();
-  const shown = needle ? products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)) : products;
+  const pool = onlyLow ? products.filter((p) => alerts.has(p.id)) : products;
+  const shown = needle ? pool.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)) : pool;
   const totalUnits = products.reduce((sum, p) => sum + (p.stockQty > 0 ? p.stockQty : 0), 0);
   const outOfStock = products.filter((p) => p.stockQty <= 0).length;
 
@@ -931,6 +946,7 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
         <div className="stat-cards">
           <div className="stat-card"><span>{dt(locale, "products.statTotal")}</span><strong>{products.length}</strong></div>
           <div className="stat-card"><span>{dt(locale, "products.statUnits")}</span><strong>{formatAmdAmount(Math.round(totalUnits))}</strong></div>
+          <button className={`stat-card ${alerts.size > 0 ? "warn" : ""} ${onlyLow ? "active" : ""}`} aria-pressed={onlyLow} onClick={() => setOnlyLow(!onlyLow)}><span>{dt(locale, "low.title")}</span><strong>{alerts.size}</strong></button>
           <div className={`stat-card ${outOfStock > 0 ? "warn" : ""}`}><span>{dt(locale, "products.statOut")}</span><strong>{outOfStock}</strong></div>
         </div>
       </div>
@@ -960,7 +976,7 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
                 <td><span className="badge">{p.adgCode}</span></td>
                 <td className="num"><b>{formatAmdAmount(p.salePriceAmd)} ֏</b></td>
                 {canCost && <td className="num muted">{p.costPriceAmd == null ? "—" : `${formatAmdAmount(p.costPriceAmd)} ֏`}</td>}
-                <td className="num"><span className={p.stockQty <= 0 ? "tag bad" : "tag"}>{p.stockQty} {unitLabel(locale, p.unit)}</span></td>
+                <td className="num"><span className={p.stockQty <= 0 ? "tag bad" : alerts.has(p.id) ? "tag warn" : "tag"} title={alerts.has(p.id) ? stockLeft(locale, p, alerts.get(p.id)!) : undefined}>{p.stockQty} {unitLabel(locale, p.unit)}</span></td>
                 <td className="actions">
                   <button disabled={busy} onClick={() => void run(() => window.marketpro.printLabels([{ productId: p.id, copies: 1 }]))}>{dt(locale, "products.printTag")}</button>
                   {canStock && <button title={dt(locale, "products.receive")} aria-label={dt(locale, "products.receive")} onClick={() => setReceiving({ startWith: p.id })}>+</button>}

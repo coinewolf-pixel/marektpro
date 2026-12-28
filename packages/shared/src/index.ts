@@ -12,3 +12,4 @@ export * from "./label.js";
 export * from "./receiving.js";
 export * from "./icons.js";
 export * from "./classifier-search.js";
+export * from "./low-stock.js";

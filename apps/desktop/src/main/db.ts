@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit, isValidClassifierCode, type ProblemArea } from "@marketpro/hdm-protocol";
-import { MAX_RECEIVE_QTY, generateIdempotencyKey, isRole, rankClassifiers, roundQty, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role } from "@marketpro/shared";
+import { MAX_RECEIVE_QTY, generateIdempotencyKey, isRole, rankClassifiers, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundMoney } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
@@ -108,6 +108,7 @@ interface ProductRow {
   weight_plu: string | null;
   is_active: number;
   is_quick_tile: number;
+  min_stock_qty: number;
   updated_at: string;
 }
 
@@ -386,6 +387,8 @@ export class MarketProDb {
     salePriceAmd: number;
     costPriceAmd?: number | null;
     stockQty?: number;
+    /** Не указан: остаётся прежним. */
+    minStockQty?: number;
     weightPlu?: string | null;
     barcodes: string[];
     isQuickTile?: boolean;
@@ -396,6 +399,7 @@ export class MarketProDb {
     const updatedAt = nowIso();
     const barcodes = [...new Set(input.barcodes.map((b) => b.trim()).filter(Boolean))];
     const isQuickTile = input.isQuickTile ?? suggestQuickTile(barcodes);
+    const known = this.getProduct(id);
     if (input.enqueueSync !== false) {
       const taken = barcodes.find((code) => (this.findProductByBarcode(code)?.id ?? id) !== id);
       if (taken) throw new Error(`barcode_taken:${taken}`);
@@ -403,12 +407,12 @@ export class MarketProDb {
     const tx = this.sqlite.transaction(() => {
       this.sqlite
         .prepare(
-          `INSERT INTO products (id, sku, name_hy, name_ru, adg_code, dep, unit, sale_price_amd, cost_price_amd, stock_qty, weight_plu, is_active, is_quick_tile, updated_at)
-           VALUES (@id, @sku, @name_hy, @name_ru, @adg_code, @dep, @unit, @sale_price_amd, @cost_price_amd, @stock_qty, @weight_plu, @is_active, @is_quick_tile, @updated_at)
+          `INSERT INTO products (id, sku, name_hy, name_ru, adg_code, dep, unit, sale_price_amd, cost_price_amd, stock_qty, min_stock_qty, weight_plu, is_active, is_quick_tile, updated_at)
+           VALUES (@id, @sku, @name_hy, @name_ru, @adg_code, @dep, @unit, @sale_price_amd, @cost_price_amd, @stock_qty, @min_stock_qty, @weight_plu, @is_active, @is_quick_tile, @updated_at)
            ON CONFLICT(id) DO UPDATE SET
              sku=excluded.sku, name_hy=excluded.name_hy, name_ru=excluded.name_ru, adg_code=excluded.adg_code,
              dep=excluded.dep, unit=excluded.unit, sale_price_amd=excluded.sale_price_amd, cost_price_amd=excluded.cost_price_amd,
-             weight_plu=excluded.weight_plu, is_active=excluded.is_active,
+             min_stock_qty=excluded.min_stock_qty, weight_plu=excluded.weight_plu, is_active=excluded.is_active,
              is_quick_tile=excluded.is_quick_tile, updated_at=excluded.updated_at`
         )
         .run({
@@ -422,6 +426,7 @@ export class MarketProDb {
           sale_price_amd: input.salePriceAmd,
           cost_price_amd: input.costPriceAmd ?? null,
           stock_qty: input.stockQty ?? 0,
+          min_stock_qty: Math.max(0, roundQty(Number(input.minStockQty ?? known?.minStockQty ?? 0) || 0)),
           weight_plu: input.weightPlu ?? null,
           is_active: input.isActive === false ? 0 : 1,
           is_quick_tile: isQuickTile ? 1 : 0,
@@ -487,6 +492,35 @@ export class MarketProDb {
     return [...lines.keys()].map((id) => this.getProduct(id)!);
   }
 
+  /** Что заканчивается: по минимуму из карточки и по тому, как товар продаётся на этой кассе. */
+  stockAlerts(): Array<StockAlert & { productId: string }> {
+    const since = new Date(Date.now() - SALES_PACE_DAYS * 86_400_000).toISOString();
+    const sold = new Map(
+      (
+        this.sqlite
+          .prepare(
+            `SELECT i.product_id AS id, SUM(i.qty) AS qty, MIN(r.created_at) AS first
+             FROM receipts r JOIN receipt_items i ON i.receipt_id = r.id
+             WHERE r.created_at >= ? AND r.type = 'sale' GROUP BY i.product_id`
+          )
+          .all(since) as Array<{ id: string; qty: number; first: string }>
+      ).map((row) => [row.id, row])
+    );
+    const rows = this.sqlite.prepare("SELECT id, stock_qty, min_stock_qty FROM products WHERE is_active = 1").all() as Array<{ id: string; stock_qty: number; min_stock_qty: number }>;
+    return rows
+      .flatMap((row) => {
+        const pace = sold.get(row.id);
+        const alert = stockAlert({
+          stockQty: row.stock_qty,
+          minStockQty: row.min_stock_qty,
+          soldQty: pace?.qty ?? 0,
+          soldDays: pace ? (Date.now() - Date.parse(pace.first)) / 86_400_000 : 0,
+        });
+        return alert ? [{ productId: row.id, ...alert }] : [];
+      })
+      .sort((a, b) => (a.daysLeft ?? 99) - (b.daysLeft ?? 99));
+  }
+
   deleteProduct(productId: string): void {
     this.sqlite.prepare("UPDATE products SET is_active = 0, updated_at = ? WHERE id = ?").run(nowIso(), productId);
     this.insertOutbox(generateIdempotencyKey(), "PRODUCT_DELETED", { id: productId, productId });
@@ -518,6 +552,7 @@ export class MarketProDb {
           salePriceAmd: remote.salePriceAmd ?? existing?.salePriceAmd ?? 0,
           costPriceAmd: remote.costPriceAmd ?? existing?.costPriceAmd ?? null,
           stockQty: remote.stockQty ?? 0,
+          minStockQty: remote.minStockQty ?? existing?.minStockQty ?? 0,
           weightPlu: remote.weightPlu ?? existing?.weightPlu ?? null,
           barcodes: remote.barcodes ?? existing?.barcodes ?? [],
           isQuickTile: remote.isQuickTile ?? existing?.isQuickTile ?? false,
@@ -1325,6 +1360,7 @@ export class MarketProDb {
       weightPlu: row.weight_plu,
       isActive: row.is_active === 1,
       isQuickTile: row.is_quick_tile === 1,
+      minStockQty: row.min_stock_qty,
       barcodes,
       updatedAt: row.updated_at,
     };
@@ -1351,6 +1387,11 @@ export class MarketProDb {
     const productColumns = this.sqlite.prepare("PRAGMA table_info(products)").all() as Array<{ name: string }>;
     if (!productColumns.some((c) => c.name === "is_quick_tile")) {
       this.sqlite.exec("ALTER TABLE products ADD COLUMN is_quick_tile INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!productColumns.some((c) => c.name === "min_stock_qty")) {
+      this.sqlite.exec("ALTER TABLE products ADD COLUMN min_stock_qty REAL NOT NULL DEFAULT 0");
+      // минимумы, заданные в кабинете раньше, приедут при следующей сверке
+      this.setMeta("catalogCursor", "");
     }
     const catalogColumns = this.sqlite.prepare("PRAGMA table_info(master_catalog)").all() as Array<{ name: string }>;
     if (catalogColumns.length > 0 && !catalogColumns.some((c) => c.name === "industry")) {

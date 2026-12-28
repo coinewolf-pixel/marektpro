@@ -255,3 +255,15 @@ it("журнал ошибок: повтор считается, в кабине�
   const sent = db.listPendingOutbox(500).slice(before);
   expect(sent.map((e) => e.event_type)).toEqual(["TILL_PROBLEM", "TILL_PROBLEM"]);
 });
+
+it("заканчивающийся товар: минимум из карточки, скорость продаж, а правка карточки минимум не стирает", async () => {
+  db.upsertProduct({ ...db.getProduct("bread-1")!, minStockQty: 60 });
+  expect(db.stockAlerts()).toEqual([{ productId: "bread-1", level: "low", daysLeft: null }]);
+  for (let i = 0; i < 3; i++) await sell([line("milk-1", 9)]);
+  expect(db.stockAlerts()[0]).toEqual({ productId: "milk-1", level: "low", daysLeft: 1 });
+  const { minStockQty: _min, ...card } = db.getProduct("bread-1")!;
+  db.upsertProduct({ ...card, salePriceAmd: 260 });
+  expect(db.getProduct("bread-1")!.minStockQty).toBe(60);
+  db.applyCatalogPull([{ id: "bread-1", minStockQty: 10 }]);
+  expect(db.getProduct("bread-1")!.minStockQty).toBe(10);
+});

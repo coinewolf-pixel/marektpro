@@ -160,6 +160,15 @@ describe("till events become receipts, stock and shifts the owner sees on the we
     expect((await listProducts(storeId, "all"))[0]?.stockQty).toBe(14);
   });
 
+  it("takes the minimum stock from the till card and keeps it when an older till does not send it", async () => {
+    const { storeId, product } = await shop("low@shop.am");
+    const card = { id: product.id, sku: product.sku, nameHy: "Հաց", nameRu: "Хлеб", adgCode: "1905", salePriceAmd: 250 };
+    await ingestSyncEvents(storeId, [ev(storeId, "k-min", "PRODUCT_UPSERTED", { ...card, minStockQty: 12 })]);
+    expect((await listProducts(storeId, "all"))[0]?.minStockQty).toBe(12);
+    await ingestSyncEvents(storeId, [ev(storeId, "k-old", "PRODUCT_UPSERTED", { ...card, salePriceAmd: 260 })]);
+    expect((await listProducts(storeId, "all"))[0]).toMatchObject({ minStockQty: 12, salePriceAmd: 260, stockQty: 10 });
+  });
+
   it("keeps one owner per barcode, so a till event can never jam the sync", async () => {
     const { storeId } = await shop("codes@shop.am");
     const code = "4850000000013";
