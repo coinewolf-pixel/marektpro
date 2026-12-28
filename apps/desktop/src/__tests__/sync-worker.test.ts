@@ -130,7 +130,9 @@ describe("Sync worker", () => {
     const worker = new SyncWorker({ db, getSettings: () => db.getSettings(), fetchImpl });
     await worker.syncNow();
     expect((await worker.syncNow()).online).toBe(true);
-    expect(got.size).toBe(all.length - 1);
+    // остальные 121 и запись об отказе в журнале владельца
+    expect(got.size).toBe(all.length - 1 + 1);
+    expect(db.listProblems()).toMatchObject([{ area: "sync", message: expect.stringContaining("SALE_COMPLETED") }]);
     expect(db.listPendingOutbox(500).map((e) => e.idempotency_key)).toEqual([poison]);
     expect(pulled).toBe(2);
   });

@@ -9,7 +9,9 @@ export type OutboxEventType =
   /** Приход, списание или пересчёт на кассе: { batchId, type, note, lines: [{ productId, qty, costPriceAmd? }] } */
   | "STOCK_MOVED"
   /** Однократно: остатки кассы, накопленные до появления общего склада: { lines: [{ productId, qty }] } */
-  | "STOCK_SNAPSHOT";
+  | "STOCK_SNAPSHOT"
+  /** Что не получилось на кассе: { problemId, area, message, userName, amountAmd, at } */
+  | "TILL_PROBLEM";
 
 /** Возможность облака, без которой касса придерживает складские события. */
 export const CLOUD_FEATURE_STOCK = "stock";

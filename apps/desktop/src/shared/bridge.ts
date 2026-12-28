@@ -17,6 +17,7 @@ import type {
   SessionState,
   StockReceiveInput,
   SyncStatus,
+  TillProblem,
   UserRecord,
 } from "./types.js";
 
@@ -78,6 +79,8 @@ export interface MarketProBridge {
   testHdm(target?: { host?: string; port?: number }): Promise<HdmTestResult>;
   printTestReceipt(): Promise<{ rseq: number; crn: string; cashAsPartial: boolean }>;
   returnTestReceipt(receipt: { rseq: number; crn: string }): Promise<number>;
+  /** Журнал ошибок кассы, новые сверху. */
+  listProblems(): Promise<TillProblem[]>;
   getLocalNetworkInfo(): Promise<LocalNetworkInfo>;
   discoverHdm(port?: number): Promise<HdmDiscoverHit[]>;
   getSyncStatus(): Promise<SyncStatus>;

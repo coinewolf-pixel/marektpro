@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
-import { hdmErrorCode, hdmErrorText } from "../shared/hdm-errors.js";
+import { hdmErrorCode, hdmErrorText } from "@marketpro/hdm-protocol";
 import { dt } from "./i18n";
 
 /** Сообщение главного процесса словами для человека; незнакомое показываем как есть. */

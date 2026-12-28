@@ -222,6 +222,8 @@ export class SyncWorker {
         for (const row of pending) {
           await this.pushRows(settings, [row]).catch((reason: unknown) => {
             if (!(reason instanceof PushRefused) || !reason.aboutEvent) throw reason;
+            // об отказе по самой записи журнала не пишем, иначе он плодил бы сам себя
+            if (row.attempts === 0 && row.event_type !== "TILL_PROBLEM") this.options.db.logProblem({ area: "sync", message: `${reason.message} ${row.event_type}` });
           });
         }
         return 0;

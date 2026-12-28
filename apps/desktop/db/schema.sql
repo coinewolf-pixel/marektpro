@@ -154,3 +154,16 @@ CREATE TABLE IF NOT EXISTS fiscal_pending (
   payload_json TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- Журнал ошибок для владельца. Одинаковые подряд складываются в одну строку со счётчиком.
+CREATE TABLE IF NOT EXISTS problems (
+  id TEXT PRIMARY KEY,
+  area TEXT NOT NULL,
+  message TEXT NOT NULL,
+  user_name TEXT NOT NULL DEFAULT '',
+  amount_amd REAL,
+  times INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  last_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_problems_last ON problems(last_at);

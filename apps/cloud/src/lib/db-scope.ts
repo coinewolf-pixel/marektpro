@@ -20,7 +20,7 @@ export interface DbScope {
   /** Складские движения. Пустой объект: операция только добавляет новые. */
   moves?: { batches?: string[]; all?: boolean };
   /** События касс. */
-  events?: { keys?: string[]; perTill?: boolean; latest?: boolean };
+  events?: { keys?: string[]; perTill?: boolean; latest?: boolean; problems?: boolean };
   queues?: boolean;
   catalog?: "all" | { barcodes: string[] };
   otp?: { email: string };
@@ -178,7 +178,7 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
   const productIds = new Set(products.map((p) => p.id));
 
   const events = scope.events
-    ? db.syncEvents.filter((e) => own(e) && has(scope.events!.keys, e.idempotencyKey))
+    ? db.syncEvents.filter((e) => own(e) && (has(scope.events!.keys, e.idempotencyKey) || (scope.events!.problems && e.eventType === "TILL_PROBLEM")))
     : [];
   if (scope.events?.perTill || scope.events?.latest) {
     const newest = new Map<string, DatabaseShape["syncEvents"][number]>();

@@ -691,3 +691,11 @@ a.stat:hover { border-color: var(--blue); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Журнал ошибок касс */
+.problems { display: grid; gap: 12px; }
+.problem { display: grid; gap: 8px; }
+.problem header { display: flex; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; }
+.problem p { margin: 0; }
+.problem summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.problem pre { margin: 8px 0 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

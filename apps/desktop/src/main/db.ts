@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { calculateRefundSplit, isValidClassifierCode } from "@marketpro/hdm-protocol";
+import { calculateRefundSplit, isValidClassifierCode, type ProblemArea } from "@marketpro/hdm-protocol";
 import { MAX_RECEIVE_QTY, generateIdempotencyKey, isRole, rankClassifiers, roundQty, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundMoney } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
@@ -21,6 +21,7 @@ import type {
   ShiftRecord,
   ShiftTotals,
   StockReceiveInput,
+  TillProblem,
   UserRecord,
 } from "../shared/types.js";
 
@@ -63,6 +64,9 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   industries: ["grocery"],
   allIndustries: false,
 };
+
+const PROBLEM_REPEAT_MS = 10 * 60_000;
+const PROBLEMS_KEPT = 500;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -917,6 +921,36 @@ export class MarketProDb {
       payload: JSON.parse(r.payload_json),
       createdAt: r.created_at,
     }) as PendingFiscal);
+  }
+
+  /** Записывает ошибку в журнал и отправляет в кабинет. Повтор той же ошибки в течение 10 минут только увеличивает счётчик. */
+  logProblem(input: { area: ProblemArea; message: string; userName?: string; amountAmd?: number }): void {
+    const message = input.message.replace(/^Error:\s*/, "").slice(0, 600);
+    const at = nowIso();
+    const last = this.sqlite.prepare("SELECT id, area, message, last_at FROM problems ORDER BY last_at DESC, rowid DESC LIMIT 1").get() as
+      | { id: string; area: string; message: string; last_at: string }
+      | undefined;
+    if (last && last.area === input.area && last.message === message && Date.parse(at) - Date.parse(last.last_at) < PROBLEM_REPEAT_MS) {
+      this.sqlite.prepare("UPDATE problems SET times = times + 1, last_at = ? WHERE id = ?").run(at, last.id);
+      return;
+    }
+    const id = generateIdempotencyKey();
+    this.sqlite.transaction(() => {
+      this.sqlite
+        .prepare("INSERT INTO problems (id, area, message, user_name, amount_amd, created_at, last_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(id, input.area, message, input.userName ?? "", input.amountAmd ?? null, at, at);
+      this.sqlite.prepare("DELETE FROM problems WHERE id NOT IN (SELECT id FROM problems ORDER BY last_at DESC LIMIT ?)").run(PROBLEMS_KEPT);
+      if (this.isBound()) {
+        this.insertOutbox(id, "TILL_PROBLEM", { problemId: id, area: input.area, message, userName: input.userName ?? "", amountAmd: input.amountAmd ?? null, at });
+      }
+    })();
+  }
+
+  listProblems(limit = 200): TillProblem[] {
+    const rows = this.sqlite.prepare("SELECT * FROM problems ORDER BY last_at DESC, rowid DESC LIMIT ?").all(limit) as Array<{
+      id: string; area: string; message: string; user_name: string; amount_amd: number | null; times: number; created_at: string; last_at: string;
+    }>;
+    return rows.map((r) => ({ id: r.id, area: r.area, message: r.message, userName: r.user_name, amountAmd: r.amount_amd, times: r.times, createdAt: r.created_at, lastAt: r.last_at }));
   }
 
   receiptByIdempotencyKey(key: string): ReceiptRecord | null {

@@ -366,6 +366,7 @@ model SyncEvent {
 
   @@unique([storeId, terminalId, idempotencyKey])
   @@index([storeId, terminalId, receivedAt])
+  @@index([eventType, receivedAt])
 }
 
 model Subscription {

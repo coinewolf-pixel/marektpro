@@ -1,6 +1,7 @@
 import { UpdateBanner, UpdateSettingsCard } from "./UpdateBanner";
 import { HdmTestCard } from "./HdmTestCard";
 import { PendingReceipt } from "./PendingReceipt";
+import { ProblemsView } from "./ProblemsView";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AMD_BANKNOTES,
@@ -50,7 +51,7 @@ import { ThemeToggle } from "./ThemeToggle";
 import { savePref, savedMenuMini } from "./prefs";
 import { ShiftView, type ShiftInfo } from "./ShiftView";
 import { deviceErrorText, useDeviceAction } from "./useDeviceAction";
-import { hdmErrorCode, hdmErrorText } from "../shared/hdm-errors.js";
+import { hdmErrorCode, hdmErrorText } from "@marketpro/hdm-protocol";
 
 /** Человек не успевает нажать Enter так быстро после последней цифры. */
 const SCANNER_ENTER_MS = 200;
@@ -69,6 +70,7 @@ const TABS: Record<PosTab, { label: DesktopI18nKey; icon: IconName }> = {
   receipts: { label: "nav.receipts", icon: "receipts" },
   shift: { label: "tab.shift", icon: "shifts" },
   products: { label: "tab.products", icon: "products" },
+  problems: { label: "tab.problems", icon: "alert" },
   hardware: { label: "tab.hardware", icon: "settings" },
 };
 
@@ -744,6 +746,7 @@ export function App() {
       {tab === "products" && canStock && (
         <ProductsView locale={locale} products={products} canStock={canStock} canCost={canCost} onReload={refreshCatalog} />
       )}
+      {tab === "problems" && canShiftAdmin && <ProblemsView locale={locale} />}
       {tab === "hardware" && settings && canShiftAdmin && (
         <HardwareView locale={locale} settings={settings} isOwner={user?.role === "owner"} onSaved={setSettings} />
       )}

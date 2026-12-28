@@ -59,6 +59,7 @@ const bridge: MarketProBridge = {
   testHdm: (target) => ipcRenderer.invoke("hardware:testHdm", target),
   printTestReceipt: () => ipcRenderer.invoke("hdm:testReceipt"),
   returnTestReceipt: (receipt) => ipcRenderer.invoke("hdm:testReceiptReturn", receipt),
+  listProblems: () => ipcRenderer.invoke("problems:list"),
   getLocalNetworkInfo: () => ipcRenderer.invoke("network:getLocalInfo"),
   discoverHdm: (port) => ipcRenderer.invoke("hdm:discover", port),
   getSyncStatus: () => ipcRenderer.invoke("sync:status"),
