@@ -429,7 +429,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     closedAt: iso(row.closedAt),
     openingCashAmd: row.openingCashAmd,
     closingCashAmd: row.closingCashAmd,
-    expectedCashAmd: row.expectedCashAmd,
+    expectedCashAmd: row.expectedCashAmd == null ? null : num(row.expectedCashAmd),
     zReportFiscal: row.zReportFiscal,
   }));
   db.receipts = receipts.map((row) => ({
@@ -441,10 +441,10 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     shiftId: row.shiftId,
     type: row.type,
     originalReceiptId: row.originalReceiptId,
-    totalAmd: row.totalAmd,
-    cashAmd: row.cashAmd,
-    cardAmd: row.cardAmd,
-    idramAmd: row.idramAmd,
+    totalAmd: num(row.totalAmd),
+    cashAmd: num(row.cashAmd),
+    cardAmd: num(row.cardAmd),
+    idramAmd: num(row.idramAmd),
     useExtPOS: row.useExtPOS,
     hdmCrn: row.hdmCrn,
     hdmRseq: row.hdmRseq,
@@ -462,8 +462,8 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
         unit: item.unit,
         qty: num(item.qty),
         unitPriceAmd: item.unitPriceAmd,
-        discountAmd: item.discountAmd,
-        lineTotalAmd: item.lineTotalAmd,
+        discountAmd: num(item.discountAmd),
+        lineTotalAmd: num(item.lineTotalAmd),
       })),
   }));
   db.cashOps = cashOps.map((row) => ({

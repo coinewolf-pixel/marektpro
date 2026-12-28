@@ -3,6 +3,7 @@ export * from "./rbac.js";
 export * from "./sync.js";
 export * from "./i18n.js";
 export * from "./cash-tender.js";
+export * from "./money.js";
 export * from "./quick-tile.js";
 export * from "./industries.js";
 export * from "./scan-buffer.js";

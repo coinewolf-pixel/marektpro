@@ -1,15 +1,16 @@
 import type { AppUpdater } from "./updater.js";
 import { ipcMain, shell } from "electron";
-import { assertPermission, hasPermission, type Permission, type Role } from "@marketpro/shared";
+import { assertPermission, formatAmdAmount, hasPermission, t, type Permission, type Role } from "@marketpro/shared";
 import type { DesktopRuntime } from "./runtime.js";
 import { resolveScan } from "./runtime.js";
 import { listWindowsPrinters, printLabels } from "../devices/label-printer.js";
 import { customReportPeriod, shiftReportPeriod } from "./report-period.js";
-import { executeFiscalSale, requireConfiguredHdm } from "./checkout.js";
+import { executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnTestReceipt } from "./checkout.js";
+import { recheckPending, resolvePending } from "./fiscal.js";
 import { CloudAuthClient } from "./cloud-auth.js";
 import { cloudPageUrl } from "../shared/cloud-url.js";
 import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
-import type { CartLine, CheckoutInput, DesktopSettings, ReturnInput, StockReceiveInput, UserRecord } from "../shared/types.js";
+import type { CartLine, CheckoutInput, CheckoutResult, DesktopSettings, ReturnInput, StockReceiveInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
 let pendingLoginUserId: string | null = null;
@@ -42,6 +43,32 @@ function requireAny(...permissions: Permission[]): UserRecord {
   const user = requireUser();
   if (!permissions.some((permission) => hasPermission(user.role, permission))) throw new Error("Forbidden");
   return user;
+}
+
+function requireOwner(): UserRecord {
+  const user = requireUser();
+  if (user.role !== "owner") throw new Error("Forbidden");
+  return user;
+}
+
+async function printSlip(runtime: DesktopRuntime, result: CheckoutResult): Promise<void> {
+  const { locale, printerHost, printerSimulation } = runtime.db.getSettings();
+  if (!printerHost.trim() && !printerSimulation) return;
+  const { receipt } = result;
+  const row = (key: Parameters<typeof t>[1], amount: number) => `${t(locale, key)}: ${formatAmdAmount(amount)} ֏`;
+  try {
+    if (receipt.cashAmd > 0) await runtime.printer.openCashDrawer();
+    await runtime.printer.printNonFiscalSlip([
+      `${t(locale, "slip.receipt")} ${receipt.hdmRseq ?? ""}`,
+      ...receipt.items.map((i) => `${i.productName} ${i.qty} x ${formatAmdAmount(i.unitPriceAmd)} = ${formatAmdAmount(i.lineTotalAmd)}`),
+      row("slip.total", receipt.totalAmd),
+      row("pos.cash", receipt.cashAmd),
+      row("slip.tendered", result.tenderedAmd),
+      row("slip.change", result.changeAmd),
+    ]);
+  } catch {
+    // листок необязателен: фискальный чек уже напечатан
+  }
 }
 
 function publicProduct<T extends { costPriceAmd: number | null }>(role: Role, product: T): T {
@@ -261,21 +288,25 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
       hdm: runtime.getHdm(),
     });
 
-    if (result.receipt.cashAmd > 0) {
-      await runtime.printer.openCashDrawer().catch(() => undefined);
-    }
-    await runtime.printer
-      .printNonFiscalSlip([
-        `Receipt ${result.receipt.hdmRseq ?? ""}`,
-        ...result.receipt.items.map((i) => `${i.productName} ${i.qty} x ${i.unitPriceAmd} = ${i.lineTotalAmd}`),
-        `TOTAL ${result.receipt.totalAmd} AMD`,
-        `CASH ${result.receipt.cashAmd} AMD`,
-        `TENDERED ${result.tenderedAmd} AMD`,
-        `CHANGE ${result.changeAmd} AMD`,
-      ])
-      .catch(() => undefined);
-
+    // ящик и нефискальный листок не задерживают кассира: принтера может не быть, и ответа от него ждали бы секунды
+    void printSlip(runtime, result);
     return result;
+  });
+
+  ipcMain.handle("fiscal:pending", async () => {
+    requirePerm("pos");
+    return db.listPendingFiscal();
+  });
+
+  ipcMain.handle("fiscal:recheck", async () => {
+    requirePerm("pos");
+    return db.listPendingFiscal().length > 0 ? recheckPending(db, runtime.getHdm()) : { left: [], printed: [] };
+  });
+
+  ipcMain.handle("fiscal:resolve", async (_e, id: string, rseq: number | null) => {
+    requirePerm("pos");
+    resolvePending(db, id, rseq);
+    return db.listPendingFiscal();
   });
 
   ipcMain.handle("returns:preview", async (_e, input: ReturnInput) => {
@@ -294,27 +325,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
 
   ipcMain.handle("returns:commit", async (_e, input: ReturnInput) => {
     requirePerm("pos_return");
-    const settings = db.getSettings();
-    requireConfiguredHdm(settings);
-    const preview = db.previewReturn(input.originalReceiptId, input.items, input.preferredMethod ?? "proportional");
-    const original = preview.original;
-    const hdm = runtime.getHdm();
-    if (original.hdmCrn && original.hdmRseq) {
-      await hdm.lookupReturnableReceipt(original.hdmCrn, String(original.hdmRseq)).catch(() => undefined);
-    }
-    const fiscal = await hdm.printReturn({
-      crn: original.hdmCrn || settings.hdmCrn,
-      returnTicketId: original.hdmRseq || 1,
-      cashAmountForReturn: preview.split.cashAmountForReturn,
-      cardAmountForReturn: preview.split.cardAmountForReturn,
-      returnItemList: preview.returnItems.map((i) => ({ rpid: i.rpid, quantity: i.quantity })),
-    });
-    await hdm.logout().catch(() => undefined);
-    return db.commitReturn({
-      ...input,
-      fiscal,
-      useExtPOS: settings.useExtPOS,
-    });
+    return executeFiscalReturn({ db, input, hdm: runtime.getHdm() });
   });
 
   ipcMain.handle("shift:get", async () => {
@@ -437,25 +448,15 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     return runtime.testHdm(target);
   });
 
-  ipcMain.handle("spy:start", async () => {
-    requirePerm("shift_admin");
-    return runtime.spyStart();
+  // тест печатает настоящий чек, поэтому он только у владельца
+  ipcMain.handle("hdm:testReceipt", async () => {
+    requireOwner();
+    return printTestReceipt(db, runtime.getHdm());
   });
-  ipcMain.handle("spy:stop", async () => {
-    requirePerm("shift_admin");
-    runtime.spyStop();
-  });
-  ipcMain.handle("hdm:diagSimpleCash", async () => {
-    requirePerm("shift_admin");
-    return runtime.diagSimpleCash();
-  });
-  ipcMain.handle("hdm:diagCashMatrix", async () => {
-    requirePerm("shift_admin");
-    return runtime.diagCashMatrix();
-  });
-  ipcMain.handle("spy:state", async () => {
-    requirePerm("shift_admin");
-    return runtime.spyState();
+
+  ipcMain.handle("hdm:testReceiptReturn", async (_e, receipt: { rseq: number; crn: string }) => {
+    requireOwner();
+    return returnTestReceipt(db, runtime.getHdm(), receipt);
   });
 
   ipcMain.handle("network:getLocalInfo", async () => {

@@ -1,3 +1,4 @@
+import { roundMoney } from "@marketpro/shared";
 import { prismaEnabled } from "./db-mode";
 import { readDb } from "./persistence";
 import { getPrismaClient } from "./prisma-client";
@@ -22,13 +23,13 @@ export async function shiftSums(storeId: string, shiftIds: string[]): Promise<Ma
     const sum = sums.get(shiftId);
     if (!sum) return;
     const sign = type === "return" ? -1 : 1;
-    if (sign < 0) sum.returnsAmd += row.total;
+    if (sign < 0) sum.returnsAmd = roundMoney(sum.returnsAmd + row.total);
     else {
       sum.salesCount += row.count;
-      sum.salesAmd += row.total;
+      sum.salesAmd = roundMoney(sum.salesAmd + row.total);
     }
-    sum.cashAmd += sign * row.cash;
-    sum.cardAmd += sign * row.card;
+    sum.cashAmd = roundMoney(sum.cashAmd + sign * row.cash);
+    sum.cardAmd = roundMoney(sum.cardAmd + sign * row.card);
   };
   if (shiftIds.length === 0) return sums;
   if (prismaEnabled()) {
@@ -37,7 +38,7 @@ export async function shiftSums(storeId: string, shiftIds: string[]): Promise<Ma
       client.receipt.groupBy({ by: ["shiftId", "type"], where: { storeId, shiftId: { in: shiftIds } }, _count: true, _sum: { totalAmd: true, cashAmd: true, cardAmd: true } }),
       client.cashOp.groupBy({ by: ["shiftId", "isCashIn"], where: { storeId, shiftId: { in: shiftIds } }, _sum: { amountAmd: true } }),
     ]);
-    for (const r of receipts) addReceipts(r.shiftId, r.type, { count: r._count, total: r._sum.totalAmd ?? 0, cash: r._sum.cashAmd ?? 0, card: r._sum.cardAmd ?? 0 });
+    for (const r of receipts) addReceipts(r.shiftId, r.type, { count: r._count, total: Number(r._sum.totalAmd ?? 0), cash: Number(r._sum.cashAmd ?? 0), card: Number(r._sum.cardAmd ?? 0) });
     for (const op of ops) sums.get(op.shiftId)!.cashOpsAmd += (op.isCashIn ? 1 : -1) * (op._sum.amountAmd ?? 0);
     return sums;
   }

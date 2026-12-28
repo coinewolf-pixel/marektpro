@@ -1,0 +1,171 @@
+import net from "node:net";
+import { HDM_OP } from "@marketpro/hdm-protocol";
+import { roundMoney } from "@marketpro/shared";
+import { buildResponseHeader, decrypt3Des, derivePasswordKey, encrypt3Des, parseRequestHeader } from "../devices/hdm-client";
+
+const SESSION_KEY = Buffer.alloc(24, 7);
+export const FAKE_CRN = "31008940";
+
+interface FakeReceipt {
+  rseq: number;
+  type: "sale" | "return";
+  total: number;
+  cash: number;
+  card: number;
+  partial: number;
+  items: Array<{ name: string; qty: number; total: number }>;
+  returnOf?: number;
+}
+
+export interface FakeHdmOptions {
+  /** Аппарат, который отказывает наличным кодом 188 и принимает их только как частичную оплату. */
+  rejectCash?: boolean;
+  firstRseq?: number;
+}
+
+/**
+ * ՀԴՄ по руководству КГД v0.7.3: сам считает итог до сотых, проверяет длину названий, знаки после запятой
+ * и суммы оплаты, помнит свои чеки. Неверный запрос получает тот же код отказа, что и у настоящего аппарата.
+ */
+export class FakeHdm {
+  readonly receipts: FakeReceipt[] = [];
+  readonly requests: Array<{ op: number; body: Record<string, any>; code: number }> = [];
+  port = 0;
+  /** Следующий чек напечатается, а связь оборвётся до ответа. */
+  dropAfterPrint = false;
+  /** Связь оборвётся до печати. */
+  dropBeforePrint = false;
+  private server: net.Server;
+  private sockets = new Set<net.Socket>();
+
+  constructor(private readonly options: FakeHdmOptions = {}) {
+    this.server = net.createServer((socket) => this.serve(socket));
+  }
+
+  async start(): Promise<this> {
+    await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
+    this.port = (this.server.address() as net.AddressInfo).port;
+    return this;
+  }
+
+  async stop(): Promise<void> {
+    for (const socket of this.sockets) socket.destroy();
+    await new Promise<void>((resolve) => this.server.close(() => resolve()));
+  }
+
+  get sales() {
+    return this.receipts.filter((r) => r.type === "sale");
+  }
+
+  private serve(socket: net.Socket): void {
+    this.sockets.add(socket);
+    socket.on("close", () => this.sockets.delete(socket));
+    socket.on("error", () => undefined);
+    let buf = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      if (buf.length < 12) return;
+      const { op, length } = parseRequestHeader(buf.subarray(0, 12));
+      if (buf.length < 12 + length) return;
+      const key = op === HDM_OP.LOGIN || op === HDM_OP.LIST ? derivePasswordKey("hdm-pass") : SESSION_KEY;
+      const body = length ? (JSON.parse(decrypt3Des(buf.subarray(12, 12 + length), key).toString("utf8")) as Record<string, any>) : {};
+      buf = buf.subarray(12 + length);
+      if (this.dropBeforePrint && (op === HDM_OP.SALE_RECEIPT || op === HDM_OP.RETURN_RECEIPT)) {
+        this.dropBeforePrint = false;
+        socket.destroy();
+        return;
+      }
+      const answer = this.answer(op, body);
+      this.requests.push({ op, body, code: typeof answer === "number" ? answer : 200 });
+      if (this.dropAfterPrint && typeof answer !== "number" && (op === HDM_OP.SALE_RECEIPT || op === HDM_OP.RETURN_RECEIPT)) {
+        this.dropAfterPrint = false;
+        socket.destroy();
+        return;
+      }
+      if (typeof answer === "number") {
+        socket.write(buildResponseHeader(answer, 0));
+        return;
+      }
+      const encrypted = encrypt3Des(Buffer.from(JSON.stringify(answer), "utf8"), key);
+      socket.write(Buffer.concat([buildResponseHeader(200, encrypted.length), encrypted]));
+    });
+  }
+
+  private answer(op: number, body: Record<string, any>): Record<string, unknown> | number {
+    if (op === HDM_OP.LOGIN) return { key: SESSION_KEY.toString("base64") };
+    if (op === HDM_OP.SALE_RECEIPT) return this.sale(body);
+    if (op === HDM_OP.RETURN_RECEIPT) return this.giveBack(body);
+    if (op === HDM_OP.LOOKUP_RETURN) {
+      const found = this.receipts.find((r) => r.rseq === Number(body.receiptId));
+      if (!found || body.crn !== FAKE_CRN) return 174;
+      return { rseq: found.rseq, ta: String(found.total), cash: String(found.cash), card: String(found.card), ppa: String(found.partial), saleType: found.type === "return" ? "2" : "0", ref: String(found.returnOf ?? 0) };
+    }
+    return {};
+  }
+
+  private sale(body: Record<string, any>): Record<string, unknown> | number {
+    const cents = (n: number, digits: number) => Math.abs(n * 10 ** digits - Math.round(n * 10 ** digits)) < 1e-6;
+    let total = 0;
+    const items: FakeReceipt["items"] = [];
+    for (const item of body.items) {
+      if (!item.productName || item.productName.length > 50) return 162;
+      if (!item.productCode || item.productCode.length > 50) return 161;
+      if (!cents(item.qty, 3)) return 159;
+      if (!cents(item.price, 2)) return 171;
+      const exact = item.qty * item.price;
+      let line = roundMoney(exact);
+      if (item.discount !== undefined) {
+        if (!(item.discount > 0) || !cents(item.discount, 2)) return 160;
+        if (item.discountType === 1) line = roundMoney(exact - (exact * item.discount) / 100);
+        else if (item.discountType === 2) line = roundMoney((item.price - item.discount) * item.qty);
+        else if (item.discountType === 4) line = roundMoney(exact - item.discount);
+        else return 173;
+      }
+      total = roundMoney(total + line);
+      items.push({ name: item.productName, qty: item.qty, total: line });
+    }
+    const { paidAmount: cash, paidAmountCard: card = 0, partialAmount: partial = 0 } = body;
+    if (this.options.rejectCash && cash > 0) return 188;
+    if (![cash, card, partial].every((n) => cents(n, 2))) return 189;
+    if (card > total) return 167;
+    if (roundMoney(cash + card + partial) < total) return 152;
+    if (card === total && cash > 0) return 168;
+    const receipt: FakeReceipt = { rseq: this.next(), type: "sale", total, cash: roundMoney(total - card - partial), card, partial, items };
+    this.receipts.push(receipt);
+    return { rseq: receipt.rseq, crn: FAKE_CRN, fiscal: String(90000000 + receipt.rseq), total, change: roundMoney(cash + card + partial - total) };
+  }
+
+  private giveBack(body: Record<string, any>): Record<string, unknown> | number {
+    const sale = this.receipts.find((r) => r.rseq === Number(body.returnTicketId));
+    if (!sale || body.crn !== FAKE_CRN) return 174;
+    if (sale.type === "return") return 182;
+    const before = this.receipts.filter((r) => r.returnOf === sale.rseq);
+    const whole = !body.returnItemList;
+    if (whole && before.length > 0) return 158;
+    if (sale.partial > 0 && !whole) return 179;
+    let total = sale.total;
+    let { cash, card } = sale;
+    if (!whole) {
+      total = 0;
+      for (const row of body.returnItemList) {
+        const item = sale.items[row.rpid];
+        if (!item || row.quantity > item.qty) return 181;
+        total = roundMoney(total + (item.total * row.quantity) / item.qty);
+      }
+      cash = body.cashAmountForReturn;
+      card = body.cardAmountForReturn;
+      const back = (key: "cash" | "card") => before.reduce((sum, r) => sum + r[key], 0);
+      if (cash > roundMoney(sale.cash - back("cash")) || card > roundMoney(sale.card - back("card"))) return 180;
+      // последняя часть забирает накопленные сотые
+      if (Math.abs(cash + card - total) > 0.011 * body.returnItemList.length + 1e-9) return 178;
+      total = roundMoney(cash + card);
+    }
+    const receipt: FakeReceipt = { rseq: this.next(), type: "return", total, cash, card, partial: 0, items: [], returnOf: sale.rseq };
+    this.receipts.push(receipt);
+    return { rseq: receipt.rseq, crn: FAKE_CRN, fiscal: String(90000000 + receipt.rseq), total, change: 0 };
+  }
+
+  private next(): number {
+    return (this.receipts.at(-1)?.rseq ?? (this.options.firstRseq ?? 100)) + 1;
+  }
+}

@@ -111,7 +111,8 @@ export default function ShiftsPage() {
   );
 }
 
-/** Недостача красным, излишек жёлтым, ноль обычным текстом. */
+/** Недостача красным, излишек жёлтым. Доли драма наличными не сдать, поэтому они не недостача. */
 function Difference({ value, text }: { value: number; text: string }) {
-  return value === 0 ? <>{text}</> : <span className={value < 0 ? "tag bad" : "tag warn"}>{value > 0 ? "+" : ""}{text}</span>;
+  if (Math.abs(value) < 1) return <>0</>;
+  return <span className={value < 0 ? "tag bad" : "tag warn"}>{value > 0 ? "+" : ""}{text}</span>;
 }

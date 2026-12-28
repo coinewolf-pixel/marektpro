@@ -95,6 +95,12 @@ Every fiscal receipt (except prepayment receipts) MUST list each item individual
   - `true` — Card payment was already approved on an external bank POS terminal.
 - Never include `discount` / `discountType` when discount is `0`.
 - `partnerTin`: 8-digit buyer TIN string or `null`.
+- **Exact money (§4.5.4):** amounts have at most 2 decimals, quantities 3, every result rounds half up to 0.01. The device computes the total itself and refuses a payment that differs (152, 167, 168), so the till, the site and the receipt all use `lineMoney()` / `sumMoney()` from `@marketpro/shared`. Never round a weighed or discounted line to whole drams.
+- `discountType`: `1` = percent, `2` = amount per unit, `4` = amount for the whole line. `fiscalDiscount()` sends `4` when a percent could round differently on the device.
+- `productName`, `productCode`, `unit`: at most 50 characters (161, 162, 163). `buildSalePayload()` shortens them; the till's own records keep the full name.
+
+### When the device does not answer
+A lost connection after Op 4 or Op 6 does not mean the receipt was not printed. The till writes `fiscal_pending` before printing and removes it in the same transaction that stores the receipt. On silence it reads the next receipt number with Op 10: found with the same total → recorded; the last known receipt is readable and the next is not → not printed (cash only); otherwise the cashier answers from the paper.
 
 ---
 
@@ -118,4 +124,4 @@ Every fiscal receipt (except prepayment receipts) MUST list each item individual
 - For mixed-payment receipts (`original.cash > 0` and `original.card > 0`), compute `cashAmountForReturn` and `cardAmountForReturn` using `calculateRefundSplit()` in `@marketpro/hdm-protocol`.
 - Cash refunded must NEVER exceed `original.cash - alreadyReturnedCash`.
 - Card refunded must NEVER exceed `original.card - alreadyReturnedCard`.
-- `returnItemList` is sent only for partial item-level returns of an itemized receipt.
+- `returnItemList` and the amounts are sent only for a partial return. A whole receipt is returned by its number (`whole: true`); this is also the only way to return a receipt paid with `partialAmount` (error 179).

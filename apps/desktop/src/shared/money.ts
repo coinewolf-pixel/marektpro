@@ -1,20 +1,15 @@
-export function roundAmd(amount: number): number {
-  return Math.round(amount);
-}
+import { lineMoney, roundMoney, sumMoney } from "@marketpro/shared";
 
-export function lineGrossAmd(qty: number, unitPriceAmd: number): number {
-  return roundAmd(qty * unitPriceAmd);
-}
+export { roundMoney };
 
 export function lineDiscountAmd(qty: number, unitPriceAmd: number, discountPct: number): number {
-  if (!discountPct || discountPct <= 0) return 0;
-  return roundAmd((lineGrossAmd(qty, unitPriceAmd) * discountPct) / 100);
+  return lineMoney(qty, unitPriceAmd, discountPct).discountAmd;
 }
 
 export function lineTotalAmd(qty: number, unitPriceAmd: number, discountPct: number): number {
-  return Math.max(0, lineGrossAmd(qty, unitPriceAmd) - lineDiscountAmd(qty, unitPriceAmd, discountPct));
+  return lineMoney(qty, unitPriceAmd, discountPct).totalAmd;
 }
 
 export function cartTotalAmd(lines: Array<{ lineTotalAmd: number }>): number {
-  return lines.reduce((sum, line) => sum + line.lineTotalAmd, 0);
+  return sumMoney(lines.map((line) => line.lineTotalAmd));
 }

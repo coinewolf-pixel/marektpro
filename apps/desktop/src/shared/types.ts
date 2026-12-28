@@ -227,6 +227,27 @@ export interface CheckoutResult {
   };
 }
 
+export interface PendingSale {
+  items: CartLine[];
+  cashAmd: number;
+  cardAmd: number;
+  useExtPOS: boolean;
+  cashierId: string;
+  idempotencyKey?: string;
+}
+
+export type PendingReturn = ReturnInput & { useExtPOS: boolean };
+
+/** Чек отправлен на ՀԴՄ, подтверждения нет. */
+export type PendingFiscal = {
+  id: string;
+  status: "sending" | "unconfirmed";
+  totalAmd: number;
+  crn: string;
+  afterRseq: number;
+  createdAt: string;
+} & ({ kind: "sale"; payload: PendingSale } | { kind: "return"; payload: PendingReturn });
+
 export interface ReturnInput {
   originalReceiptId: string;
   items: Array<{ rpid: number; quantity: number }>;

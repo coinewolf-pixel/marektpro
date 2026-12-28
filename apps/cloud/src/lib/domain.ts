@@ -1,11 +1,11 @@
-import { randomInt } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import {
   buildReturnPayload,
   buildSalePayload,
   calculateRefundSplit,
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
-import { CLOUD_FEATURE_STOCK, defaultStoreIndustries, matchProductByBarcode, normalizeIndustries, roundQty, suggestQuickTile, type OutboxEvent, type Role } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, defaultStoreIndustries, fiscalDiscount, lineMoney, matchProductByBarcode, normalizeIndustries, roundMoney, roundQty, sumMoney, suggestQuickTile, type OutboxEvent, type Role } from "@marketpro/shared";
 import { addDays, evaluateSubscription, shownInvoice } from "./billing";
 import { DomainError } from "./domain-error";
 import { assertStoreActive } from "./store-status";
@@ -781,7 +781,7 @@ function expectedCash(db: Awaited<ReturnType<typeof readDb>>, shift: Shift): num
   const ops = db.cashOps.filter((c) => c.shiftId === shift.id);
   const cashIn = ops.filter((c) => c.isCashIn).reduce((s, c) => s + c.amountAmd, 0);
   const cashOut = ops.filter((c) => !c.isCashIn).reduce((s, c) => s + c.amountAmd, 0);
-  return shift.openingCashAmd + cashSales - cashReturns + cashIn - cashOut;
+  return roundMoney(shift.openingCashAmd + cashSales - cashReturns + cashIn - cashOut);
 }
 
 export const SHIFTS_SHOWN = 200;
@@ -800,7 +800,7 @@ export async function listShifts(storeId: string, branchId?: string | null, term
   const sums = await shiftSums(storeId, shifts.map((s) => s.id));
   return shifts.map((s) => {
     const { cashOpsAmd, ...sum } = sums.get(s.id)!;
-    return { ...s, expectedCashAmd: s.expectedCashAmd ?? s.openingCashAmd + sum.cashAmd + cashOpsAmd, ...sum };
+    return { ...s, expectedCashAmd: s.expectedCashAmd ?? roundMoney(s.openingCashAmd + sum.cashAmd + cashOpsAmd), ...sum };
   });
 }
 
@@ -814,12 +814,6 @@ export async function listReceipts(storeId: string, branchId?: string | null, te
 
 export async function getReceipt(storeId: string, id: string) {
   return (await readDb({ store: storeId, sales: { receipts: [id] } })).receipts.find((r) => r.id === id);
-}
-
-function lineTotal(price: number, qty: number, discountPct: number): number {
-  const gross = price * qty;
-  const discount = Math.round((gross * discountPct) / 100);
-  return Math.max(0, Math.round(gross - discount));
 }
 
 export async function previewSale(
@@ -836,7 +830,8 @@ export async function previewSale(
     const raw = db.products.find((p) => p.id === line.productId && p.storeId === storeId);
     if (!raw) throw new DomainError("product_missing");
     const product = overlayProduct(db, raw, target);
-    const discountAmd = Math.round((product.salePriceAmd * line.qty * line.discountPct) / 100);
+    const { discountAmd, totalAmd: lineTotalAmd } = lineMoney(line.qty, product.salePriceAmd, line.discountPct);
+    const discount = fiscalDiscount(line.qty, product.salePriceAmd, line.discountPct);
     return {
       dep: product.dep,
       qty: line.qty,
@@ -845,15 +840,15 @@ export async function previewSale(
       productName: product.nameHy,
       adgCode: product.adgCode,
       unit: product.unit,
-      discount: line.discountPct > 0 ? line.discountPct : undefined,
-      discountType: line.discountPct > 0 ? (1 as const) : undefined,
+      discount: discount?.discount,
+      discountType: discount?.discountType,
       product,
       discountAmd,
-      lineTotalAmd: lineTotal(product.salePriceAmd, line.qty, line.discountPct),
+      lineTotalAmd,
       rpid: idx,
     };
   });
-  const total = items.reduce((s, i) => s + i.lineTotalAmd, 0);
+  const total = sumMoney(items.map((i) => i.lineTotalAmd));
   try {
     const cmd = buildSalePayload({
       seq: 1,
@@ -901,11 +896,9 @@ export async function completeSale(
   let cashAmd = input.cashAmd;
   const cardAmd = input.cardAmd;
   const idramAmd = input.idramAmd;
-  const paid = cashAmd + cardAmd + idramAmd;
+  const paid = sumMoney([cashAmd, cardAmd, idramAmd]);
   if (paid < preview.total) throw new DomainError("insufficient_payment");
-  if (cashAmd + cardAmd + idramAmd > preview.total) {
-    cashAmd = Math.max(0, preview.total - cardAmd - idramAmd);
-  }
+  if (paid > preview.total) cashAmd = Math.max(0, roundMoney(preview.total - cardAmd - idramAmd));
 
   const key = input.idempotencyKey ?? newId();
   const scope: DbScope = { store: storeId, products: { ids: input.lines.map((line) => line.productId) }, sales: { receiptKeys: [key], openShifts: true } };
@@ -1018,10 +1011,10 @@ export async function dashboard(storeId: string, branchId?: string | null, termi
       (filter === "all" || r.branchId === filter) &&
       matchesTill(r.terminalId, terminalId)
   );
-  const sales = receipts.reduce((s, r) => s + r.totalAmd, 0);
-  const cash = receipts.reduce((s, r) => s + r.cashAmd, 0);
-  const card = receipts.reduce((s, r) => s + r.cardAmd, 0);
-  const idram = receipts.reduce((s, r) => s + r.idramAmd, 0);
+  const sales = sumMoney(receipts.map((r) => r.totalAmd));
+  const cash = sumMoney(receipts.map((r) => r.cashAmd));
+  const card = sumMoney(receipts.map((r) => r.cardAmd));
+  const idram = sumMoney(receipts.map((r) => r.idramAmd));
   const shift =
     db.shifts.find(
       (s) =>
@@ -1497,6 +1490,38 @@ export async function listInvoices(organizationId: string) {
   return (await readDb({ organization: organizationId })).invoices.filter((i) => i.organizationId === organizationId).map((i) => shownInvoice(i));
 }
 
+/** Номер смены, которую кабинет завёл сам: её открытие до него не дошло. Свой у каждого магазина. */
+function lostShiftId(storeId: string, shiftId: string): string {
+  const hex = createHash("sha256").update(`${storeId}:${shiftId}`).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+function shiftOf(db: Awaited<ReturnType<typeof readDb>>, storeId: string, shiftId: unknown): Shift | undefined {
+  const id = String(shiftId ?? "");
+  return db.shifts.find((s) => s.storeId === storeId && (s.id === id || s.id === lostShiftId(storeId, id)));
+}
+
+/** Чек напечатан, и потерять его нельзя, даже если событие об открытии смены до кабинета не дошло. */
+function shiftForReceipt(db: Awaited<ReturnType<typeof readDb>>, storeId: string, p: Record<string, unknown>, at: string, branchId: string, terminalId: string): Shift {
+  const known = shiftOf(db, storeId, p.shiftId);
+  if (known) return known;
+  const shift: Shift = {
+    id: lostShiftId(storeId, String(p.shiftId ?? "")),
+    storeId,
+    branchId,
+    terminalId,
+    cashierId: String(p.cashierId ?? ""),
+    openedAt: at,
+    closedAt: null,
+    openingCashAmd: 0,
+    closingCashAmd: null,
+    expectedCashAmd: null,
+    zReportFiscal: null,
+  };
+  db.shifts.push(shift);
+  return shift;
+}
+
 /** Что нужно прочитать, чтобы применить события кассы: только товары, чеки и смены, которые в них названы. */
 function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
   const ids = new Set<string>();
@@ -1523,7 +1548,7 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
     }
     add(receipts, p.receiptId);
     add(receipts, p.originalReceiptId);
-    add(event.eventType === "SHIFT_CLOSED" ? closing : shifts, p.shiftId);
+    if (typeof p.shiftId === "string" && p.shiftId) for (const id of [p.shiftId, lostShiftId(storeId, p.shiftId)]) add(event.eventType === "SHIFT_CLOSED" ? closing : shifts, id);
     add(cashOps, p.cashOpId);
     if (event.eventType === "SHIFT_OPENED") opens = true;
     if (event.eventType === "STOCK_SNAPSHOT") snapshot = true;
@@ -1647,7 +1672,7 @@ function applyOperationalSyncEvent(
       return;
     }
     case "SHIFT_CLOSED": {
-      const shift = db.shifts.find((s) => s.id === String(p.shiftId ?? "") && s.storeId === storeId);
+      const shift = shiftOf(db, storeId, p.shiftId);
       if (!shift || shift.closedAt) return;
       shift.expectedCashAmd = expectedCash(db, shift);
       shift.closedAt = String(p.closedAt ?? at);
@@ -1657,8 +1682,8 @@ function applyOperationalSyncEvent(
     }
     case "CASH_OP_RECORDED": {
       const id = String(p.cashOpId ?? "");
-      const shift = db.shifts.find((s) => s.id === String(p.shiftId ?? "") && s.storeId === storeId);
-      if (!id || !shift || db.cashOps.some((c) => c.id === id)) return;
+      if (!id || db.cashOps.some((c) => c.id === id)) return;
+      const shift = shiftForReceipt(db, storeId, p, at, branchId, terminalId);
       db.cashOps.push({
         id,
         idempotencyKey: event.idempotencyKey,
@@ -1675,8 +1700,8 @@ function applyOperationalSyncEvent(
     }
     case "SALE_COMPLETED": {
       const receiptId = String(p.receiptId ?? "");
-      const shift = db.shifts.find((s) => s.id === String(p.shiftId ?? "") && s.storeId === storeId);
-      if (!receiptId || !shift || db.receipts.some((r) => r.id === receiptId)) return;
+      if (!receiptId || db.receipts.some((r) => r.id === receiptId)) return;
+      const shift = shiftForReceipt(db, storeId, p, at, branchId, terminalId);
       const fiscal = (p.fiscal ?? {}) as Record<string, unknown>;
       const rawItems = Array.isArray(p.items) ? (p.items as Array<Record<string, unknown>>) : [];
       const items: ReceiptItem[] = rawItems.map((raw, idx) => {
@@ -1699,7 +1724,7 @@ function applyOperationalSyncEvent(
           dep: num(raw.dep, product?.dep ?? 1),
           unit: String(raw.unit ?? product?.unit ?? ""),
           qty,
-          unitPriceAmd: raw.unitPriceAmd === undefined ? (qty > 0 ? Math.round(lineTotal / qty) : 0) : num(raw.unitPriceAmd),
+          unitPriceAmd: raw.unitPriceAmd === undefined ? (qty > 0 ? Math.round(lineTotal / qty) : 0) : Math.round(num(raw.unitPriceAmd)),
           discountAmd: num(raw.discountAmd),
           lineTotalAmd: lineTotal,
         };
@@ -1728,51 +1753,56 @@ function applyOperationalSyncEvent(
     }
     case "RETURN_COMPLETED": {
       const receiptId = String(p.receiptId ?? "");
+      if (!receiptId || db.receipts.some((r) => r.id === receiptId)) return;
+      // продажа могла быть до подключения к кабинету: возврат всё равно меняет склад и деньги
       const original = db.receipts.find((r) => r.id === String(p.originalReceiptId ?? "") && r.storeId === storeId && r.type === "sale");
-      if (!receiptId || !original || db.receipts.some((r) => r.id === receiptId)) return;
+      const shift = shiftForReceipt(db, storeId, p, at, original?.branchId ?? branchId, original?.terminalId ?? terminalId);
+      const target = original?.branchId ?? shift.branchId;
       const fiscal = (p.fiscal ?? {}) as Record<string, unknown>;
       const split = (p.split ?? {}) as Record<string, unknown>;
       const rawItems = Array.isArray(p.items) ? (p.items as Array<Record<string, unknown>>) : [];
       const items: ReceiptItem[] = [];
       for (const raw of rawItems) {
-        const line = original.items.find((i) => i.rpid === num(raw.rpid, -1));
-        if (!line) continue;
+        const line = original?.items.find((i) => i.rpid === num(raw.rpid, -1));
+        const productId = line?.productId ?? String(raw.productId ?? "");
+        const product = db.products.find((x) => x.id === productId && x.storeId === storeId);
+        if (!line && !product) continue;
         const qty = num(raw.quantity);
-        const product = db.products.find((x) => x.id === line.productId && x.storeId === storeId);
         if (product) {
-          stockRow(db, original.branchId, product.id).stockQty += qty;
+          stockRow(db, target, product.id).stockQty += qty;
           product.updatedAt = nowIso();
           syncCatalogStockMirror(db, product);
         }
+        const refund = num(raw.lineRefundAmd);
         items.push({
           id: newId(),
           receiptId,
-          rpid: line.rpid,
-          productId: line.productId,
-          productName: line.productName,
-          adgCode: line.adgCode,
-          dep: line.dep,
-          unit: line.unit,
+          rpid: num(raw.rpid),
+          productId,
+          productName: line?.productName ?? product?.nameHy ?? "",
+          adgCode: line?.adgCode ?? product?.adgCode ?? "",
+          dep: line?.dep ?? product?.dep ?? 1,
+          unit: line?.unit ?? product?.unit ?? "",
           qty,
-          unitPriceAmd: line.unitPriceAmd,
-          discountAmd: line.qty > 0 ? Math.round(line.discountAmd * (qty / line.qty)) : 0,
-          lineTotalAmd: num(raw.lineRefundAmd),
+          unitPriceAmd: line?.unitPriceAmd ?? (qty > 0 ? Math.round(refund / qty) : 0),
+          discountAmd: line && line.qty > 0 ? roundMoney(line.discountAmd * (qty / line.qty)) : 0,
+          lineTotalAmd: refund,
         });
       }
       db.receipts.push({
         id: receiptId,
         idempotencyKey: event.idempotencyKey,
         storeId,
-        branchId: original.branchId,
-        terminalId: original.terminalId,
-        shiftId: String(p.shiftId ?? original.shiftId),
+        branchId: target,
+        terminalId: original?.terminalId ?? shift.terminalId,
+        shiftId: shift.id,
         type: "return",
-        originalReceiptId: original.id,
+        originalReceiptId: original?.id ?? null,
         totalAmd: num(p.refundAmount),
         cashAmd: num(split.cashAmountForReturn),
         cardAmd: num(split.cardAmountForReturn),
         idramAmd: 0,
-        useExtPOS: original.useExtPOS,
+        useExtPOS: original?.useExtPOS ?? false,
         hdmCrn: fiscal.crn == null ? null : String(fiscal.crn),
         hdmRseq: fiscal.rseq == null ? null : num(fiscal.rseq),
         hdmFiscal: fiscal.fiscal == null ? null : String(fiscal.fiscal),

@@ -1,3 +1,5 @@
+import { roundMoney } from "@marketpro/shared";
+
 export type RefundMethodPreference = "proportional" | "cash" | "card";
 
 export interface OriginalSalePayments {
@@ -21,11 +23,6 @@ export class RefundValidationError extends Error {
     super(message);
     this.name = "RefundValidationError";
   }
-}
-
-/** Round to integer AMD (Armenian Dram has no fractional subunit in retail cash/card). */
-export function roundAmd(amount: number): number {
-  return Math.round(amount);
 }
 
 /**
@@ -56,16 +53,16 @@ export function calculateRefundSplit(
     throw new RefundValidationError("Already refunded amounts must be >= 0");
   }
 
-  const remainingCash = roundAmd(sale.cashPaid - refundedCash);
-  const remainingCard = roundAmd(sale.cardPaid - refundedCard);
+  const remainingCash = roundMoney(sale.cashPaid - refundedCash);
+  const remainingCard = roundMoney(sale.cardPaid - refundedCard);
   if (remainingCash < 0 || remainingCard < 0) {
     throw new RefundValidationError("Already refunded amount exceeds original payment");
   }
 
-  const target = roundAmd(refundAmount);
-  const remainingTotal = remainingCash + remainingCard;
+  const target = roundMoney(refundAmount);
+  const remainingTotal = roundMoney(remainingCash + remainingCard);
   if (target <= 0) {
-    throw new RefundValidationError("Rounded refund amount must be > 0 AMD");
+    throw new RefundValidationError("Rounded refund amount must be > 0");
   }
   if (target > remainingTotal) {
     throw new RefundValidationError(
@@ -85,20 +82,21 @@ export function calculateRefundSplit(
 
   if (preferredMethod === "cash") {
     const cash = Math.min(remainingCash, target);
-    return { cashAmountForReturn: cash, cardAmountForReturn: target - cash };
+    return { cashAmountForReturn: cash, cardAmountForReturn: roundMoney(target - cash) };
   }
 
   if (preferredMethod === "card") {
     const card = Math.min(remainingCard, target);
-    return { cashAmountForReturn: target - card, cardAmountForReturn: card };
+    return { cashAmountForReturn: roundMoney(target - card), cardAmountForReturn: card };
   }
 
   // Proportional split with clamping so neither channel exceeds its remaining cap
-  const rawCash = roundAmd((target * remainingCash) / remainingTotal);
-  const minCash = Math.max(0, target - remainingCard);
+  // наличные отдают из ящика целыми драмами, сотые остаются на карте
+  const rawCash = Math.round((target * remainingCash) / remainingTotal);
+  const minCash = Math.max(0, roundMoney(target - remainingCard));
   const maxCash = Math.min(remainingCash, target);
   const cash = Math.min(maxCash, Math.max(minCash, rawCash));
-  const card = target - cash;
+  const card = roundMoney(target - cash);
 
   return { cashAmountForReturn: cash, cardAmountForReturn: card };
 }

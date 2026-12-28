@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit, isValidClassifierCode } from "@marketpro/hdm-protocol";
-import { MAX_RECEIVE_QTY, generateIdempotencyKey, isRole, rankClassifiers, roundQty, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role } from "@marketpro/shared";
-import { lineDiscountAmd, lineTotalAmd, roundAmd } from "../shared/money.js";
+import { MAX_RECEIVE_QTY, generateIdempotencyKey, isRole, rankClassifiers, roundQty, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role } from "@marketpro/shared";
+import { lineDiscountAmd, lineTotalAmd, roundMoney } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
   BootstrapStaff,
@@ -12,6 +12,9 @@ import type {
   DesktopSettings,
   MasterCatalogHit,
   HeldQueueRecord,
+  PendingFiscal,
+  PendingReturn,
+  PendingSale,
   ProductRecord,
   ReceiptRecord,
   ReturnInput,
@@ -117,6 +120,8 @@ export class MarketProDb {
     this.migrateSchema();
     this.seedIfNeeded();
     this.queueStockSnapshot();
+    // программу закрыли во время печати: вышел ли чек, ещё предстоит узнать
+    this.sqlite.prepare("UPDATE fiscal_pending SET status = 'unconfirmed' WHERE status = 'sending'").run();
   }
 
   close(): void {
@@ -696,16 +701,16 @@ export class MarketProDb {
     const opening = (this.sqlite.prepare("SELECT opening_cash_amd AS cash FROM shifts WHERE id = ?").get(shiftId) as { cash: number } | undefined)?.cash ?? 0;
     return {
       salesCount: sales.count,
-      salesAmd: sales.total,
-      cashSalesAmd: sales.cash,
-      cardSalesAmd: sales.card,
+      salesAmd: roundMoney(sales.total),
+      cashSalesAmd: roundMoney(sales.cash),
+      cardSalesAmd: roundMoney(sales.card),
       returnsCount: returns.count,
-      returnsAmd: returns.total,
-      cashReturnsAmd: returns.cash,
-      cardReturnsAmd: returns.card,
-      cashInAmd: ops.cashIn,
-      cashOutAmd: ops.cashOut,
-      expectedCashAmd: opening + sales.cash - returns.cash + ops.cashIn - ops.cashOut,
+      returnsAmd: roundMoney(returns.total),
+      cashReturnsAmd: roundMoney(returns.cash),
+      cardReturnsAmd: roundMoney(returns.card),
+      cashInAmd: roundMoney(ops.cashIn),
+      cashOutAmd: roundMoney(ops.cashOut),
+      expectedCashAmd: roundMoney(opening + sales.cash - returns.cash + ops.cashIn - ops.cashOut),
     };
   }
 
@@ -748,8 +753,11 @@ export class MarketProDb {
     fiscal: { rseq: number; crn: string; fiscal: string };
     /** Ключ задания от кассы в браузере: одна продажа печатается один раз. */
     idempotencyKey?: string;
+    /** Чек уже напечатан: пишем его, даже если смену или товар успели закрыть. */
+    pendingId?: string;
+    createdAt?: string;
   }): ReceiptRecord {
-    const shift = this.getOpenShift();
+    const shift = this.getOpenShift() ?? (input.pendingId ? this.lastShift() : null);
     if (!shift) throw new Error("No open shift");
     if (input.items.length === 0) throw new Error("Cart is empty");
     if (
@@ -763,17 +771,17 @@ export class MarketProDb {
 
     const receiptId = generateIdempotencyKey();
     const idempotencyKey = input.idempotencyKey ?? generateIdempotencyKey();
-    const createdAt = nowIso();
+    const createdAt = input.createdAt ?? nowIso();
     const normalized = input.items.map((item, idx) => {
-      const product = this.getProduct(item.productId);
-      if (!product) throw new Error(`Unknown product ${item.productId}`);
+      // в журнал идёт то, что напечатано на чеке, даже если карточку товара за это время изменили или удалили
+      const product = { id: item.productId, nameHy: item.nameHy, adgCode: item.adgCode, dep: item.dep, unit: item.unit };
       if (!product.adgCode) throw new Error("Missing ԱՏԳ ԱԱ");
       const discountAmd = lineDiscountAmd(item.qty, item.unitPriceAmd, item.discountPct);
       const total = lineTotalAmd(item.qty, item.unitPriceAmd, item.discountPct);
       return { item, product, rpid: idx, discountAmd, total };
     });
-    const totalAmd = normalized.reduce((sum, row) => sum + row.total, 0);
-    if (roundAmd(input.cashAmd + input.cardAmd) < totalAmd) {
+    const totalAmd = sumMoney(normalized.map((row) => row.total));
+    if (roundMoney(input.cashAmd + input.cardAmd) < totalAmd) {
       throw new Error("Payment is less than total");
     }
 
@@ -843,9 +851,72 @@ export class MarketProDb {
         fiscal: input.fiscal,
         createdAt,
       });
+      this.setMeta("lastRseq", `${input.fiscal.crn}:${input.fiscal.rseq}`);
+      if (input.pendingId) this.endFiscal(input.pendingId);
     });
     tx();
     return this.getReceipt(receiptId)!;
+  }
+
+  private lastShift(): ShiftRecord | null {
+    const row = this.sqlite.prepare("SELECT * FROM shifts ORDER BY opened_at DESC LIMIT 1").get() as Record<string, unknown> | undefined;
+    return row ? this.mapShift(row) : null;
+  }
+
+  /** Последний чек, номер которого касса знает точно: от него ищем чек, про который ՀԴՄ не успел ответить. */
+  lastFiscal(): { crn: string; rseq: number } | null {
+    const [crn = "", rseq = ""] = this.getMeta("lastRseq").split(":");
+    if (crn && Number(rseq) > 0) return { crn, rseq: Number(rseq) };
+    const row = this.sqlite
+      .prepare("SELECT hdm_crn AS crn, hdm_rseq AS rseq FROM receipts WHERE hdm_rseq > 0 AND hdm_crn <> '' ORDER BY created_at DESC, rowid DESC LIMIT 1")
+      .get() as { crn: string; rseq: number } | undefined;
+    return row ?? null;
+  }
+
+  rseqTaken(crn: string, rseq: number): boolean {
+    return Boolean(this.sqlite.prepare("SELECT 1 FROM receipts WHERE hdm_crn = ? AND hdm_rseq = ? LIMIT 1").get(crn, rseq));
+  }
+
+  beginFiscal(job: { kind: "sale"; payload: PendingSale } | { kind: "return"; payload: PendingReturn }, totalAmd: number): PendingFiscal {
+    const last = this.lastFiscal();
+    const row: PendingFiscal = {
+      ...job,
+      id: generateIdempotencyKey(),
+      status: "sending",
+      totalAmd,
+      crn: last?.crn ?? "",
+      afterRseq: last?.rseq ?? 0,
+      createdAt: nowIso(),
+    };
+    this.sqlite
+      .prepare("INSERT INTO fiscal_pending (id, kind, status, total_amd, crn, after_rseq, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(row.id, row.kind, row.status, row.totalAmd, row.crn, row.afterRseq, JSON.stringify(row.payload), row.createdAt);
+    return row;
+  }
+
+  markUnconfirmed(id: string): void {
+    this.sqlite.prepare("UPDATE fiscal_pending SET status = 'unconfirmed' WHERE id = ?").run(id);
+  }
+
+  endFiscal(id: string): void {
+    this.sqlite.prepare("DELETE FROM fiscal_pending WHERE id = ?").run(id);
+  }
+
+  /** Чеки, про которые касса не знает, вышли ли они. `all` добавляет те, что печатаются прямо сейчас. */
+  listPendingFiscal(all = false): PendingFiscal[] {
+    const rows = this.sqlite
+      .prepare(`SELECT * FROM fiscal_pending ${all ? "" : "WHERE status = 'unconfirmed'"} ORDER BY created_at`)
+      .all() as Array<{ id: string; kind: PendingFiscal["kind"]; status: PendingFiscal["status"]; total_amd: number; crn: string; after_rseq: number; payload_json: string; created_at: string }>;
+    return rows.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      status: r.status,
+      totalAmd: r.total_amd,
+      crn: r.crn,
+      afterRseq: r.after_rseq,
+      payload: JSON.parse(r.payload_json),
+      createdAt: r.created_at,
+    }) as PendingFiscal);
   }
 
   receiptByIdempotencyKey(key: string): ReceiptRecord | null {
@@ -866,9 +937,12 @@ export class MarketProDb {
       if (req.quantity <= 0 || req.quantity - (line.qty - alreadyQty) > 1e-9) {
         throw new Error("Return quantity exceeds remaining");
       }
-      const ratio = req.quantity / line.qty;
-      const lineRefundAmd = roundAmd(line.lineTotalAmd * ratio);
-      refundAmount += lineRefundAmd;
+      // последняя часть строки забирает остаток, иначе сотые терялись бы на округлении
+      const rest = Math.abs(req.quantity - (line.qty - alreadyQty)) < 1e-9;
+      const lineRefundAmd = rest
+        ? roundMoney(line.lineTotalAmd - (already.amdByRpid[req.rpid] ?? 0))
+        : roundMoney((line.lineTotalAmd * req.quantity) / line.qty);
+      refundAmount = roundMoney(refundAmount + lineRefundAmd);
       returnItems.push({ rpid: req.rpid, quantity: req.quantity, lineRefundAmd, productId: line.productId });
     }
     const split = calculateRefundSplit(
@@ -881,10 +955,12 @@ export class MarketProDb {
       refundAmount,
       preferredMethod
     );
-    return { original, refundAmount, split, returnItems };
+    const whole = Object.keys(already.qtyByRpid).length === 0
+      && original.items.every((line) => returnItems.some((item) => item.rpid === line.rpid && Math.abs(item.quantity - line.qty) < 1e-9));
+    return { original, refundAmount, split, returnItems, whole };
   }
 
-  commitReturn(input: ReturnInput & { fiscal: { rseq: number; crn: string; fiscal: string }; useExtPOS: boolean }): ReceiptRecord {
+  commitReturn(input: ReturnInput & { fiscal: { rseq: number; crn: string; fiscal: string }; useExtPOS: boolean; pendingId?: string; createdAt?: string }): ReceiptRecord {
     if (
       !Number.isInteger(input.fiscal.rseq) ||
       input.fiscal.rseq <= 0 ||
@@ -894,11 +970,11 @@ export class MarketProDb {
       throw new Error("HDM_MISSING_FISCAL");
     }
     const preview = this.previewReturn(input.originalReceiptId, input.items, input.preferredMethod ?? "proportional");
-    const shift = this.getOpenShift();
+    const shift = this.getOpenShift() ?? (input.pendingId ? this.lastShift() : null);
     if (!shift) throw new Error("No open shift");
     const receiptId = generateIdempotencyKey();
     const idempotencyKey = generateIdempotencyKey();
-    const createdAt = nowIso();
+    const createdAt = input.createdAt ?? nowIso();
 
     const tx = this.sqlite.transaction(() => {
       this.sqlite
@@ -939,7 +1015,7 @@ export class MarketProDb {
           originalLine.unit,
           row.quantity,
           originalLine.unitPriceAmd,
-          roundAmd(originalLine.discountAmd * (row.quantity / originalLine.qty)),
+          roundMoney(originalLine.discountAmd * (row.quantity / originalLine.qty)),
           row.lineRefundAmd
         );
         restore.run(row.quantity, createdAt, originalLine.productId);
@@ -955,6 +1031,8 @@ export class MarketProDb {
         fiscal: input.fiscal,
         createdAt,
       });
+      this.setMeta("lastRseq", `${input.fiscal.crn}:${input.fiscal.rseq}`);
+      if (input.pendingId) this.endFiscal(input.pendingId);
     });
     tx();
     return this.getReceipt(receiptId)!;
@@ -1146,25 +1224,28 @@ export class MarketProDb {
     return all.length > 0 ? all.some((c) => c.code === code.trim()) : isValidClassifierCode(code);
   }
 
-  private returnedAmounts(originalReceiptId: string): { cashAmd: number; cardAmd: number; qtyByRpid: Record<number, number> } {
+  private returnedAmounts(originalReceiptId: string): { cashAmd: number; cardAmd: number; qtyByRpid: Record<number, number>; amdByRpid: Record<number, number> } {
     const returns = this.sqlite
       .prepare("SELECT id, cash_amd, card_amd FROM receipts WHERE original_receipt_id = ? AND type = 'return'")
       .all(originalReceiptId) as Array<{ id: string; cash_amd: number; card_amd: number }>;
     const qtyByRpid: Record<number, number> = {};
+    const amdByRpid: Record<number, number> = {};
     let cashAmd = 0;
     let cardAmd = 0;
     for (const ret of returns) {
       cashAmd += ret.cash_amd;
       cardAmd += ret.card_amd;
-      const items = this.sqlite.prepare("SELECT rpid, qty FROM receipt_items WHERE receipt_id = ?").all(ret.id) as Array<{
+      const items = this.sqlite.prepare("SELECT rpid, qty, line_total_amd FROM receipt_items WHERE receipt_id = ?").all(ret.id) as Array<{
         rpid: number;
         qty: number;
+        line_total_amd: number;
       }>;
       for (const item of items) {
         qtyByRpid[item.rpid] = (qtyByRpid[item.rpid] ?? 0) + item.qty;
+        amdByRpid[item.rpid] = roundMoney((amdByRpid[item.rpid] ?? 0) + item.line_total_amd);
       }
     }
-    return { cashAmd, cardAmd, qtyByRpid };
+    return { cashAmd: roundMoney(cashAmd), cardAmd: roundMoney(cardAmd), qtyByRpid, amdByRpid };
   }
 
   private insertOutbox(idempotencyKey: string, eventType: OutboxEventType, payload: Record<string, unknown>): void {

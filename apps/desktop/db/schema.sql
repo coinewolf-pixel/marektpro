@@ -141,3 +141,16 @@ CREATE INDEX IF NOT EXISTS idx_receipts_shift ON receipts(shift_id);
 CREATE INDEX IF NOT EXISTS idx_receipts_created ON receipts(created_at);
 CREATE INDEX IF NOT EXISTS idx_receipts_original ON receipts(original_receipt_id);
 CREATE INDEX IF NOT EXISTS idx_cash_ops_shift ON cash_ops(shift_id);
+
+-- Чек отправлен на ՀԴՄ, а ответа ещё нет. Строка появляется до печати и уходит вместе с записью чека,
+-- поэтому обрыв связи или выключение компьютера не теряют продажу.
+CREATE TABLE IF NOT EXISTS fiscal_pending (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,               -- sale | return
+  status TEXT NOT NULL,             -- sending | unconfirmed
+  total_amd REAL NOT NULL,
+  crn TEXT NOT NULL DEFAULT '',
+  after_rseq INTEGER NOT NULL DEFAULT 0,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);

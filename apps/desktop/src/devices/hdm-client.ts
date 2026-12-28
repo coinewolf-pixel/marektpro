@@ -10,8 +10,6 @@ import {
   buildReturnPayload,
   buildSalePayload,
   SALE_WIRE_VARIANTS,
-  buildDiagnosticSimpleCashPayload,
-  buildCashProbePayloads,
   toDecimalJson,
   type BuildReturnPayloadInput,
   type BuildSalePayloadInput,
@@ -41,6 +39,41 @@ export interface HdmConnectionConfig {
   keepAlive?: boolean;
   /** Наличная часть отправляется как partialAmount (paidAmount=0): только для аппаратов, отклоняющих paidAmount (188). */
   cashViaPartial?: boolean;
+  /** Где помнить вид наличных, который аппарат принял: перебор не повторяется после перезапуска программы. */
+  cashFormat?: { load(): SaleFormat | null; save(format: SaleFormat): void };
+}
+
+export interface SaleFormat {
+  variant: (typeof SALE_WIRE_VARIANTS)[number];
+  /** Наличные ушли в поле «частичная оплата»: на чеке «Փոխհատուցում», а не «Կանխիկ». */
+  partial: boolean;
+  at?: number;
+}
+
+export interface PrintedQuery {
+  kind: "sale" | "return";
+  crn: string;
+  /** Последний номер чека, который касса знает точно. */
+  afterRseq: number;
+  totalAmd: number;
+  taken?: (rseq: number) => boolean;
+}
+
+export type PrintedAnswer = { state: "printed"; rseq: number; crn: string } | { state: "absent" } | { state: "unknown" };
+
+const CASH_RECHECK_MS = 24 * 3_600_000;
+const PRINTED_LOOKAHEAD = 5;
+
+/** Команда печати ушла, ответа нет: чек мог выйти. Повторять её вслепую нельзя. */
+export class HdmUnconfirmedError extends Error {
+  constructor(reason: string) {
+    super(`${HDM_UNCONFIRMED}: ${reason}`);
+    this.name = "HdmUnconfirmedError";
+  }
+}
+
+export function isUnconfirmed(err: unknown): err is HdmUnconfirmedError {
+  return err instanceof HdmUnconfirmedError;
 }
 
 export interface HdmFiscalResponse {
@@ -48,6 +81,7 @@ export interface HdmFiscalResponse {
   crn: string;
   fiscal: string;
   total: number;
+  cashAsPartial?: boolean;
   raw?: Record<string, unknown>;
 }
 
@@ -61,8 +95,7 @@ export interface HdmClient {
   ping(): Promise<{ ok: boolean; detail: string }>;
   login(): Promise<void>;
   logout(): Promise<void>;
-  diagnosticSimpleCash?(dep: number, amountAmd: number): Promise<string>;
-  diagnosticCashMatrix?(dep: number, adgCode: string, unit: string): Promise<string>;
+  findPrinted?(query: PrintedQuery): Promise<PrintedAnswer>;
 }
 
 export const HDM_PROTOCOL_VERSION = 0x05;
@@ -338,8 +371,8 @@ export class TcpHdmClient implements HdmClient {
   lastOkAt = 0;
   /** Время последнего обрыва или таймаута. Отказ аппарата с кодом сюда не входит: связь при нём есть. */
   lastFailAt = 0;
-  private okCashVariant: (typeof SALE_WIRE_VARIANTS)[number] | undefined;
-  private okCardVariant: (typeof SALE_WIRE_VARIANTS)[number] | undefined;
+  private okCashFormat: SaleFormat | null = null;
+  private okCardFormat: SaleFormat | null = null;
   private chain: Promise<unknown> = Promise.resolve();
 
   /** Операции с аппаратом выполняются строго по очереди: параллельный запрос ломает сессию. */
@@ -351,42 +384,6 @@ export class TcpHdmClient implements HdmClient {
 
   isSessionActive(): boolean {
     return !!this.sessionKey && !!this.socket && !this.socket.destroyed;
-  }
-
-  /** Диагностика: простой чек наличными (mode 1) на малую сумму. Возвращает текст результата. */
-  diagnosticSimpleCash(dep: number, amountAmd: number): Promise<string> {
-    return this.serial(async () => {
-      try {
-        await this.ensureSession();
-        const cmd = buildDiagnosticSimpleCashPayload(this.nextSeq(), dep, amountAmd);
-        await this.exchange(cmd.op, cmd.payload, 45000);
-        return "OK";
-      } catch (err) {
-        return err instanceof Error ? err.message : String(err);
-      }
-    });
-  }
-
-  /** Диагностика: перебор форматов наличного чека. Первый принятый печатает один настоящий чек на 100 AMD. */
-  diagnosticCashMatrix(dep: number, adgCode: string, unit: string): Promise<string> {
-    return this.serial(async () => {
-      const log: string[] = [];
-      const labels = buildCashProbePayloads(1, dep, adgCode, unit).map((e) => e.label);
-      for (let i = 0; i < labels.length; i++) {
-        try {
-          await this.ensureSession();
-          const entry = buildCashProbePayloads(this.nextSeq(), dep, adgCode, unit)[i]!;
-          await this.exchange(HDM_OP.SALE_RECEIPT, entry.payload, 45000);
-          log.push(`${entry.label}: ACCEPTED (receipt printed)`);
-          return log.join(" | ");
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          log.push(`${labels[i]}: ${msg.replace(/^ՀԴՄ response /, "")}`);
-          if (!/response code \d+/.test(msg)) return log.join(" | ");
-        }
-      }
-      return log.join(" | ");
-    });
   }
 
   /** Полное закрытие (выход из программы или смена настроек). */
@@ -426,18 +423,12 @@ export class TcpHdmClient implements HdmClient {
     let lastErr: unknown;
     // Аппараты по-разному разбирают необязательные поля. Код 188 = отказ до печати,
     // поэтому безопасно повторить с другим форматом запроса.
-    // формат, который аппарат уже принял для такого типа оплаты, пробуем первым
     const cashOnly = input.paidAmountCard === 0;
-    const known = cashOnly ? this.okCashVariant : this.okCardVariant;
-    const order = known === undefined ? [...SALE_WIRE_VARIANTS] : [known, ...SALE_WIRE_VARIANTS.filter((v) => v !== known)];
-    for (const variant of order) {
-      // вариант 4 имеет смысл только если клиент дал больше суммы чека
-      if (variant >= 8 || variant === 6) { if (input.paidAmountCard !== 0) continue; }
-      if (variant === 4 && !((input.cashTendered ?? 0) > input.paidAmount && input.paidAmountCard === 0)) continue;
+    for (const { variant, partial } of this.saleFormats(cashOnly, input)) {
       await this.ensureSession();
       const cmd = buildSalePayload({
         ...input,
-        cashAsPartial: this.config.cashViaPartial === true,
+        cashAsPartial: partial,
         seq: this.nextSeq(),
         wireVariant: variant,
         terminalConfig: this.config.terminalConfig,
@@ -453,15 +444,15 @@ export class TcpHdmClient implements HdmClient {
         // оплата картой ждёт, пока покупатель приложит карту: нужен длинный таймаут
         const response = await this.exchange(cmd.op, cmd.payload, (cmd.payload.paidAmountCard ?? 0) > 0 ? 120000 : undefined, variant === 7 || variant === 8 || variant === 10);
         const fiscal = this.toFiscal(response);
-        if (cashOnly) this.okCashVariant = variant;
-        else this.okCardVariant = variant;
-        return fiscal;
+        this.rememberFormat(cashOnly, variant, partial);
+        return { ...fiscal, cashAsPartial: partial && input.paidAmount > 0 };
       } catch (err) {
+        if (isUnconfirmed(err)) throw err;
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
         const p = cmd.payload;
         const lines = p.items.map((i) => `${i.qty}x${i.price}/dep${i.dep}/adg${i.adgCode}/${i.unit}/code${i.productCode.length}/name${i.productName.length}`).join(",");
-        tried.push(`v${variant}[cash=${p.paidAmount} card=${p.paidAmountCard ?? "-"} ext=${p.useExtPOS} items=${lines}]`);
+        tried.push(`v${variant}${partial ? "p" : ""}[cash=${partial ? input.paidAmount : p.paidAmount} card=${p.paidAmountCard ?? "-"} ext=${p.useExtPOS} items=${lines}]`);
         if (!/response code 188\b/.test(msg)) {
           throw new Error(`${msg} ${tried.join(" ")}`);
         }
@@ -471,19 +462,93 @@ export class TcpHdmClient implements HdmClient {
     throw new Error(`${msg} tried: ${tried.join(" ")}`);
   }
 
+  /**
+   * В каком виде и в каком порядке предлагать чек. Первым идёт вид, который аппарат уже принял.
+   * Наличные всегда сначала отправляются как наличные. «Частичная оплата» (на чеке «Փոխհատուցում») идёт последней
+   * и только если владелец разрешил её в настройках; раз в сутки обычные наличные пробуем заново.
+   */
+  private saleFormats(cashOnly: boolean, input: { paidAmount: number; paidAmountCard: number; cashTendered?: number }): SaleFormat[] {
+    const usable = SALE_WIRE_VARIANTS.filter((variant) => {
+      if (variant >= 8 || variant === 6) return cashOnly;
+      // вариант 4 имеет смысл только если клиент дал больше суммы чека
+      return variant !== 4 || (cashOnly && (input.cashTendered ?? 0) > input.paidAmount);
+    });
+    const plain = usable.map((variant): SaleFormat => ({ variant, partial: false }));
+    const allowPartial = this.config.cashViaPartial === true && input.paidAmount > 0;
+    const known = cashOnly ? this.okCashFormat ?? this.config.cashFormat?.load() ?? null : this.okCardFormat;
+    const same = (a: SaleFormat) => (b: SaleFormat) => a.variant === b.variant && a.partial === b.partial;
+    if (known && !known.partial && plain.some(same(known))) {
+      return [known, ...plain.filter((f) => !same(known)(f)), ...(allowPartial ? [{ variant: 0, partial: true } as SaleFormat] : [])];
+    }
+    if (!allowPartial) return plain;
+    const partial: SaleFormat = known?.partial ? { variant: known.variant, partial: true } : { variant: 0, partial: true };
+    if (!known?.partial) return [...plain, partial];
+    const fresh = Date.now() - (known.at ?? 0) < CASH_RECHECK_MS;
+    return fresh ? [partial, ...plain] : [...plain.slice(0, 3), partial, ...plain.slice(3)];
+  }
+
+  private rememberFormat(cashOnly: boolean, variant: SaleFormat["variant"], partial: boolean): void {
+    if (!cashOnly) {
+      this.okCardFormat = { variant, partial };
+      return;
+    }
+    const at = this.okCashFormat?.partial && partial && Date.now() - (this.okCashFormat.at ?? 0) < CASH_RECHECK_MS ? this.okCashFormat.at : Date.now();
+    this.okCashFormat = { variant, partial, at };
+    this.config.cashFormat?.save(this.okCashFormat);
+  }
+
+  /**
+   * Связь оборвалась, и неизвестно, вышел ли чек. Спрашиваем сам аппарат (Op 10, только чтение):
+   * есть ли чек с этой суммой после последнего известного номера.
+   */
+  findPrinted(query: PrintedQuery): Promise<PrintedAnswer> {
+    return this.serial(async () => {
+      this.close();
+      const read = async (receiptId: number) => {
+        await this.ensureSession();
+        try {
+          return await this.exchange(HDM_OP.LOOKUP_RETURN, { seq: this.nextSeq(), crn: query.crn, receiptId: String(receiptId) });
+        } catch (err) {
+          if (err instanceof Error && /response code \d+/.test(err.message)) return null;
+          throw err;
+        }
+      };
+      // аппарат должен уметь найти прошлый чек: только тогда ответ «нет такого» про следующий чему-то доказывает
+      const knowsLast = Boolean(await read(query.afterRseq));
+      for (let rseq = query.afterRseq + 1; rseq <= query.afterRseq + PRINTED_LOOKAHEAD; rseq += 1) {
+        const found = await read(rseq);
+        if (!found) return knowsLast && rseq === query.afterRseq + 1 ? { state: "absent" } : { state: "unknown" };
+        const isReturn = Number(found.saleType) === 2;
+        if (Math.abs(Number(found.ta) - query.totalAmd) < 0.011 && isReturn === (query.kind === "return") && !query.taken?.(rseq)) {
+          return { state: "printed", rseq, crn: query.crn };
+        }
+      }
+      return { state: "unknown" };
+    });
+  }
+
   printReturn(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse> {
     return this.serial(() => this.printReturnImpl(input));
   }
 
   private async printReturnImpl(input: Omit<BuildReturnPayloadInput, "seq">): Promise<HdmFiscalResponse> {
-    await this.ensureSession();
-    // Always Op 6 (RETURN_RECEIPT), never Op 10
-    const cmd = buildReturnPayload({ ...input, seq: this.nextSeq() });
-    if (cmd.op !== HDM_OP.RETURN_RECEIPT) {
-      throw new Error("Return print must use Op 6, never Op 10");
+    const print = async (whole: boolean) => {
+      await this.ensureSession();
+      // Always Op 6 (RETURN_RECEIPT), never Op 10
+      const cmd = buildReturnPayload({ ...input, whole, seq: this.nextSeq() });
+      if (cmd.op !== HDM_OP.RETURN_RECEIPT) {
+        throw new Error("Return print must use Op 6, never Op 10");
+      }
+      return this.toFiscal(await this.exchange(cmd.op, cmd.payload));
+    };
+    if (!input.whole) return print(false);
+    try {
+      return await print(true);
+    } catch (err) {
+      // отказ приходит до печати: аппарату, который ждёт суммы и для целого чека, отправляем их
+      if (isUnconfirmed(err) || !(err instanceof Error) || !/response code (105|178|180|181|188)\b/.test(err.message)) throw err;
+      return print(false);
     }
-    const response = await this.exchange(cmd.op, cmd.payload);
-    return this.toFiscal(response);
   }
 
   lookupReturnableReceipt(crn: string, receiptId: string): Promise<Record<string, unknown>> {
@@ -608,7 +673,12 @@ export class TcpHdmClient implements HdmClient {
   }
 
   private toFiscal(response: Record<string, unknown>): HdmFiscalResponse {
-    return assertConfirmedFiscalResponse(response);
+    try {
+      return assertConfirmedFiscalResponse(response);
+    } catch (err) {
+      // аппарат ответил «готово», но без номера чека: чек, скорее всего, напечатан
+      throw new HdmUnconfirmedError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   private async exchange(op: number, payload: unknown, timeoutOverrideMs?: number, decimals = false): Promise<Record<string, unknown>> {
@@ -621,11 +691,13 @@ export class TcpHdmClient implements HdmClient {
       this.lastFailAt = Date.now();
       throw err;
     });
+    let sent = false;
     try {
       const key = usesPasswordKey(op) ? derivePasswordKey(this.config.password) : this.requireSessionKey();
       const encrypted = encrypt3Des(decimals ? Buffer.from(toDecimalJson(payload), "utf8") : encodeJson(payload), key);
       const header = buildRequestHeader(op, encrypted.length);
       socket.write(Buffer.concat([header, encrypted]));
+      sent = true;
 
       const responseHeaderBuf = await reader.readExact(HDM_RESPONSE_HEADER_SIZE, timeoutMs);
       const responseHeader = parseResponseHeader(responseHeaderBuf);
@@ -647,8 +719,10 @@ export class TcpHdmClient implements HdmClient {
       return decodeJson(decrypt3Des(body, key));
     } catch (err) {
       // после любой ошибки соединение и сессия сбрасываются: следующая операция начнёт с нового входа
-      if (!(err instanceof Error && err.message.includes("response code"))) this.lastFailAt = Date.now();
+      const refused = err instanceof Error && err.message.includes("response code");
+      if (!refused) this.lastFailAt = Date.now();
       this.close();
+      if (sent && !refused && printOps.includes(op)) throw new HdmUnconfirmedError(err instanceof Error ? err.message : String(err));
       throw err;
     }
   }
@@ -684,6 +758,9 @@ export class TcpHdmClient implements HdmClient {
   }
 }
 
+export const HDM_UNCONFIRMED = "HDM_UNCONFIRMED";
+/** Аппарат подтвердил, что чека с этой суммой у него нет: продажу можно повторить. */
+export const HDM_NOT_PRINTED = "HDM_NOT_PRINTED";
 export const HDM_NOT_CONFIGURED = "HDM_NOT_CONFIGURED";
 export const HDM_MISSING_FISCAL = "HDM_MISSING_FISCAL";
 

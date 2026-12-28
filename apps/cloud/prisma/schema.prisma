@@ -248,7 +248,7 @@ model Shift {
   closedAt        DateTime?
   openingCashAmd  Int       @default(0)
   closingCashAmd  Int?
-  expectedCashAmd Int?
+  expectedCashAmd Decimal?  @db.Decimal(14, 2)
   zReportFiscal   String?
   receipts        Receipt[]
   cashOps         CashOp[]
@@ -268,10 +268,10 @@ model Receipt {
   shift             Shift         @relation(fields: [shiftId], references: [id])
   type              ReceiptType
   originalReceiptId String?
-  totalAmd          Int
-  cashAmd           Int           @default(0)
-  cardAmd           Int           @default(0)
-  idramAmd          Int           @default(0)
+  totalAmd          Decimal       @db.Decimal(14, 2)
+  cashAmd           Decimal       @default(0) @db.Decimal(14, 2)
+  cardAmd           Decimal       @default(0) @db.Decimal(14, 2)
+  idramAmd          Decimal       @default(0) @db.Decimal(14, 2)
   useExtPOS         Boolean       @default(false)
   hdmCrn            String?
   hdmRseq           Int?
@@ -297,8 +297,8 @@ model ReceiptItem {
   unit         String
   qty          Decimal @db.Decimal(12, 3)
   unitPriceAmd Int
-  discountAmd  Int     @default(0)
-  lineTotalAmd Int
+  discountAmd  Decimal @default(0) @db.Decimal(14, 2)
+  lineTotalAmd Decimal @db.Decimal(14, 2)
 
   @@index([receiptId])
 }

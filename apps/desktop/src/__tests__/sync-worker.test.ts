@@ -98,4 +98,40 @@ describe("Sync worker", () => {
     expect(status.online).toBe(false);
     expect(db.getOpenShift()).not.toBeNull();
   });
+
+  it("sends a whole day at once and does not let one refused event hold the rest", async () => {
+    const db = tempDb();
+    seedTillFixture(db);
+    db.saveSettings({ cloudUrl: "https://cloud.example", apiToken: "tok" });
+    const milk = db.listProducts().find((p) => p.sku === "MILK-1L")!;
+    for (let i = 1; i <= 120; i++) {
+      db.checkoutSale({
+        cashierId: "cashier-1",
+        items: [{ productId: milk.id, sku: milk.sku, nameHy: milk.nameHy, nameRu: milk.nameRu, adgCode: milk.adgCode, dep: 1, unit: milk.unit, qty: 1, unitPriceAmd: 520, discountPct: 0, lineTotalAmd: 520 }],
+        cashAmd: 520, cardAmd: 0, useExtPOS: false, fiscal: { rseq: i, crn: "31008940", fiscal: "1" },
+      });
+    }
+    const all = db.listPendingOutbox(500);
+    const poison = all[60]!.idempotency_key;
+    let pulled = 0;
+    const got = new Set<string>();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/sync/push")) {
+        const { events } = JSON.parse(String(init?.body)) as { events: Array<{ idempotencyKey: string }> };
+        if (events.some((e) => e.idempotencyKey === poison)) return new Response("{}", { status: 500 });
+        for (const e of events) got.add(e.idempotencyKey);
+        return new Response(JSON.stringify({ acceptedKeys: events.map((e) => e.idempotencyKey), duplicateKeys: [] }), { status: 200 });
+      }
+      if (url.includes("/api/sync/bind")) return new Response(JSON.stringify({ store: { id: "store-1" }, terminal: { id: "till-1", bindToken: "b", branchId: "br-1" } }), { status: 200 });
+      if (url.includes("/api/sync/pull") && !url.includes("probe")) pulled++;
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    };
+    const worker = new SyncWorker({ db, getSettings: () => db.getSettings(), fetchImpl });
+    await worker.syncNow();
+    expect((await worker.syncNow()).online).toBe(true);
+    expect(got.size).toBe(all.length - 1);
+    expect(db.listPendingOutbox(500).map((e) => e.idempotency_key)).toEqual([poison]);
+    expect(pulled).toBe(2);
+  });
 });

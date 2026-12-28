@@ -27,6 +27,10 @@ export interface SyncWorkerOptions {
   now?: () => number;
 }
 
+const PUSH_SIZE = 50;
+/** После дня без интернета события уходят подряд, а не по 50 раз в 15 секунд. */
+const PUSH_ROUNDS = 40;
+
 const STOCK_EVENTS: OutboxEventType[] = ["STOCK_MOVED", "STOCK_SNAPSHOT"];
 
 const BASE_BACKOFF_MS = 2_000;
@@ -35,6 +39,20 @@ const MAX_BACKOFF_MS = 60_000;
 export function computeBackoffMs(attempts: number): number {
   const exp = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** Math.max(0, attempts));
   return exp;
+}
+
+type OutboxRow = ReturnType<MarketProDb["listPendingOutbox"]>[number];
+
+/** Сайт на связи, но событие не принял. */
+class PushRefused extends Error {
+  constructor(private readonly status: number) {
+    super(`sync push HTTP ${status}`);
+  }
+
+  /** Дело в самом событии, а не в доступе магазина или перегрузке. */
+  get aboutEvent(): boolean {
+    return [400, 404, 409, 413, 422, 500].includes(this.status);
+  }
 }
 
 export class SyncWorker {
@@ -195,12 +213,25 @@ export class SyncWorker {
   }
 
   private async pushPending(settings: DesktopSettings): Promise<void> {
-    const pending = this.options.db.listPendingOutbox(50, this.cloudStock ? [] : STOCK_EVENTS);
-    if (pending.length === 0) return;
+    for (let round = 0; round < PUSH_ROUNDS; round += 1) {
+      const pending = this.options.db.listPendingOutbox(PUSH_SIZE, this.cloudStock ? [] : STOCK_EVENTS);
+      if (pending.length === 0) return;
+      const sent = await this.pushRows(settings, pending).catch(async (err: unknown) => {
+        if (!(err instanceof PushRefused) || !err.aboutEvent) throw err;
+        // одно событие, которое сайт не может принять, не должно держать остальные продажи и обновление товаров
+        for (const row of pending) {
+          await this.pushRows(settings, [row]).catch((reason: unknown) => {
+            if (!(reason instanceof PushRefused) || !reason.aboutEvent) throw reason;
+          });
+        }
+        return 0;
+      });
+      if (sent < PUSH_SIZE) return;
+    }
+  }
 
-    const ready = pending.filter((row) => row.attempts === 0 || this.now() >= this.nextAttemptAt);
-    if (ready.length === 0) return;
-
+  /** Сколько событий сайт принял. */
+  private async pushRows(settings: DesktopSettings, ready: OutboxRow[]): Promise<number> {
     this.options.db.markOutboxSyncing(ready.map((r) => r.id));
     const events: OutboxEvent[] = ready.map((row) => {
       const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
@@ -235,7 +266,7 @@ export class SyncWorker {
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) {
-        throw new Error(`sync push HTTP ${res.status}`);
+        throw new PushRefused(res.status);
       }
       const body = (await res.json()) as SyncPushResponse;
       const accepted = new Set([...(body.acceptedKeys ?? []), ...(body.duplicateKeys ?? [])]);
@@ -245,6 +276,7 @@ export class SyncWorker {
           this.options.db.markOutboxFailed(row.id, "not accepted by cloud");
         }
       }
+      return ready.filter((row) => accepted.has(row.idempotency_key)).length;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       for (const row of ready) {
