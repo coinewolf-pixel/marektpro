@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { LanguageSwitcher, useLocale } from "./LocaleProvider";
 import { PaymentLogos } from "./PaymentLogos";
-import { FloatingTelegram, TelegramButton } from "./TelegramButton";
+import { FloatingSupport, SupportButton } from "./SupportButton";
+import { ThemeToggle, useUi } from "./UiProvider";
+import { companyAddress, companyName, telHref, whatsappHref } from "@/lib/contacts";
 import { LEGAL } from "@/lib/legal-config";
 
 export function PublicHeader() {
@@ -16,13 +18,14 @@ export function PublicHeader() {
           MarketPro
         </Link>
         <nav className="nav">
-          <a href="#law">{t("nav.law")}</a>
-          <a href="#pricing">{t("nav.pricing")}</a>
-          <a href="#faq">{t("nav.faq")}</a>
-          <a href="#contacts">{t("nav.contacts")}</a>
+          <a href="/#law">{t("nav.law")}</a>
+          <a href="/#pricing">{t("nav.pricing")}</a>
+          <a href="/#faq">{t("nav.faq")}</a>
+          <a href="/#contacts">{t("nav.contacts")}</a>
           <Link href="/login">{t("nav.login")}</Link>
         </nav>
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+        <div className="header-tools">
+          <ThemeToggle />
           <LanguageSwitcher />
           <Link className="btn btn-primary" href="/register">
             {t("nav.register")}
@@ -35,26 +38,33 @@ export function PublicHeader() {
 
 export function PublicFooter() {
   const { t, locale } = useLocale();
-  const company = locale === "hy" ? LEGAL.companyNameHy : LEGAL.companyNameRu;
-  const address = locale === "hy" ? LEGAL.addressHy : LEGAL.addressRu;
+  const { contacts } = useUi();
   return (
     <footer className="site-footer">
       <div className="wrap footer-grid">
         <div>
           <strong>MarketPro</strong>
-          <div>{company}</div>
+          <div>{companyName(contacts, locale)}</div>
           <div>
-            {t("contacts.tin")}: {LEGAL.tin}
+            {t("contacts.tin")}: {contacts.tin}
           </div>
-          <div>{address}</div>
+          <div>{companyAddress(contacts, locale)}</div>
           <div>
-            <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a> · <a href={`tel:${LEGAL.phone.replace(/\s/g, "")}`}>{LEGAL.phone}</a>
+            <a href={`mailto:${contacts.email}`}>{contacts.email}</a>
+            {contacts.phone ? (
+              <>
+                {" · "}
+                <a href={telHref(contacts.phone)}>{contacts.phone}</a>
+              </>
+            ) : null}
           </div>
-          <div>
-            <a href={`https://wa.me/${LEGAL.whatsapp.replace(/[^\d]/g, "")}`}>WhatsApp {LEGAL.whatsapp}</a>
-          </div>
+          {contacts.whatsapp ? (
+            <div>
+              <a href={whatsappHref(contacts.whatsapp)}>WhatsApp {contacts.whatsapp}</a>
+            </div>
+          ) : null}
           <div className="footer-telegram">
-            <TelegramButton label={t("contacts.writeTelegram")} />
+            <SupportButton label={t("contacts.writeTelegram")} />
           </div>
         </div>
         <div>
@@ -78,12 +88,12 @@ export function PublicFooter() {
         <div>
           <div>{t("footer.payments")}</div>
           <PaymentLogos compact />
-          <div style={{ marginTop: 12 }}>
+          <div className="footer-rights">
             © {new Date().getFullYear()} {LEGAL.domain}. {t("footer.rights")}
           </div>
         </div>
       </div>
-      <FloatingTelegram label={t("telegram.float")} />
+      <FloatingSupport label={t("telegram.float")} />
     </footer>
   );
 }

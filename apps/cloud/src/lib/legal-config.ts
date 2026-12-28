@@ -1,7 +1,7 @@
 /**
  * Central legal identity and pricing for MarketPro (marketpro.am).
- * Update company details and plan seat limits here only — landing, legal pages,
- * footer, contacts, billing, invoices, and license enforcement all read this file.
+ * Company details are the starting values: the platform owner edits them in /admin/settings (lib/contacts.ts),
+ * plans live in the database. Trial, grace and fallback limits are read from here.
  */
 export const LEGAL = {
   brand: "MarketPro",
@@ -13,13 +13,11 @@ export const LEGAL = {
   addressRu: "РА, г. Ереван, ул. Абовяна 1",
   email: "legal@marketpro.am",
   supportEmail: "support@marketpro.am",
-  phone: "+374 10 000000",
-  whatsapp: "+374 10 000000",
-  telegram: "@marketpro_am",
   bankNameHy: "«Ամերիաբանկ» ՓԲԸ",
   bankNameRu: "ЗАО «Америабанк»",
   bankAccount: "1570096460664600",
-  idramAccountEnv: "IDRAM_REC_ACCOUNT",
+  /** Дата последней правки текста документов. */
+  textUpdated: "2026-12-28",
   trialDays: 14,
   graceDays: 3,
   plans: {
@@ -30,12 +28,6 @@ export const LEGAL = {
 } as const;
 
 export type PlanId = string;
-
-/** Public Telegram chat URL derived from LEGAL.telegram so every button updates with the handle. */
-export function telegramUrl(handle: string = LEGAL.telegram): string {
-  const username = handle.trim().replace(/^@+/, "");
-  return `https://t.me/${username}`;
-}
 
 export function planSeatLimit(planId: PlanId): number {
   const known = LEGAL.plans[planId as keyof typeof LEGAL.plans];

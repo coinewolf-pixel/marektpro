@@ -42,7 +42,9 @@ import { CartRow } from "./CartRow";
 import { Icon, type IconName } from "./Icon";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type ProductForm } from "./ProductDrawer";
 import { ReceiveView } from "./ReceiveView";
-import { useDeviceAction } from "./useDeviceAction";
+import { ThemeToggle } from "./ThemeToggle";
+import { savePref, savedMenuMini } from "./prefs";
+import { deviceErrorText, useDeviceAction } from "./useDeviceAction";
 
 /** Человек не успевает нажать Enter так быстро после последней цифры. */
 const SCANNER_ENTER_MS = 200;
@@ -111,6 +113,7 @@ export function App() {
   const [settings, setSettings] = useState<DesktopSettings | null>(null);
   const [shiftInfo, setShiftInfo] = useState<any>(null);
   const [shiftOpen, setShiftOpen] = useState(true);
+  const [menuMini, setMenuMini] = useState(savedMenuMini);
   const [gate, setGate] = useState<DesktopGate>("activate");
   const [showPinSwitch, setShowPinSwitch] = useState(false);
   const [printing, setPrinting] = useState<PaymentMethod | null>(null);
@@ -362,6 +365,7 @@ export function App() {
           cashRejected: dt(locale, "error.hdmCashRejected"),
           mixedSplit: dt(locale, "error.mixedSplit"),
           shiftClosed: dt(locale, "pay.needShift"),
+          describe: (message) => deviceErrorText(locale, message),
         })
       );
     } finally {
@@ -480,7 +484,7 @@ export function App() {
 
   return (
     // у кассира и кладовщика раздел один: меню не нужно, весь экран отдан работе
-    <div className={tabs.length > 1 ? "app" : "app solo"}>
+    <div className={`app ${tabs.length > 1 ? (menuMini ? "mini" : "") : "solo"}`}>
       <div className="banners">
         <UpdateBanner locale={locale} />
         {sync?.notice && <div className="update-banner warn">{sync.notice} {dt(locale, "status.salesGoOn")}</div>}
@@ -500,7 +504,22 @@ export function App() {
       )}
       <div className="frame">
         <header className="app-top">
-          {tabs.length > 1 ? null : <span className="brand-mark">MP</span>}
+          {tabs.length > 1 ? (
+            <button
+              className="icon-btn"
+              aria-expanded={!menuMini}
+              title={dt(locale, menuMini ? "menu.expand" : "menu.collapse")}
+              aria-label={dt(locale, menuMini ? "menu.expand" : "menu.collapse")}
+              onClick={() => {
+                savePref("mp_menu", menuMini ? "full" : "mini");
+                setMenuMini(!menuMini);
+              }}
+            >
+              <Icon name="menu" />
+            </button>
+          ) : (
+            <span className="brand-mark">MP</span>
+          )}
           <button className="app-user" title={dt(locale, "user.switch")} onClick={() => setShowPinSwitch(true)}>
             <b>{user ? (locale === "hy" ? user.nameHy : user.nameRu) : dt(locale, "user.login")}</b>
             {user ? <span>{roleLabel(locale, user.role)}</span> : null}
@@ -510,6 +529,7 @@ export function App() {
             {sync?.online ? dt(locale, "status.online") : dt(locale, "status.offline")}
             {pending > 0 ? ` · ${dt(locale, "status.pending")} ${pending}` : ""}
           </button>
+          <ThemeToggle locale={locale} />
           <LanguageToggle locale={locale} onChange={setLocale} />
           <button className="icon-btn" title={dt(locale, "user.logout")} aria-label={dt(locale, "user.logout")} onClick={() => void api.logout().then(() => applySession())}>
             <Icon name="logout" />

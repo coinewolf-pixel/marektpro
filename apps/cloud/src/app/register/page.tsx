@@ -3,8 +3,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { RETAIL_INDUSTRIES } from "@marketpro/shared";
-import { LanguageSwitcher, useLocale } from "@/components/LocaleProvider";
+import { AuthCard } from "@/components/AuthCard";
+import { IndustryPicker } from "@/components/IndustryPicker";
+import { useLocale } from "@/components/LocaleProvider";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -26,7 +27,7 @@ function mapError(code: string | undefined, t: (key: CloudI18nKey) => string): s
 }
 
 export default function RegisterPage() {
-  const { t, locale } = useLocale();
+  const { t } = useLocale();
   const router = useRouter();
   const [googleMode, setGoogleMode] = useState(false);
   const [error, setError] = useState("");
@@ -150,134 +151,82 @@ export default function RegisterPage() {
     await createStore(code);
   }
 
-  if (!googleReady) {
-    return (
-      <div className="auth-shell">
-        <div className="auth-card">
-          <strong>MarketPro</strong>
-        </div>
-      </div>
-    );
-  }
+  if (!googleReady) return <AuthCard title={t("auth.registerTitle")}>{null}</AuthCard>;
+
+  const text = (key: "storeName" | "ownerName" | "email" | "phone" | "tin" | "password", label: string, props: Record<string, unknown> = {}) => (
+    <label className="field">
+      {label}
+      <input value={form[key]} onChange={(e: { target: HTMLInputElement }) => set(key, e.target.value)} {...props} />
+    </label>
+  );
 
   return (
-    <div className="auth-shell">
-      <form className="auth-card" onSubmit={(event) => void onSubmit(event)}>
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 16 }}>
-          <strong>MarketPro</strong>
-          <LanguageSwitcher />
-        </div>
-        <h1 style={{ fontSize: 28 }}>{t("auth.registerTitle")}</h1>
-        {googleMode ? <p className="muted">{t("auth.googleRegister")}</p> : <p className="muted">{t("auth.registerOtpHint")}</p>}
-
+    <AuthCard title={t("auth.registerTitle")} wide={step === 1}>
+      <p className="muted">{t(googleMode ? "auth.googleRegister" : "auth.registerOtpHint")}</p>
+      <form onSubmit={(event) => void onSubmit(event)}>
         {step === 1 ? (
           <>
-            <label className="field">
-              {t("auth.storeName")}
-              <input value={form.storeName} onChange={(e: { target: HTMLInputElement }) => set("storeName", e.target.value)} required />
-            </label>
-            <label className="field">
-              {t("auth.ownerName")}
-              <input value={form.ownerName} onChange={(e: { target: HTMLInputElement }) => set("ownerName", e.target.value)} required />
-            </label>
-            <label className="field">
-              {t("auth.email")}
-              <input
-                type="email"
-                autoComplete="email"
-                value={form.email}
-                readOnly={googleMode}
-                onChange={(e: { target: HTMLInputElement }) => set("email", e.target.value)}
-                required
-              />
-            </label>
-            <label className="field">
-              {t("auth.phoneOptional")}
-              <input value={form.phone} onChange={(e: { target: HTMLInputElement }) => set("phone", e.target.value)} />
-            </label>
-            <label className="field">
-              {t("auth.tin")}
-              <input value={form.tin} onChange={(e: { target: HTMLInputElement }) => set("tin", e.target.value)} />
-            </label>
-            {googleMode ? null : (
+            <div className="grid-2 tight">
+              {text("storeName", t("auth.storeName"), { required: true })}
+              {text("ownerName", t("auth.ownerName"), { required: true, autoComplete: "name" })}
+              {text("email", t("auth.email"), { type: "email", autoComplete: "email", readOnly: googleMode, required: true })}
+              {googleMode ? null : text("password", t("auth.password"), { type: "password", autoComplete: "new-password", minLength: 6, required: true })}
+              {text("phone", t("auth.phoneOptional"), { type: "tel", autoComplete: "tel" })}
+              {text("tin", t("auth.tin"), { inputMode: "numeric", maxLength: 8 })}
               <label className="field">
-                {t("auth.password")}
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={form.password}
-                  onChange={(e: { target: HTMLInputElement }) => set("password", e.target.value)}
-                  required
-                />
+                {t("auth.taxRegime")}
+                <select value={form.taxRegime} onChange={(e: { target: HTMLSelectElement }) => set("taxRegime", e.target.value)}>
+                  <option value="turnover">{t("auth.taxTurnover")}</option>
+                  <option value="vat">{t("auth.taxVat")}</option>
+                  <option value="micro">{t("auth.taxMicro")}</option>
+                </select>
               </label>
-            )}
-            <label className="field">
-              {t("auth.taxRegime")}
-              <select value={form.taxRegime} onChange={(e: { target: HTMLSelectElement }) => set("taxRegime", e.target.value)}>
-                <option value="turnover">{t("auth.taxTurnover")}</option>
-                <option value="vat">{t("auth.taxVat")}</option>
-                <option value="micro">{t("auth.taxMicro")}</option>
-              </select>
-            </label>
-            <label className="field">
-              {t("auth.defaultDep")}
-              <input
-                type="number"
-                min={1}
-                value={form.defaultDep}
-                onChange={(e: { target: HTMLInputElement }) => set("defaultDep", Number(e.target.value))}
-              />
-            </label>
-            <div className="field">
-              <strong>{t("settings.industries")}</strong>
-              <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <input type="checkbox" checked={allIndustries} onChange={(e: { target: HTMLInputElement }) => setAllIndustries(e.target.checked)} />
-                {t("settings.allIndustries")}
+              <label className="field">
+                {t("auth.defaultDep")}
+                <input type="number" min={1} value={form.defaultDep} onChange={(e: { target: HTMLInputElement }) => set("defaultDep", Number(e.target.value))} />
               </label>
-              <p className="muted">{t("settings.allIndustriesHelp")}</p>
-              {RETAIL_INDUSTRIES.map((row) => (
-                <label key={row.id} className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <input
-                    type="checkbox"
-                    disabled={allIndustries}
-                    checked={allIndustries || industries.includes(row.id)}
-                    onChange={(e: { target: HTMLInputElement }) => {
-                      setIndustries((prev) => (e.target.checked ? [...prev, row.id] : prev.filter((id) => id !== row.id)));
-                    }}
-                  />
-                  {locale === "hy" ? row.nameHy : row.nameRu}
-                </label>
-              ))}
             </div>
-            <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={form.consent}
-                onChange={(e: { target: HTMLInputElement }) => set("consent", e.target.checked)}
-              />
+            <IndustryPicker all={allIndustries} chosen={industries} onAll={setAllIndustries} onChosen={setIndustries} />
+            <label className="check consent">
+              <input type="checkbox" checked={form.consent} onChange={(e: { target: HTMLInputElement }) => set("consent", e.target.checked)} />
               <span>
-                {t("auth.consent")}{" "}
-                <Link href="/legal/offer">{t("footer.offer")}</Link> · <Link href="/legal/terms">{t("footer.terms")}</Link> ·{" "}
-                <Link href="/legal/privacy">{t("footer.privacy")}</Link> · <Link href="/legal/personal-data">{t("footer.personalData")}</Link>
+                {t("auth.consent")} <Link href="/legal/offer">{t("footer.offer")}</Link>, <Link href="/legal/terms">{t("footer.terms")}</Link>,{" "}
+                <Link href="/legal/privacy">{t("footer.privacy")}</Link>, <Link href="/legal/personal-data">{t("footer.personalData")}</Link>
               </span>
             </label>
           </>
         ) : (
           <>
             <p className="muted">
-              {t("auth.otpSent")} {form.email}
+              {t("auth.otpSent")}: <b>{form.email}</b>
             </p>
             <label className="field">
               {t("auth.otp")}
               <input
                 inputMode="numeric"
                 autoComplete="one-time-code"
+                autoFocus
                 maxLength={12}
                 value={code}
                 onChange={(e: { target: HTMLInputElement }) => setCode(e.target.value)}
                 required
               />
             </label>
+          </>
+        )}
+
+        {error ? <p className="error">{error}</p> : null}
+        <button className="btn btn-primary btn-wide" type="submit">
+          {googleMode ? t("auth.submitRegister") : step === 1 ? t("auth.sendVerifyCode") : t("auth.confirmCreateStore")}
+        </button>
+        {step === 1 ? (
+          googleMode ? null : (
+            <a className="btn btn-ghost btn-wide" href="/api/auth/google">
+              {t("auth.google")}
+            </a>
+          )
+        ) : (
+          <div className="auth-links">
             <button className="btn btn-ghost" type="button" onClick={() => void sendCode()}>
               {t("auth.resendCode")}
             </button>
@@ -292,22 +241,12 @@ export default function RegisterPage() {
             >
               {t("auth.changeEmail")}
             </button>
-          </>
+          </div>
         )}
-
-        {error ? <p className="error">{error}</p> : null}
-        {googleMode || step === 1 ? (
-          <a className="btn btn-ghost" href="/api/auth/google">
-            {t("auth.google")}
-          </a>
-        ) : null}
-        <button className="btn btn-primary" type="submit" style={{ marginTop: 12 }}>
-          {googleMode ? t("auth.submitRegister") : step === 1 ? t("auth.sendVerifyCode") : t("auth.confirmCreateStore")}
-        </button>
-        <p>
+        <p className="auth-foot">
           {t("auth.haveAccount")} <Link href="/login">{t("nav.login")}</Link>
         </p>
       </form>
-    </div>
+    </AuthCard>
   );
 }

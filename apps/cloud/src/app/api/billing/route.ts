@@ -1,9 +1,10 @@
-import { createInvoice, getSettingsBundle, getSubscription, listInvoices, unlinkTerminal } from "@/lib/domain";
+import { formatAmdAmount } from "@marketpro/shared";
+import { createInvoice, getSettingsBundle, getStore, getSubscription, listInvoices, unlinkTerminal } from "@/lib/domain";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { isPlanId } from "@/lib/billing";
 import { requireOwner } from "@/lib/rbac-http";
 import { idramConfig, IDRAM_PAYMENT_URL } from "@/lib/idram";
-import { LEGAL } from "@/lib/legal-config";
+import { notifyOwner } from "@/lib/telegram-bot";
 import { listTariffPlans } from "@/lib/admin";
 
 export async function GET(request: Request) {
@@ -17,7 +18,6 @@ export async function GET(request: Request) {
     terminals: bundle.terminals,
     store: bundle.store,
     idram: { url: IDRAM_PAYMENT_URL, enabled: idramConfig().enabled },
-    legal: LEGAL,
   });
 }
 
@@ -38,6 +38,11 @@ export async function POST(request: Request) {
     const method = body.method === "bank" ? "bank" : "idram";
     if (method === "idram" && !cfg.enabled) return new Response(JSON.stringify({ error: "idram_disabled" }), { status: 409 });
     const invoice = await createInvoice(session.organizationId, body.planId, method);
+    // повторное нажатие возвращает тот же счёт: о нём уже написали
+    if (method === "bank" && Date.now() - Date.parse(invoice.createdAt) < 5000) {
+      const store = await getStore(session.storeId);
+      void notifyOwner((t) => `🧾 ${t("bot.invoice")}\n${store?.name ?? ""}\n№ ${invoice.billNo} · ${formatAmdAmount(invoice.amountAmd)} ֏`, "invoice");
+    }
     return ok({
       invoice,
       checkout: {

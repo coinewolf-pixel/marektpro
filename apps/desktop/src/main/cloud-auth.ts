@@ -15,7 +15,8 @@ function trimSlash(url: string): string {
 
 async function readError(res: Response): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as { error?: string; messageHy?: string; messageRu?: string };
-  return body.messageHy || body.messageRu || body.error || `HTTP ${res.status}`;
+  // обе версии текста: язык экрана знает только само окно
+  return `cloud_error:${JSON.stringify({ code: body.error ?? `HTTP ${res.status}`, hy: body.messageHy, ru: body.messageRu })}`;
 }
 
 export class CloudAuthClient {

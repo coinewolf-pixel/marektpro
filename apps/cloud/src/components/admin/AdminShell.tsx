@@ -19,6 +19,7 @@ export function AdminShell({ email, children }: { email: string; children: React
         { href: "/admin/payments", label: t("admin.payments"), icon: "cash" },
         { href: "/admin/catalog", label: t("admin.base"), icon: "products" },
         { href: "/admin/plans", label: t("admin.plans"), icon: "billing" },
+        { href: "/admin/settings", label: t("admin.settings"), icon: "settings" },
       ]}
     >
       {children}

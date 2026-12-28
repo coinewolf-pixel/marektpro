@@ -1,19 +1,27 @@
 import type { ReactNode } from "react";
 import { LocaleProvider } from "@/components/LocaleProvider";
+import { UiProvider } from "@/components/UiProvider";
 import { getLocale } from "@/lib/locale";
+import { siteContacts } from "@/lib/site-contacts";
+import { getUiPrefs } from "@/lib/ui-prefs";
 import "./globals.css";
 
 export const metadata = {
   title: "MarketPro — marketpro.am",
-  description: "Մանրածախ դրամարկղ, պահեստ և Հայաստանի 2027 ՀԴՄ համապատասխանություն · Розничная касса, склад и соответствие ՀԴՄ 2027",
+  description: "Մանրածախ դրամարկղ, պահեստ և Հայաստանի 2027 ՀԴՄ համապատասխանություն · Розничная касса, склад и правила ՀԴՄ 2027",
 };
 
-export const viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#081122" };
+export async function generateViewport() {
+  const { theme } = await getUiPrefs();
+  return { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: theme === "light" ? "#f3f6fc" : "#081122" };
+}
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await getLocale();
+  const { theme, menuMini } = await getUiPrefs();
+  const contacts = await siteContacts();
   return (
-    <html lang={locale}>
+    <html lang={locale} data-theme={theme}>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
@@ -22,7 +30,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         />
       </head>
       <body>
-        <LocaleProvider initial={locale}>{children}</LocaleProvider>
+        <LocaleProvider initial={locale}>
+          <UiProvider theme={theme} menuMini={menuMini} contacts={contacts}>
+            {children}
+          </UiProvider>
+        </LocaleProvider>
       </body>
     </html>
   );

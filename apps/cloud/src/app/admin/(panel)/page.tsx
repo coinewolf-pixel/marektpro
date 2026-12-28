@@ -10,6 +10,7 @@ import { daysLeft, storeState, useAdminData } from "@/components/admin/useAdminD
 import { useLocale } from "@/components/LocaleProvider";
 import type { AdminStore } from "@/lib/admin";
 import { useAutoRefresh } from "@/components/useAutoRefresh";
+import { useUi } from "@/components/UiProvider";
 
 const SOON_DAYS = 7;
 
@@ -18,6 +19,7 @@ const month = (iso: string) => new Intl.DateTimeFormat("en-CA", { year: "numeric
 
 export default function AdminOverviewPage() {
   const { t } = useLocale();
+  const { contacts } = useUi();
   const { stores, payments, plans, error, setError, reload, api } = useAdminData();
   const [paying, setPaying] = useState<AdminStore | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,6 +50,11 @@ export default function AdminOverviewPage() {
     <div className="page">
       <h1>{t("admin.overview")}</h1>
       {error ? <p className="error">{error}</p> : null}
+      {contacts.phone || contacts.telegram ? null : (
+        <p className="banner warn">
+          {t("admin.contactsEmpty")} <Link href="/admin/settings">{t("admin.fill")}</Link>
+        </p>
+      )}
       <div className="stats">
         <div className="stat main">
           <span>{t("admin.receivedMonth")}</span>

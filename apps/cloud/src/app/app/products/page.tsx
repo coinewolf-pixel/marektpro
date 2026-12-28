@@ -49,7 +49,7 @@ export default function ProductsPage() {
     <div className="page">
       <div className="page-head">
         <h1>
-          {t("app.products")} <span className="count">{products.length}</span>
+          {t("app.products")} {loaded ? <span className="count">{products.length}</span> : null}
         </h1>
         {canStock ? (
           <button className="btn btn-primary" type="button" onClick={() => setForm(EMPTY_PRODUCT)}>
@@ -67,6 +67,7 @@ export default function ProductsPage() {
         />
       </label>
 
+      {loaded ? null : <p className="muted">{t("common.loading")}</p>}
       {loaded && filtered.length === 0 ? <div className="card empty">{q ? t("products.notFound") : t("products.empty")}</div> : null}
       {filtered.length > 0 ? (
         <div className="table-wrap">

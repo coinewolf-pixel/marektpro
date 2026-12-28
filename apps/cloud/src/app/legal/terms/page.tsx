@@ -1,5 +1,6 @@
 import { LegalPage } from "@/components/LegalPage";
+import { legalPlans } from "@/lib/legal-context";
 
-export default function TermsPage() {
-  return <LegalPage kind="terms" />;
+export default async function TermsPage() {
+  return <LegalPage kind="terms" {...await legalPlans()} />;
 }

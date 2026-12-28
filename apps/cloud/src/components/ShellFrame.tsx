@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 import { LanguageSwitcher, useLocale } from "./LocaleProvider";
+import { ThemeToggle, useUi } from "./UiProvider";
 
 export interface ShellLink {
   href: string;
@@ -25,6 +26,7 @@ export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
   children: ReactNode;
 }) {
   const { t } = useLocale();
+  const { menuMini, toggleMenu } = useUi();
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => setMenuOpen(false), [pathname]);
@@ -37,7 +39,7 @@ export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
   const tabs = fits ? links : links.slice(0, MOBILE_TABS);
   const rest = fits ? [] : links.slice(MOBILE_TABS);
   const item = (link: ShellLink) => (
-    <Link key={link.href} href={link.href} className={active === link.href ? "active" : ""} aria-current={active === link.href ? "page" : undefined}>
+    <Link key={link.href} href={link.href} className={active === link.href ? "active" : ""} aria-current={active === link.href ? "page" : undefined} title={link.label}>
       <Icon name={link.icon} />
       <span>{link.label}</span>
     </Link>
@@ -47,7 +49,7 @@ export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
   const solo = links.length === 1;
 
   return (
-    <div className={solo ? "app-shell solo" : "app-shell"}>
+    <div className={`app-shell ${solo ? "solo" : menuMini ? "mini" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">MP</span>
@@ -58,11 +60,24 @@ export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
       </aside>
       <div className="app-frame">
         <header className="app-top">
+          {solo ? null : (
+            <button
+              type="button"
+              className="icon-btn menu-btn"
+              aria-expanded={!menuMini}
+              aria-label={t(menuMini ? "menu.expand" : "menu.collapse")}
+              title={t(menuMini ? "menu.expand" : "menu.collapse")}
+              onClick={toggleMenu}
+            >
+              <Icon name="menu" />
+            </button>
+          )}
           <div className={solo ? "brand" : "brand only-mobile"}>
             <span className="brand-mark">MP</span>
           </div>
           <div className="app-user">{user}</div>
           {solo && foot ? <div className="top-foot">{foot}</div> : null}
+          <ThemeToggle />
           <LanguageSwitcher />
           <button className="icon-btn" type="button" aria-label={t("auth.logout")} title={t("auth.logout")} onClick={onLogout}>
             <Icon name="logout" />

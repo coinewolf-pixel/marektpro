@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { hasPermission, RETAIL_INDUSTRIES, type Role } from "@marketpro/shared";
+import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
+import { IndustryPicker } from "@/components/IndustryPicker";
 import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
 
 interface BranchRow {
@@ -35,7 +36,6 @@ export default function SettingsPage() {
   const [role, setRole] = useState<Role>("cashier");
   const [storeName, setStoreName] = useState("");
   const [storePublicId, setStorePublicId] = useState("");
-  const [token, setToken] = useState("");
   const [hdmHost, setHdmHost] = useState("");
   const [hdmPort, setHdmPort] = useState(1025);
   const [hdmCrn, setHdmCrn] = useState("");
@@ -58,14 +58,13 @@ export default function SettingsPage() {
     const me = (await fetch("/api/auth/me").then((r) => r.json())) as { user: { role: Role } };
     setRole(me.user.role);
     const data = (await fetch("/api/settings").then((r) => r.json())) as {
-      store: { name: string; publicId: string; syncToken: string; industries?: string[]; allIndustries?: boolean };
+      store: { name: string; publicId: string; industries?: string[]; allIndustries?: boolean };
       terminal: TerminalRow;
       branches: BranchRow[];
       terminals: TerminalRow[];
     };
     setStoreName(data.store?.name ?? "");
     setStorePublicId(data.store?.publicId ?? "");
-    setToken(data.store?.syncToken ?? "");
     setIndustries(data.store?.industries?.length ? data.store.industries : ["grocery"]);
     setAllIndustries(Boolean(data.store?.allIndustries));
     setHdmHost(data.terminal?.hdmHost ?? "");
@@ -143,27 +142,7 @@ export default function SettingsPage() {
           {t("settings.store")}
           <input value={storeName} onChange={(e: { target: HTMLInputElement }) => setStoreName(e.target.value)} />
         </label>
-        <h3>{t("settings.industries")}</h3>
-        <label className="check">
-          <input type="checkbox" checked={allIndustries} onChange={(e: { target: HTMLInputElement }) => setAllIndustries(e.target.checked)} />
-          {t("settings.allIndustries")}
-        </label>
-        <p className="muted">{t("settings.allIndustriesHelp")}</p>
-        <div className="checks">
-        {RETAIL_INDUSTRIES.map((row) => (
-          <label key={row.id} className="check">
-            <input
-              type="checkbox"
-              disabled={allIndustries}
-              checked={allIndustries || industries.includes(row.id)}
-              onChange={(e: { target: HTMLInputElement }) => {
-                setIndustries((prev) => (e.target.checked ? [...new Set([...prev, row.id])] : prev.filter((id) => id !== row.id)));
-              }}
-            />
-            {locale === "hy" ? row.nameHy : row.nameRu}
-          </label>
-        ))}
-        </div>
+        <IndustryPicker all={allIndustries} chosen={industries} onAll={setAllIndustries} onChosen={setIndustries} />
         <h3>{t("settings.hdm")}</h3>
         <label className="field">
           {t("settings.host")}
@@ -197,10 +176,6 @@ export default function SettingsPage() {
         <label className="check">
           <input type="checkbox" checked={scalesEnabled} onChange={(e: { target: HTMLInputElement }) => setScalesEnabled(e.target.checked)} />
           {t("hw.scales")}
-        </label>
-        <label className="field">
-          {t("settings.syncToken")}
-          <input readOnly value={token} />
         </label>
         <button className="btn btn-primary" type="submit">
           {t("settings.save")}
@@ -262,15 +237,6 @@ export default function SettingsPage() {
       <div className="card">
         <h2>{t("settings.terminals")}</h2>
         <p className="muted">{t("download.pasteHint")}</p>
-        <p>
-          {t("ids.store")}: <span className="id-chip">{storePublicId}</span>
-        </p>
-        {branches.map((branch) => (
-          <p key={branch.id}>
-            {t("ids.branch")}: <span className="id-chip">{branch.publicId}</span>
-            {branch.name ? ` · ${branch.name}` : ""}
-          </p>
-        ))}
         <p>
           <DownloadWindowsButton />
         </p>
