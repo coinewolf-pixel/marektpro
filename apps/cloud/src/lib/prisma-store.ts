@@ -36,6 +36,10 @@ function isoReq(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : value;
 }
 
+function numOrNull(value: Prisma.Decimal | number | string | null | undefined): number | null {
+  return value == null ? null : Number(value);
+}
+
 function num(value: Prisma.Decimal | number | string | null | undefined): number {
   if (value == null) return 0;
   return Number(value);
@@ -299,6 +303,18 @@ export async function findBoundTill(token: string, terminalId: string, deviceId:
   return row ? terminalFromRow(row) : null;
 }
 
+async function loadDeliveries(client: Tx, storeId: string, { ids, latest }: NonNullable<DbScope["deliveries"]>) {
+  const named = ids?.length ? await client.delivery.findMany({ where: { storeId, id: { in: ids } } }) : [];
+  const recent = latest
+    ? await client.delivery.findMany({
+        where: { storeId, ...(latest.branchId ? { branchId: latest.branchId } : {}), ...(latest.from ? { createdAt: { gte: new Date(latest.from) } } : {}) },
+        orderBy: { createdAt: "desc" },
+        take: latest.limit,
+      })
+    : [];
+  return [...named, ...recent.filter((row) => !ids?.includes(row.id))];
+}
+
 async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShape> {
   const db = emptyDatabase();
   const orgIds = !scope || scope.everyone ? null : await resolveOrganizations(client, scope);
@@ -320,7 +336,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
   const { shifts, receipts, receiptItems, cashOps } = sales;
   const { products, barcodes, branchStock } = goods;
   const catalogPick = scope ? scope.catalog : "all";
-  const [organizations, stores, branches, terminals, users, queues, stockMoves, syncEvents, subscriptions, invoices, consents, emailOtps, masterCatalog, tariffPlans] =
+  const [organizations, stores, branches, terminals, users, queues, stockMoves, deliveries, syncEvents, subscriptions, invoices, consents, emailOtps, masterCatalog, tariffPlans] =
     await Promise.all([
       client.organization.findMany({ where: orgIds ? { id: { in: orgIds } } : {} }),
       client.store.findMany({ where: org }),
@@ -335,6 +351,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
           : scope.moves?.batches?.length
             ? client.stockMovement.findMany({ where: { storeId, OR: scope.moves.batches.map((batch) => ({ id: { startsWith: `${batch}:` } })) } })
             : NO_ROWS,
+      !scope ? client.delivery.findMany() : scope.deliveries ? loadDeliveries(client, storeId, scope.deliveries) : NO_ROWS,
       scope ? loadEvents(client, scope) : client.syncEvent.findMany({ omit: { payloadJson: true } }),
       client.subscription.findMany({ where: org }),
       client.billingPayment.findMany({ where: org }),
@@ -401,7 +418,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     dep: row.dep,
     unit: row.unit,
     salePriceAmd: row.salePriceAmd,
-    costPriceAmd: row.costPriceAmd,
+    costPriceAmd: numOrNull(row.costPriceAmd),
     stockQty: num(row.stockQty),
     minStockQty: num(row.minStockQty),
     weightPlu: row.weightPlu,
@@ -496,9 +513,21 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     productId: row.productId,
     type: row.type,
     qty: num(row.qty),
-    costPriceAmd: row.costPriceAmd,
+    costPriceAmd: numOrNull(row.costPriceAmd),
     note: row.note,
     counterpartBranchId: row.counterpartBranchId,
+    createdAt: isoReq(row.createdAt),
+  }));
+  db.deliveries = deliveries.map((row) => ({
+    id: row.id,
+    storeId: row.storeId,
+    branchId: row.branchId,
+    supplier: row.supplier,
+    number: row.number,
+    invoiceDate: row.invoiceDate,
+    totalAmd: num(row.totalAmd),
+    positions: row.positions,
+    canceledAt: iso(row.canceledAt),
     createdAt: isoReq(row.createdAt),
   }));
   db.syncEvents = syncEvents.map((row) => ({
@@ -592,7 +621,7 @@ type Table = Exclude<keyof DatabaseShape, "version">;
 /** Порядок записи: сначала те, на кого ссылаются. Удаление идёт в обратном порядке. */
 const TABLES = [
   "organizations", "stores", "branches", "terminals", "users", "products", "branchStock", "shifts", "receipts", "cashOps", "queues",
-  "stockMoves", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
+  "stockMoves", "deliveries", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
 ] as const satisfies readonly Table[];
 
 type Fingerprint = Record<Table, Map<string, string>>;
@@ -653,6 +682,7 @@ async function deleteRows(tx: Tx, removed: Record<Table, string[]>): Promise<voi
   await each("cashOps", (ids) => tx.cashOp.deleteMany(where(ids)));
   await each("queues", (ids) => tx.heldQueue.deleteMany(where(ids)));
   await each("stockMoves", (ids) => tx.stockMovement.deleteMany(where(ids)));
+  await each("deliveries", (ids) => tx.delivery.deleteMany(where(ids)));
   await each("syncEvents", (ids) => tx.syncEvent.deleteMany(where(ids)));
   await each("shifts", (ids) => tx.shift.deleteMany(where(ids)));
   await each("branchStock", (keys) =>
@@ -1006,6 +1036,14 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
   for (const row of snapshot.stockMoves.filter((r) => before.stockMoves.has(r.id))) {
     await client.stockMovement.update({ where: { id: row.id }, data: { branchId: row.branchId, note: row.note } });
   }
+  for (const row of snapshot.deliveries) {
+    const canceledAt = row.canceledAt ? new Date(row.canceledAt) : null;
+    await client.delivery.upsert({
+      where: { id: row.id },
+      create: { ...row, canceledAt, createdAt: new Date(row.createdAt) },
+      update: { branchId: row.branchId, canceledAt },
+    });
+  }
   for (const row of snapshot.syncEvents) {
     await client.syncEvent.upsert({
       where: { id: row.id },
@@ -1197,6 +1235,7 @@ export async function resetPrismaStore(): Promise<void> {
     prisma.cashOp.deleteMany(),
     prisma.heldQueue.deleteMany(),
     prisma.stockMovement.deleteMany(),
+    prisma.delivery.deleteMany(),
     prisma.syncEvent.deleteMany(),
     prisma.shift.deleteMany(),
     prisma.productBarcode.deleteMany(),

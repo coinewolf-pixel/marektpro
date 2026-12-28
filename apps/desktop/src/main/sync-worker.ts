@@ -14,6 +14,7 @@ export interface SyncPullResponse {
   serverTime?: string;
   features?: string[];
   catalogVersion?: string;
+  suppliers?: string[];
   store?: { id?: string; publicId?: string; industries?: string[]; allIndustries?: boolean };
   branch?: { id?: string; publicId?: string };
   terminal?: { id?: string; publicId?: string; bindToken?: string };
@@ -312,6 +313,7 @@ export class SyncWorker {
     if (Array.isArray(body.products) && body.products.length > 0) {
       db.applyCatalogPull(body.products, { stock });
     }
+    if (Array.isArray(body.suppliers)) db.rememberSuppliers(body.suppliers);
     if (body.serverTime) db.setMeta("catalogCursor", body.serverTime);
     if (stock) db.setMeta("stockSynced", "1");
     if (Array.isArray(body.masterCatalog) && body.masterCatalog.length > 0) {

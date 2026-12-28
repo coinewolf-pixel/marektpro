@@ -1,7 +1,23 @@
-import { useEffect, useRef, useState } from "react";
-import { formatAmdAmount, parseQty, receiveProduct, receiveScan, roundQty, settleReceive, type Locale, type ReceiveLine } from "@marketpro/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  deliveryTotal,
+  EMPTY_DELIVERY,
+  formatAmdAmount,
+  lineMoney,
+  parsePrice,
+  parseQty,
+  receiveProduct,
+  receiveScan,
+  roundQty,
+  sameDelivery,
+  settleReceive,
+  type DeliveryInfo,
+  type Locale,
+  type ReceiveLine,
+} from "@marketpro/shared";
 import { listenForScans } from "../devices/scanner";
-import type { ProductRecord } from "../shared/types";
+import type { DeliveryRecord, ProductRecord } from "../shared/types";
+import { DeliveryList } from "./DeliveryList";
 import { EMPTY_PRODUCT, ProductDrawer, type ProductForm } from "./ProductDrawer";
 import { dt, unitLabel } from "./i18n";
 import { useDeviceAction } from "./useDeviceAction";
@@ -12,24 +28,25 @@ const DRAFT_KEY = "marketpro.receive";
 interface Draft {
   batchId: string;
   lines: ReceiveLine[];
+  delivery: DeliveryInfo;
 }
 
 function newDraft(): Draft {
-  return { batchId: crypto.randomUUID(), lines: [] };
+  return { batchId: crypto.randomUUID(), lines: [], delivery: EMPTY_DELIVERY };
 }
 
 function loadDraft(): Draft {
   try {
     const saved = JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? "") as Draft;
-    if (saved.batchId && Array.isArray(saved.lines)) return saved;
+    if (saved.batchId && Array.isArray(saved.lines)) return { ...saved, delivery: { ...EMPTY_DELIVERY, ...saved.delivery } };
   } catch {
     // черновика нет
   }
   return newDraft();
 }
 
-/** Поле количества: значение применяется по Enter или уходу из поля. */
-function QtyInput({ value, label, onCommit }: { value: number; label: string; onCommit: (qty: number) => void }) {
+/** Поле количества или цены: значение применяется по Enter или уходу из поля. */
+function NumberInput({ value, label, parse, onCommit }: { value: number; label: string; parse: (text: string) => number | null; onCommit: (value: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <input
@@ -42,8 +59,8 @@ function QtyInput({ value, label, onCommit }: { value: number; label: string; on
         if (e.key === "Enter") e.currentTarget.blur();
       }}
       onBlur={() => {
-        const qty = parseQty(draft ?? "");
-        if (qty !== null) onCommit(qty);
+        const next = parse(draft ?? "");
+        if (next !== null) onCommit(next);
         setDraft(null);
       }}
     />
@@ -67,6 +84,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
   const [form, setForm] = useState<ProductForm | null>(null);
   const [clearing, setClearing] = useState(false);
   const [received, setReceived] = useState<Array<{ productId: string; qty: number; unit: string }> | null>(null);
+  const [past, setPast] = useState<{ deliveries: DeliveryRecord[]; suppliers: string[] }>({ deliveries: [], suppliers: [] });
   const { busy, error, run } = useDeviceAction(locale);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -75,8 +93,16 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
   const known = lines.filter((line) => line.productId);
   const unknown = lines.length - known.length;
   const totalQty = roundQty(known.reduce((sum, line) => sum + line.qty, 0));
+  const costOf = (line: ReceiveLine) => line.costPriceAmd ?? byId.get(line.productId ?? "")?.costPriceAmd ?? null;
+  const total = deliveryTotal(known.map((line) => ({ qty: line.qty, costPriceAmd: costOf(line) })));
+  const twice = sameDelivery(past.deliveries, draft.delivery);
+  const setDelivery = (values: Partial<DeliveryInfo>) => setDraft((prev) => ({ ...prev, delivery: { ...prev.delivery, ...values } }));
   const name = (p: ProductRecord) => (locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy;
 
+  const loadPast = useCallback(async () => setPast(await window.marketpro.listDeliveries()), []);
+  useEffect(() => {
+    void loadPast().catch(() => undefined);
+  }, [loadPast]);
   useEffect(() => {
     try {
       window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
@@ -128,6 +154,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
       await window.marketpro.receiveStock({
         batchId: draft.batchId,
         lines: known.map((line) => ({ productId: line.productId!, qty: line.qty, costPriceAmd: line.costPriceAmd })),
+        delivery: draft.delivery,
       }).catch((err: unknown) => {
         // приёмка уже прошла, а программа закрылась раньше, чем список очистился
         if (String(err).includes("already_received")) setDraft(newDraft());
@@ -135,6 +162,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
       });
       setReceived(known.map((line) => ({ productId: line.productId!, qty: line.qty, unit: byId.get(line.productId!)?.unit ?? "" })));
       setDraft({ ...newDraft(), lines: lines.filter((line) => !line.productId) });
+      await loadPast();
       await onReload();
     });
 
@@ -151,6 +179,23 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
         </div>
         <button onClick={onClose}>{dt(locale, "receive.back")}</button>
       </div>
+
+      <div className="invoice-head">
+        <label className="grow">
+          {dt(locale, "delivery.supplier")}
+          <input list="mp-suppliers" maxLength={120} value={draft.delivery.supplier} onChange={(e) => setDelivery({ supplier: e.target.value })} />
+          <datalist id="mp-suppliers">{past.suppliers.map((supplier) => <option key={supplier} value={supplier} />)}</datalist>
+        </label>
+        <label>
+          {dt(locale, "delivery.number")}
+          <input maxLength={40} value={draft.delivery.number} onChange={(e) => setDelivery({ number: e.target.value })} />
+        </label>
+        <label>
+          {dt(locale, "delivery.date")}
+          <input type="date" value={draft.delivery.date ?? ""} onChange={(e) => setDelivery({ date: e.target.value || null })} />
+        </label>
+      </div>
+      {twice && <div className="low-note">{dt(locale, "delivery.twice").replace("{date}", new Date(twice.createdAt).toLocaleDateString("ru-RU"))}</div>}
 
       <div className="scanbox">
         <input
@@ -202,6 +247,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
               <th className="num">{dt(locale, "receive.now")}</th>
               <th>{dt(locale, "receive.qty")}</th>
               {canCost && <th>{dt(locale, "products.cost")}</th>}
+              {canCost && <th className="num">{dt(locale, "delivery.sum")}</th>}
               <th className="num">{dt(locale, "receive.after")}</th>
               <th />
             </tr>
@@ -219,7 +265,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
                   <td>
                     <span className="stepper">
                       <button aria-label="−" onClick={() => (line.qty > 1 ? patch(line, { qty: roundQty(line.qty - 1) }) : remove(line))}>−</button>
-                      <QtyInput value={line.qty} label={dt(locale, "receive.qty")} onCommit={(qty) => patch(line, { qty })} />
+                      <NumberInput value={line.qty} parse={parseQty} label={dt(locale, "receive.qty")} onCommit={(qty) => patch(line, { qty })} />
                       <button aria-label="+" onClick={() => patch(line, { qty: roundQty(line.qty + 1) })}>+</button>
                     </span>
                   </td>
@@ -227,15 +273,17 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
                     <td>
                       {product && (
                         <span className="cost">
-                          <QtyInput
+                          <NumberInput
+                            parse={parsePrice}
                             value={line.costPriceAmd ?? product.costPriceAmd ?? 0}
                             label={dt(locale, "products.cost")}
-                            onCommit={(cost) => patch(line, { costPriceAmd: Math.round(cost) })}
+                            onCommit={(cost) => patch(line, { costPriceAmd: cost })}
                           /> ֏
                         </span>
                       )}
                     </td>
                   )}
+                  {canCost && <td className="num">{product && costOf(line) !== null ? `${formatAmdAmount(lineMoney(line.qty, costOf(line)!, 0).totalAmd)} ֏` : "—"}</td>}
                   <td className="num">{product ? <b>{roundQty(product.stockQty + line.qty)} {unitLabel(locale, product.unit)}</b> : "—"}</td>
                   <td className="actions">
                     {!product && (
@@ -256,6 +304,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
         <div className="savebar">
           <span className="grow">
             {dt(locale, "receive.positions")}: <b>{known.length}</b> · {dt(locale, "receive.qty")}: <b>{formatAmdAmount(Math.floor(totalQty))}{totalQty % 1 ? `,${String(totalQty).split(".")[1]}` : ""}</b>
+            {canCost && <> · {dt(locale, "delivery.total")}: <b>{formatAmdAmount(total)} ֏</b></>}
             {unknown > 0 && <span className="tag warn">{dt(locale, "receive.unknownCount")}: {unknown}</span>}
           </span>
           <button
@@ -273,6 +322,8 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
           <button className="accent" disabled={busy || known.length === 0} onClick={() => void accept()}>{dt(locale, "receive.accept")}</button>
         </div>
       )}
+
+      {lines.length === 0 && <DeliveryList locale={locale} rows={past.deliveries} />}
 
       {form && (
         <ProductDrawer

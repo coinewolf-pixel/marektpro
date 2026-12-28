@@ -31,6 +31,7 @@ const bridge: MarketProBridge = {
   saveProduct: (input) => ipcRenderer.invoke("products:save", input),
   deleteProduct: (id) => ipcRenderer.invoke("products:delete", id),
   stockAlerts: () => ipcRenderer.invoke("stock:alerts"),
+  listDeliveries: () => ipcRenderer.invoke("stock:deliveries"),
   receiveStock: (input) => ipcRenderer.invoke("stock:receive", input),
   searchClassifiers: (query) => ipcRenderer.invoke("classifiers:search", query),
   suggestClassifiers: (nameHy, nameRu) => ipcRenderer.invoke("classifiers:suggest", nameHy, nameRu),

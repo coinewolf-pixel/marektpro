@@ -2,13 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit, isValidClassifierCode, type ProblemArea } from "@marketpro/hdm-protocol";
-import { MAX_RECEIVE_QTY, generateIdempotencyKey, isRole, rankClassifiers, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert } from "@marketpro/shared";
+import { MAX_RECEIVE_QTY, cleanDelivery, deliveryTotal, generateIdempotencyKey, isRole, rankClassifiers, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundMoney } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
   BootstrapStaff,
   CartLine,
   ClassifierHit,
+  DeliveryRecord,
   DesktopSettings,
   MasterCatalogHit,
   HeldQueueRecord,
@@ -459,7 +460,7 @@ export class MarketProDb {
       if (!Number.isFinite(qty) || qty <= 0 || qty > MAX_RECEIVE_QTY) throw new Error("invalid_qty");
       const product = this.getProduct(line.productId);
       if (!product || !product.isActive) throw new Error("product_not_found");
-      const cost = line.costPriceAmd == null ? undefined : Math.round(Number(line.costPriceAmd));
+      const cost = line.costPriceAmd == null ? undefined : roundMoney(Number(line.costPriceAmd));
       if (cost !== undefined && !(cost >= 0)) throw new Error("invalid_cost");
       const known = lines.get(product.id);
       lines.set(product.id, {
@@ -471,6 +472,10 @@ export class MarketProDb {
     if (lines.size === 0) throw new Error("empty_batch");
     const batchId = input.batchId || generateIdempotencyKey();
     const createdAt = nowIso();
+    const delivery = cleanDelivery(input.delivery);
+    const taken = [...lines.values()].map(({ product, qty, costPriceAmd }) => ({
+      productId: product.id, nameHy: product.nameHy, nameRu: product.nameRu, unit: product.unit, qty, costPriceAmd: costPriceAmd ?? product.costPriceAmd,
+    }));
     this.sqlite.transaction(() => {
       if (this.sqlite.prepare("SELECT 1 FROM outbox_events WHERE idempotency_key = ?").get(batchId)) throw new Error("already_received");
       const add = this.sqlite.prepare(
@@ -481,6 +486,7 @@ export class MarketProDb {
         batchId,
         type: "receive",
         createdAt,
+        delivery,
         lines: [...lines.values()].map(({ product, qty, costPriceAmd }) => ({
           productId: product.id,
           sku: product.sku,
@@ -488,8 +494,31 @@ export class MarketProDb {
           ...(costPriceAmd === undefined ? {} : { costPriceAmd }),
         })),
       });
+      this.sqlite
+        .prepare("INSERT INTO deliveries (id, supplier, number, invoice_date, total_amd, lines_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(batchId, delivery.supplier, delivery.number, delivery.date, deliveryTotal(taken), JSON.stringify(taken), createdAt);
+      this.rememberSuppliers([delivery.supplier]);
     })();
     return [...lines.keys()].map((id) => this.getProduct(id)!);
+  }
+
+  rememberSuppliers(names: string[]): void {
+    const add = this.sqlite.prepare("INSERT OR IGNORE INTO suppliers (name) VALUES (?)");
+    for (const name of names) if (name) add.run(name);
+  }
+
+  listSuppliers(): string[] {
+    return (this.sqlite.prepare("SELECT name FROM suppliers ORDER BY name").all() as Array<{ name: string }>).map((row) => row.name);
+  }
+
+  listDeliveries(limit = 50): DeliveryRecord[] {
+    const rows = this.sqlite.prepare("SELECT * FROM deliveries ORDER BY created_at DESC, rowid DESC LIMIT ?").all(limit) as Array<{
+      id: string; supplier: string; number: string; invoice_date: string | null; total_amd: number; lines_json: string; created_at: string;
+    }>;
+    return rows.map((row) => ({
+      id: row.id, supplier: row.supplier, number: row.number, invoiceDate: row.invoice_date, totalAmd: row.total_amd,
+      lines: JSON.parse(row.lines_json) as DeliveryRecord["lines"], createdAt: row.created_at,
+    }));
   }
 
   /** Что заканчивается: по минимуму из карточки и по тому, как товар продаётся на этой кассе. */

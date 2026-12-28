@@ -221,6 +221,20 @@ export interface StockMove {
   createdAt: string;
 }
 
+/** Приход по накладной поставщика; его строки лежат в движениях с номером «<id>:<строка>». */
+export interface Delivery {
+  id: string;
+  storeId: string;
+  branchId: string;
+  supplier: string;
+  number: string;
+  invoiceDate: string | null;
+  totalAmd: number;
+  positions: number;
+  canceledAt: string | null;
+  createdAt: string;
+}
+
 export interface SyncEvent {
   id: string;
   idempotencyKey: string;
@@ -351,6 +365,7 @@ export interface DatabaseShape {
   cashOps: CashOp[];
   queues: HeldQueue[];
   stockMoves: StockMove[];
+  deliveries: Delivery[];
   syncEvents: SyncEvent[];
   subscriptions: Subscription[];
   invoices: Invoice[];
@@ -374,6 +389,7 @@ export function emptyDatabase(): DatabaseShape {
     cashOps: [],
     queues: [],
     stockMoves: [],
+    deliveries: [],
     syncEvents: [],
     subscriptions: [],
     invoices: [],

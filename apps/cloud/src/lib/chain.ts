@@ -117,6 +117,9 @@ export function ensureChainShape(db: DatabaseShape): DatabaseShape {
     if (!move.branchId) move.branchId = defaultBranch(db, move.storeId)?.id ?? "";
     if (move.counterpartBranchId === undefined) move.counterpartBranchId = null;
   }
+  for (const delivery of db.deliveries) {
+    if (!delivery.branchId) delivery.branchId = defaultBranch(db, delivery.storeId)?.id ?? "";
+  }
   for (const event of db.syncEvents) {
     if (!event.branchId) event.branchId = defaultBranch(db, event.storeId)?.id ?? "";
     if (event.deviceId === undefined) event.deviceId = null;

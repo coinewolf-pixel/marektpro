@@ -5,7 +5,7 @@ import {
   calculateRefundSplit,
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
-import { CLOUD_FEATURE_STOCK, defaultStoreIndustries, fiscalDiscount, lineMoney, matchProductByBarcode, normalizeIndustries, roundMoney, roundQty, sumMoney, suggestQuickTile, type OutboxEvent, type Role } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, cleanDelivery, defaultStoreIndustries, deliveryTotal, fiscalDiscount, lineMoney, matchProductByBarcode, normalizeIndustries, roundMoney, roundQty, sumMoney, suggestQuickTile, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
 import { addDays, evaluateSubscription, shownInvoice } from "./billing";
 import { DomainError } from "./domain-error";
 import { assertStoreActive } from "./store-status";
@@ -48,6 +48,7 @@ import type {
   BranchFilter,
   CashOp,
   DatabaseShape,
+  Delivery,
   HeldQueue,
   Invoice,
   Product,
@@ -404,36 +405,13 @@ export async function deleteProduct(storeId: string, id: string) {
   });
 }
 
+/** Движение одного товара из кабинета: та же операция, что и список, только из одной строки. */
 export async function applyStockMove(
   storeId: string,
   input: { productId: string; type: StockMoveType; qty: number; costPriceAmd?: number | null; note?: string; branchId?: string | null }
 ) {
-  return mutateDb({ store: storeId, products: { ids: [input.productId] }, moves: {} }, (db) => {
-    const product = db.products.find((p) => p.id === input.productId && p.storeId === storeId);
-    if (!product) throw new DomainError("not_found", 404);
-    const branchId = operationalBranchId(db, storeId, input.branchId);
-    const row = stockRow(db, branchId, product.id);
-    if (input.type === "receive") row.stockQty += input.qty;
-    else if (input.type === "writeoff") row.stockQty -= input.qty;
-    else if (input.type === "inventory") row.stockQty = input.qty;
-    else throw new DomainError("invalid_move");
-    if (input.costPriceAmd != null) product.costPriceAmd = input.costPriceAmd;
-    product.updatedAt = nowIso();
-    syncCatalogStockMirror(db, product);
-    db.stockMoves.push({
-      id: newId(),
-      storeId,
-      branchId,
-      productId: product.id,
-      type: input.type,
-      qty: input.qty,
-      costPriceAmd: input.costPriceAmd ?? null,
-      note: input.note ?? null,
-      counterpartBranchId: null,
-      createdAt: nowIso(),
-    });
-    return overlayProduct(db, product, branchId);
-  });
+  const { productId, qty, costPriceAmd, ...rest } = input;
+  return (await applyStockBatch(storeId, { ...rest, lines: [{ productId, qty, costPriceAmd }] }))[0]!;
 }
 
 export interface StockBatchLine {
@@ -456,10 +434,12 @@ function applyStockLines(
   db: DatabaseShape,
   storeId: string,
   branchId: string,
-  batch: { batchId: string; type: StockBatchType; lines: StockBatchLine[]; note?: string | null; createdAt?: string }
+  batch: { batchId: string; type: StockBatchType; lines: StockBatchLine[]; note?: string | null; createdAt?: string; delivery?: DeliveryInfo }
 ): Product[] {
   const touched: Product[] = [];
   if (batchApplied(db, batch.batchId)) return touched;
+  const createdAt = batch.createdAt ?? nowIso();
+  const taken: Array<{ qty: number; costPriceAmd: number | null }> = [];
   batch.lines.forEach((line, index) => {
     const product =
       db.products.find((p) => p.storeId === storeId && p.id === line.productId) ??
@@ -468,7 +448,10 @@ function applyStockLines(
     if (!product || !Number.isFinite(qty)) return;
     const row = stockRow(db, branchId, product.id);
     row.stockQty = roundQty(batch.type === "inventory" ? qty : row.stockQty + (batch.type === "writeoff" ? -qty : qty));
-    if (line.costPriceAmd != null) product.costPriceAmd = Math.round(Number(line.costPriceAmd));
+    const newCost = line.costPriceAmd == null ? null : roundMoney(Number(line.costPriceAmd));
+    // цену в накладной не меняли: приход считается по той, что в карточке
+    const costPriceAmd = newCost ?? (batch.type === "receive" ? product.costPriceAmd : null);
+    if (newCost !== null) product.costPriceAmd = newCost;
     product.updatedAt = nowIso();
     syncCatalogStockMirror(db, product);
     db.stockMoves.push({
@@ -478,19 +461,35 @@ function applyStockLines(
       productId: product.id,
       type: batch.type,
       qty,
-      costPriceAmd: line.costPriceAmd ?? null,
+      costPriceAmd,
       note: batch.note ?? null,
       counterpartBranchId: null,
-      createdAt: batch.createdAt ?? nowIso(),
+      createdAt,
     });
     touched.push(product);
+    taken.push({ qty, costPriceAmd });
   });
+  if (batch.type === "receive" && taken.length > 0) {
+    const info = cleanDelivery(batch.delivery);
+    db.deliveries.push({
+      id: batch.batchId,
+      storeId,
+      branchId,
+      supplier: info.supplier,
+      number: info.number,
+      invoiceDate: info.date,
+      totalAmd: deliveryTotal(taken),
+      positions: taken.length,
+      canceledAt: null,
+      createdAt,
+    });
+  }
   return touched;
 }
 
 export async function applyStockBatch(
   storeId: string,
-  input: { batchId?: string; type: string; lines: StockBatchLine[]; note?: string; branchId?: string | null }
+  input: { batchId?: string; type: string; lines: StockBatchLine[]; note?: string; branchId?: string | null; delivery?: DeliveryInfo }
 ) {
   const { type, lines } = input;
   if (!isBatchType(type) || !Array.isArray(lines) || lines.length === 0 || lines.length > 1000) throw new DomainError("invalid_move");
@@ -501,14 +500,69 @@ export async function applyStockBatch(
     if (!Number.isFinite(qty) || qty < min || qty > 1_000_000 || !(cost >= 0)) throw new DomainError("invalid_move");
   }
   const batchId = /^[\w-]{8,64}$/.test(input.batchId ?? "") ? `${storeId}:${input.batchId}` : newId();
-  return mutateDb({ store: storeId, products: { ids: lines.map((line) => line.productId ?? "") }, moves: { batches: [batchId] } }, (db) => {
+  return mutateDb({ store: storeId, products: { ids: lines.map((line) => line.productId ?? "") }, moves: { batches: [batchId] }, deliveries: {} }, (db) => {
     if (lines.some((line) => !db.products.some((p) => p.id === line.productId && p.storeId === storeId))) {
       throw new DomainError("not_found", 404);
     }
     const branchId = operationalBranchId(db, storeId, input.branchId);
     if (batchApplied(db, batchId)) throw new DomainError("already_received", 409);
-    return applyStockLines(db, storeId, branchId, { batchId, type, lines, note: input.note }).map((p) => overlayProduct(db, p, branchId));
+    return applyStockLines(db, storeId, branchId, { batchId, type, lines, note: input.note, delivery: input.delivery }).map((p) => overlayProduct(db, p, branchId));
   });
+}
+
+const DELIVERIES_SHOWN = 300;
+
+export async function listDeliveries(storeId: string, branchId?: string | null): Promise<Delivery[]> {
+  const filter = resolveBranchFilter(await readDb({ store: storeId }), storeId, branchId);
+  const db = await readDb({ store: storeId, deliveries: { latest: { limit: DELIVERIES_SHOWN, ...(filter === "all" ? {} : { branchId: filter }) } } });
+  return [...db.deliveries].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export interface DeliveryLine {
+  productId: string;
+  nameHy: string;
+  nameRu: string;
+  unit: string;
+  qty: number;
+  costPriceAmd: number | null;
+}
+
+export async function getDelivery(storeId: string, id: string): Promise<{ delivery: Delivery; lines: DeliveryLine[] }> {
+  const { deliveries, stockMoves } = await readDb({ store: storeId, deliveries: { ids: [id] }, moves: { batches: [id] } });
+  const delivery = deliveries.find((d) => d.id === id);
+  if (!delivery) throw new DomainError("not_found", 404);
+  const moves = stockMoves.filter((m) => m.type === "receive");
+  const { products } = await readDb({ store: storeId, products: { ids: moves.map((m) => m.productId) } });
+  const byId = new Map(products.map((p) => [p.id, p]));
+  return {
+    delivery,
+    lines: moves
+      .sort((a, b) => Number(a.id.slice(id.length + 1)) - Number(b.id.slice(id.length + 1)))
+      .map((m) => {
+        const product = byId.get(m.productId);
+        return { productId: m.productId, nameHy: product?.nameHy ?? "", nameRu: product?.nameRu ?? "", unit: product?.unit ?? "", qty: m.qty, costPriceAmd: m.costPriceAmd };
+      }),
+  };
+}
+
+/** Ошибочный приход: товар уходит с остатка обратно, а сам приход остаётся в журнале с пометкой. */
+export async function cancelDelivery(storeId: string, id: string): Promise<Delivery> {
+  const { lines } = await getDelivery(storeId, id);
+  return mutateDb(
+    { store: storeId, products: { ids: lines.map((line) => line.productId) }, moves: { batches: [id] }, deliveries: { ids: [id] } },
+    (db) => {
+      const delivery = db.deliveries.find((d) => d.id === id);
+      if (!delivery) throw new DomainError("not_found", 404);
+      if (delivery.canceledAt) return delivery;
+      applyStockLines(db, storeId, delivery.branchId, {
+        batchId: `${id}:cancel`,
+        type: "writeoff",
+        lines: lines.map(({ productId, qty }) => ({ productId, qty })),
+      });
+      delivery.canceledAt = nowIso();
+      return delivery;
+    }
+  );
 }
 
 /** Складские события кассы: приход со сканера и однократная сверка остатков. */
@@ -522,6 +576,7 @@ function applyStockSyncEvent(db: DatabaseShape, storeId: string, event: OutboxEv
       type: payload.type,
       lines,
       createdAt: typeof payload.createdAt === "string" ? payload.createdAt : undefined,
+      delivery: cleanDelivery(payload.delivery),
     });
     return;
   }
@@ -1564,6 +1619,7 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
     products: { ids: [...ids], skus: [...skus], barcodes: [...barcodes] },
     sales: { receipts: [...receipts], shifts: [...shifts], closing: [...closing], closingOpen: opens, cashOps: [...cashOps] },
     moves: snapshot ? { all: true } : { batches: events.flatMap((e) => (e?.eventType === "STOCK_MOVED" ? [`${storeId}:${e.idempotencyKey}`] : [])) },
+    deliveries: {},
     events: { keys, perTill: snapshot },
     catalog: { barcodes: [...barcodes] },
   };
@@ -1895,7 +1951,7 @@ export async function pullCatalog(
   await ensureMasterCatalogSeeded();
   const sinceMs = since ? Date.parse(since) : NaN;
   const from = Number.isFinite(sinceMs) ? new Date(sinceMs - PULL_OVERLAP_MS).toISOString() : "";
-  const db = await readDb({ store: storeId, products: { updatedFrom: from } });
+  const db = await readDb({ store: storeId, products: { updatedFrom: from }, deliveries: { latest: { limit: DELIVERIES_SHOWN, from } } });
   const owner = db.stores.find((s) => s.id === storeId);
   if (owner) assertStoreActive(owner);
   let terminal: Terminal | undefined;
@@ -1936,6 +1992,8 @@ export async function pullCatalog(
       industry: item.industry,
       defaultQuickTile: item.defaultQuickTile,
     })),
+    /** Новые поставщики с прошлой сверки: касса подсказывает их при приёмке. */
+    suppliers: [...new Set(db.deliveries.map((d) => d.supplier).filter(Boolean))],
     features: CLOUD_FEATURES,
     serverTime,
   };
