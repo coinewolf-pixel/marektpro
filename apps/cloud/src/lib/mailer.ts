@@ -9,6 +9,7 @@ export interface MailMessage {
   text: string;
   html?: string;
   replyTo?: string;
+  attachments?: Array<{ filename: string; contentType: string; content: Uint8Array }>;
 }
 
 const KEY = "mail";
@@ -73,22 +74,23 @@ export async function mailConfigured(): Promise<boolean> {
 export async function sendMail(message: MailMessage): Promise<void> {
   const server = await mailServer();
   const { to, subject, text, html, replyTo } = message;
+  const files = message.attachments?.map((file) => ({ ...file, content: Buffer.from(file.content) }));
   // ящик, указанный в админке, главнее старых настроек в файле сервера
   if (process.env.RESEND_API_KEY && server?.source !== "admin") {
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({ from: process.env.MAIL_FROM || DEFAULT_FROM, to: [to], subject, text, ...(html ? { html } : {}), ...(replyTo ? { reply_to: replyTo } : {}) }),
+      body: JSON.stringify({ from: process.env.MAIL_FROM || DEFAULT_FROM, to: [to], subject, text, ...(html ? { html } : {}), ...(replyTo ? { reply_to: replyTo } : {}), ...(files ? { attachments: files.map((file) => ({ filename: file.filename, content: file.content.toString("base64") })) } : {}) }),
     });
     if (!response.ok) throw new Error(`resend_failed_${response.status}`);
     return;
   }
   if (server) {
-    await (await transport(server)).sendMail({ from: server.from, to, subject, text, ...(html ? { html } : {}), ...(replyTo ? { replyTo } : {}) });
+    await (await transport(server)).sendMail({ from: server.from, to, subject, text, ...(html ? { html } : {}), ...(replyTo ? { replyTo } : {}), ...(files ? { attachments: files } : {}) });
     return;
   }
   if (process.env.NODE_ENV !== "production") {
-    console.info(`[marketpro-mail] ${to}: ${subject}\n${text}`);
+    console.info(`[marketpro-mail] ${to}: ${subject}${files ? ` [${files.map((file) => file.filename).join(", ")}]` : ""}\n${text}`);
     return;
   }
   throw new Error("mailer_not_configured");

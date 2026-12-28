@@ -20,9 +20,8 @@ const month = (iso: string) => new Intl.DateTimeFormat("en-CA", { year: "numeric
 export default function AdminOverviewPage() {
   const { t } = useLocale();
   const { contacts } = useUi();
-  const { stores, payments, plans, offer, error, setError, reload, api } = useAdminData();
+  const { stores, payments, plans, offer, error, reload, api } = useAdminData();
   const [paying, setPaying] = useState<AdminStore | null>(null);
-  const [busy, setBusy] = useState(false);
   useAutoRefresh(reload, 60_000);
 
   if (!stores) return <p className={error ? "error" : "muted"}>{error || t("common.loading")}</p>;
@@ -33,18 +32,6 @@ export default function AdminOverviewPage() {
   const attention = stores
     .filter((s) => s.status === "active" && daysLeft(s.subscription.endsAt) <= SOON_DAYS)
     .sort((a, b) => a.subscription.endsAt.localeCompare(b.subscription.endsAt));
-
-  async function act(action: "confirm" | "cancel", billNo: string) {
-    setBusy(true);
-    try {
-      await api("/api/admin/payments", { action, billNo });
-      await reload();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <div className="page">
@@ -79,7 +66,7 @@ export default function AdminOverviewPage() {
       {pending.length > 0 ? (
         <section>
           <h2>{t("admin.waitingTitle")}</h2>
-          <PaymentsTable payments={pending} plans={plans} busy={busy} onAct={(action, billNo) => void act(action, billNo)} />
+          <PaymentsTable payments={pending} plans={plans} onChanged={reload} />
         </section>
       ) : null}
       <section>

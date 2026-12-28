@@ -1,14 +1,17 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mails: Array<{ to: string; subject: string; text: string }> = [];
+type Mail = { to: string; subject: string; text: string; attachments?: Array<{ filename: string; content: Uint8Array }> };
+const mails: Mail[] = [];
+const paidMails: Mail[] = [];
 let mailFails = false;
 vi.mock("../mailer", async (original) => ({
   ...(await original<typeof import("../mailer")>()),
   mailConfigured: async () => true,
-  sendMail: vi.fn(async (m: { to: string; subject: string; text: string }) => {
+  sendMail: vi.fn(async (m: Mail) => {
     if (mailFails) throw new Error("smtp down");
     if (m.subject.includes("Счёт")) mails.push(m);
+    if (m.subject.includes("Оплачен")) paidMails.push(m);
   }),
 }));
 
@@ -18,7 +21,9 @@ const { GET: invoicePage } = await import("../../app/api/billing/invoice/route")
 const { POST: webhook } = await import("../../app/api/telegram/webhook/route");
 const { GET: readSettings, POST: saveSettings } = await import("../../app/api/admin/settings/route");
 const { ADMIN_COOKIE, signAdminSession } = await import("../admin");
-const { noticeStage, renderInvoiceMail, runBillingCycle, saveBillingAuto } = await import("../billing-auto");
+const { POST: adminPayments } = await import("../../app/api/admin/payments/route");
+const { noticeStage, runBillingCycle, saveBillingAuto } = await import("../billing-auto");
+const { renderInvoiceMail } = await import("../invoice-mail");
 const { billingReminder, createInvoice, getInvoiceByBillNo, getStore, getSubscription, listInvoices, markInvoicePaid, registerStore, setStoreStatus } = await import("../domain");
 const { resetFileStoreForTestsAsync } = await import("../file-store");
 const { buildIdramChecksum, idramConfig } = await import("../idram");
@@ -56,6 +61,7 @@ beforeEach(async () => {
   await resetFileStoreForTestsAsync(emptyDatabase());
   await resetPlatformSettingsForTests();
   mails.length = 0;
+  paidMails.length = 0;
   calls.length = 0;
   mailFails = false;
   vi.stubEnv("SUPER_ADMIN_EMAILS", "boss@example.com");
@@ -97,6 +103,9 @@ describe("automatic invoices", () => {
     expect(mails[0]!.to).toMatch(/^b\d+@shop\.am$/);
     expect(mails[0]!.text).toContain(invoice!.billNo);
     expect(mails[0]!.text).toContain(DEFAULT_CONTACTS.bankAccount);
+    expect(mails[0]!.text).toContain(`Назначение платежа: ${invoice!.billNo}`);
+    expect(mails[0]!.attachments![0]!.filename).toBe(`MarketPro-${invoice!.billNo}.pdf`);
+    expect(Buffer.from(mails[0]!.attachments![0]!.content).subarray(0, 5).toString()).toBe("%PDF-");
     // последний день, затем льготные дни: по одному письму
     expect(await runBillingCycle(Date.now() + 3.5 * DAY)).toMatchObject({ invoiced: 0, mailed: 1 });
     expect(await runBillingCycle(Date.now() + 3.6 * DAY)).toMatchObject({ mailed: 0 });
@@ -164,13 +173,14 @@ describe("automatic invoices", () => {
 
   it("writes the letter in both languages without empty places", () => {
     const invoice = { billNo: "MP1", amountAmd: 4900, months: 1, extraTills: 0 } as never;
-    for (const stage of ["invoice", "last", "grace", "closed"] as const) {
+    for (const stage of ["invoice", "last", "grace", "closed", "paid"] as const) {
       const { text, subject } = renderInvoiceMail(stage, { invoice, storeName: "Shop", planHy: "Սկիզբ", planRu: "Старт", end: Date.UTC(2027, 0, 10), contacts: DEFAULT_CONTACTS, idram: false });
       expect(subject).toContain("MP1");
       expect(text).not.toMatch(/\{|undefined|mail\./);
       expect(text).toMatch(/[Ա-ֆ]/);
       expect(text).toMatch(/[А-я]/);
       if (stage === "grace") expect(text).toContain("13.01.2027");
+      expect(text.includes(DEFAULT_CONTACTS.bankAccount)).toBe(stage !== "paid");
     }
     expect([6 * DAY, 4 * DAY, DAY / 2, -DAY, -4 * DAY].map(noticeStage)).toEqual([null, "invoice", "last", "grace", null]);
   });
@@ -258,15 +268,47 @@ describe("Idram keys from the admin panel", () => {
   });
 });
 
+describe("payment number and letters by hand", () => {
+  const act = async (body: object) => {
+    const res = await adminPayments(new Request("https://shop.test/api/admin/payments", { method: "POST", headers: { cookie: `${ADMIN_COOKIE}=${signAdminSession("boss@example.com")}`, "content-type": "application/json" }, body: JSON.stringify(body) }));
+    return { status: res.status, ...((await res.json()) as { error?: string; sentTo?: string }) };
+  };
+
+  it("gives every invoice its own short number that is easy to write by hand", async () => {
+    const numbers = new Set<string>();
+    for (let i = 0; i < 5; i += 1) numbers.add((await createInvoice((await shop()).organizationId, "start", "bank")).billNo);
+    expect(numbers.size).toBe(5);
+    for (const billNo of numbers) expect(billNo).toMatch(/^MP\d{6}$/);
+  });
+
+  it("sends the invoice when the owner asks, thanks once for the payment, and says why a letter did not go", async () => {
+    const { organizationId } = await shop();
+    const { billNo } = await createInvoice(organizationId, "start", "bank");
+    const { status, sentTo } = await act({ action: "send", billNo });
+    expect([status, mails.map((m) => m.to)]).toEqual([200, [sentTo]]);
+    mailFails = true;
+    expect(await act({ action: "send", billNo })).toMatchObject({ status: 502, error: "mail_failed" });
+    mailFails = false;
+    await act({ action: "confirm", billNo });
+    await act({ action: "confirm", billNo });
+    const thanks = () => paidMails.filter((m) => m.to === sentTo);
+    await vi.waitFor(() => expect(thanks()).toHaveLength(1));
+    await new Promise((done) => setTimeout(done, 200));
+    expect(thanks()).toHaveLength(1);
+    expect(thanks()[0]!.text).toContain("Оплата получена");
+    expect(await act({ action: "send", billNo: "MP000000" })).toMatchObject({ status: 404 });
+  });
+});
+
 describe("invoice for the accountant", () => {
   it("shows the shop its own invoice and nobody else's, with names made safe", async () => {
     const a = await shop();
     const b = await shop();
     await mutateDb((db) => void (db.stores.find((s) => s.id === a.storeId)!.name = "<script>x</script>"));
     const invoice = await createInvoice(a.organizationId, "start", "bank");
-    const open = async (who: typeof a) => {
+    const open = async (who: typeof a, format = "") => {
       const user = (await readDb()).users.find((u) => u.storeId === who.storeId)!;
-      return invoicePage(new Request(`https://shop.test/api/billing/invoice?no=${invoice.billNo}&lang=ru`, { headers: { cookie: `mp_session=${signSession({ userId: user.id, storeId: who.storeId, organizationId: who.organizationId, role: "owner" } as never)}` } }));
+      return invoicePage(new Request(`https://shop.test/api/billing/invoice?no=${invoice.billNo}&lang=ru&format=${format}`, { headers: { cookie: `mp_session=${signSession({ userId: user.id, storeId: who.storeId, organizationId: who.organizationId, role: "owner" } as never)}` } }));
     };
     const res = await open(a);
     const html = await res.text();
@@ -275,6 +317,10 @@ describe("invoice for the accountant", () => {
     expect(html).toContain("4 900");
     expect(html).not.toContain("<script>x");
     expect((await open(b)).status).toBe(404);
+    expect((await open(b, "pdf")).status).toBe(404);
+    const file = await open(a, "pdf");
+    expect(file.headers.get("content-type")).toBe("application/pdf");
+    expect(Buffer.from(await file.arrayBuffer()).subarray(0, 5).toString()).toBe("%PDF-");
     expect((await invoicePage(new Request("https://shop.test/api/billing/invoice?no=1"))).status).toBe(401);
   });
 });

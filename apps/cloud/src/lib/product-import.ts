@@ -73,15 +73,15 @@ function normalizeHeader(value: string): string {
   return value.replace(/^\uFEFF/, "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-/** Читает CSV/TSV: разделитель , ; или табуляция определяется по первой строке, кавычки и переносы внутри кавычек поддерживаются. */
-export function readDelimited(text: string): Table {
+/** Читает CSV/TSV: разделитель , ; или табуляция определяется по первой строке, если он не задан; кавычки и переносы внутри кавычек поддерживаются. */
+export function readDelimited(text: string, given?: string): Table {
   const src = text.replace(/^\uFEFF/, "");
   const firstLine = src.split(/\r?\n/, 1)[0] ?? "";
   const counts = { ";": 0, "\t": 0, ",": 0 };
   for (const ch of firstLine) if (ch in counts) counts[ch as keyof typeof counts]++;
-  const delimiter = (Object.entries(counts).sort((a, b) => b[1] - a[1])[0]![1] > 0
+  const delimiter = given ?? ((Object.entries(counts).sort((a, b) => b[1] - a[1])[0]![1] > 0
     ? Object.entries(counts).sort((a, b) => b[1] - a[1])[0]![0]
-    : ",") as string;
+    : ",") as string);
   const table: Table = [];
   let row: string[] = [];
   let cell = "";
