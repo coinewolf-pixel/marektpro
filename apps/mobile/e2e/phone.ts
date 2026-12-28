@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { _android, type Page } from "playwright";
@@ -59,6 +60,7 @@ async function main(): Promise<void> {
   await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
   const cloudUrl = `http://${HOST}:${(site.address() as AddressInfo).port}`;
 
+  mkdirSync("e2e-shots", { recursive: true });
   const [device] = await _android.devices();
   assert(device, "Нет устройства Android");
   adb("install", "-r", APK);
