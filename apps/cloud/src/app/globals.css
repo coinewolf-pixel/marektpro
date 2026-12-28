@@ -107,6 +107,9 @@ fieldset.field { border: 1px solid var(--line); border-radius: var(--radius-s); 
 .hint { color: var(--muted); font-size: 14px; max-width: 72ch; }
 .banner { padding: 12px 15px; border-radius: var(--radius-s); background: var(--blue-soft); }
 .banner.warn { background: rgba(255, 194, 71, 0.14); }
+.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 22px; margin: 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
 .tag {
   display: inline-block; padding: 3px 10px; border-radius: 8px; background: var(--surface-3); color: #cfe0ff;
   font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums;
@@ -346,6 +349,8 @@ fieldset.field { border: 1px solid var(--line); border-radius: var(--radius-s); 
 .section .card h3 { margin-bottom: 8px; }
 .price { display: flex; flex-direction: column; gap: 10px; }
 .price strong { font-size: 28px; font-variant-numeric: tabular-nums; }
+.price.current { border-color: var(--blue); }
+.price small { font-size: 15px; font-weight: 400; color: var(--muted); }
 .price p { color: var(--muted); flex: 1; }
 .faq summary { cursor: pointer; font-weight: 700; }
 .faq p { margin-top: 10px; color: var(--muted); }

@@ -141,3 +141,38 @@ describe("one stock for the till and the cabinet", () => {
     expect(events(open(dbPath).db, "STOCK_SNAPSHOT")).toHaveLength(1);
   });
 });
+
+describe("what the till hears from the cloud", () => {
+  it("shows why the shop is paused and keeps the sale for later", async () => {
+    const { db, milk } = boundTill();
+    db.saveSettings({ locale: "ru" });
+    sell(db, milk, 1);
+    const refuse: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: "store_suspended", messageHy: "Կասեցված է", messageRu: "Доступ приостановлен" }), { status: 403 });
+    const worker = new SyncWorker({ db, getSettings: () => db.getSettings(), fetchImpl: refuse });
+    expect((await worker.syncNow()).notice).toBe("Доступ приостановлен");
+    expect(events(db, "SALE_COMPLETED")).toHaveLength(1);
+    const open = cloud(["stock"], () => 10, milk.id);
+    const back = new SyncWorker({ db, getSettings: () => db.getSettings(), fetchImpl: open.fetchImpl });
+    expect((await back.syncNow()).notice).toBeNull();
+    expect(open.received.map((e) => e.eventType)).toContain("SALE_COMPLETED");
+  });
+
+  it("asks for the common catalog only when it has changed", async () => {
+    const { db, milk } = boundTill();
+    const net = cloud(["stock"], () => 10, milk.id);
+    const item = { id: "c1", barcode: "4850000000990", nameHy: "Թեյ", nameRu: "Чай", unit: "հատ", atgCode: "0902", categoryHy: "", categoryRu: "", industry: "grocery", defaultQuickTile: false };
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const res = await net.fetchImpl(input, init);
+      if (!String(input).includes("/api/sync/pull") || String(input).includes("probe")) return res;
+      const fresh = String(input).includes("catalogVersion=1%3Aa");
+      return new Response(JSON.stringify({ ...((await res.json()) as object), catalogVersion: "1:a", masterCatalog: fresh ? [] : [item] }), { status: 200 });
+    };
+    const worker = new SyncWorker({ db, getSettings: () => db.getSettings(), fetchImpl });
+    await worker.syncNow();
+    await worker.syncNow();
+    expect(net.pulls[0]).toMatch(/catalogVersion=(&|$)/);
+    expect(net.pulls[1]).toContain("catalogVersion=1%3Aa");
+    expect(db.searchMasterCatalog("4850000000990")).toHaveLength(1);
+  });
+});

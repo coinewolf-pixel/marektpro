@@ -152,6 +152,7 @@ export interface SyncStatus {
   pendingOutboxCount: number;
   lastSyncAt: string | null;
   lastError: string | null;
+  notice: string | null;
   syncing: boolean;
 }
 

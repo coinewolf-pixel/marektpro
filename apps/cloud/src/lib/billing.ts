@@ -31,11 +31,6 @@ export function evaluateSubscription(sub: Subscription, now = new Date()): Subsc
   return { ...sub, status, graceEndsAt };
 }
 
-export function planPrice(planId: PlanId): number {
-  const known = LEGAL.plans[planId as keyof typeof LEGAL.plans];
-  return known?.priceAmd ?? LEGAL.plans.start.priceAmd;
-}
-
 export function isPlanId(value: string): value is PlanId {
   return Boolean(value && /^[a-z0-9_-]{2,32}$/i.test(value));
 }

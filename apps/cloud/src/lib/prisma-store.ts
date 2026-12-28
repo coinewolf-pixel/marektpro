@@ -7,7 +7,14 @@ import { prismaEnabled } from "./db-mode";
 import { newId } from "./ids";
 import { normalizeDatabase, seedTariffPlans } from "./normalize";
 import { getPrismaClient } from "./prisma-client";
-import { emptyDatabase, type DatabaseShape, type TaxRegime } from "./types";
+import {
+  emptyDatabase,
+  type BranchStock,
+  type DatabaseShape,
+  type MasterCatalogItem,
+  type Product,
+  type TaxRegime,
+} from "./types";
 
 export { prismaEnabled };
 
@@ -37,7 +44,46 @@ function jsonObj(value: Prisma.JsonValue | null | undefined): Record<string, unk
 
 type Tx = Prisma.TransactionClient | PrismaClient;
 
-export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Promise<DatabaseShape> {
+/** Общая база товаров большая и меняется редко: перечитываем её, только когда в ней что-то изменилось. */
+let catalogCache: { version: string; rows: MasterCatalogItem[] } | null = null;
+
+async function loadMasterCatalog(client: Tx): Promise<MasterCatalogItem[]> {
+  const stamp = await client.masterCatalogItem.aggregate({ _count: true, _max: { updatedAt: true } });
+  const version = `${stamp._count}:${stamp._max.updatedAt?.toISOString() ?? ""}`;
+  if (catalogCache?.version !== version) {
+    const rows = await client.masterCatalogItem.findMany();
+    catalogCache = {
+      version,
+      rows: rows.map((row) => ({
+        id: row.id,
+        barcode: row.barcode ?? "",
+        nameHy: row.nameHy,
+        nameRu: row.nameRu,
+        unit: row.unit,
+        atgCode: row.atgCode,
+        category: row.category,
+        categoryHy: row.categoryHy || row.category,
+        categoryRu: row.categoryRu || row.category,
+        industry: row.industry || "grocery",
+        defaultQuickTile: Boolean(row.defaultQuickTile),
+        updatedAt: isoReq(row.updatedAt),
+      })),
+    };
+  }
+  return catalogCache.rows;
+}
+
+function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = groups.get(key(row));
+    if (group) group.push(row);
+    else groups.set(key(row), [row]);
+  }
+  return groups;
+}
+
+async function loadRows(client: Tx): Promise<DatabaseShape> {
   const db = emptyDatabase();
   const [
     organizations,
@@ -76,14 +122,18 @@ export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Pr
     client.cashOp.findMany(),
     client.heldQueue.findMany(),
     client.stockMovement.findMany(),
-    client.syncEvent.findMany(),
+    // содержимое старых событий кассы никому не нужно, только их ключи
+    client.syncEvent.findMany({ omit: { payloadJson: true } }),
     client.subscription.findMany(),
     client.billingPayment.findMany(),
     client.consentRecord.findMany(),
     client.emailOtp.findMany({ orderBy: { createdAt: "desc" } }),
-    client.masterCatalogItem.findMany(),
+    loadMasterCatalog(client),
     client.tariffPlan.findMany(),
   ]);
+
+  const barcodesByProduct = groupBy(barcodes, (row) => row.productId);
+  const itemsByReceipt = groupBy(receiptItems, (row) => row.receiptId);
 
   db.organizations = organizations.map((row) => ({
     id: row.id,
@@ -182,7 +232,7 @@ export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Pr
     weightPlu: row.weightPlu,
     isActive: row.isActive,
     isQuickTile: Boolean(row.isQuickTile),
-    barcodes: barcodes.filter((b) => b.productId === row.id).map((b) => b.barcode),
+    barcodes: (barcodesByProduct.get(row.id) ?? []).map((b) => b.barcode),
     updatedAt: isoReq(row.updatedAt),
   }));
   db.branchStock = branchStock.map((row) => ({
@@ -225,8 +275,7 @@ export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Pr
     hdmRseq: row.hdmRseq,
     hdmFiscal: row.hdmFiscal,
     createdAt: isoReq(row.createdAt),
-    items: receiptItems
-      .filter((item) => item.receiptId === row.id)
+    items: (itemsByReceipt.get(row.id) ?? [])
       .map((item) => ({
         id: item.id,
         receiptId: item.receiptId,
@@ -285,7 +334,7 @@ export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Pr
     terminalId: row.terminalId,
     deviceId: row.deviceId,
     eventType: row.eventType,
-    payload: jsonObj(row.payloadJson) ?? {},
+    payload: {},
     receivedAt: isoReq(row.receivedAt),
   }));
   db.subscriptions = subscriptions.map((row) => ({
@@ -332,20 +381,7 @@ export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Pr
     consumedAt: iso(row.consumedAt),
     createdAt: isoReq(row.createdAt),
   }));
-  db.masterCatalog = masterCatalog.map((row) => ({
-    id: row.id,
-    barcode: row.barcode ?? "",
-    nameHy: row.nameHy,
-    nameRu: row.nameRu,
-    unit: row.unit,
-    atgCode: row.atgCode,
-    category: row.category,
-    categoryHy: row.categoryHy || row.category,
-    categoryRu: row.categoryRu || row.category,
-    industry: row.industry || "grocery",
-    defaultQuickTile: Boolean(row.defaultQuickTile),
-    updatedAt: isoReq(row.updatedAt),
-  }));
+  db.masterCatalog = masterCatalog.map((row) => ({ ...row }));
   db.tariffPlans = tariffPlans.map((row) => ({
     id: row.id,
     code: row.code,
@@ -361,78 +397,109 @@ export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Pr
     updatedAt: isoReq(row.updatedAt),
   }));
 
-  return ensureChainShape(normalizeDatabase(db));
+  return db;
 }
 
-function barcodeOwners(db: DatabaseShape): Map<string, string> {
-  const owners = new Map<string, string>();
-  for (const product of db.products) {
-    for (const barcode of product.barcodes) owners.set(`${product.storeId}:${barcode}`, product.id);
-  }
-  return owners;
+export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Promise<DatabaseShape> {
+  return ensureChainShape(normalizeDatabase(await loadRows(client)));
 }
 
-async function deleteMissing(tx: Tx, db: DatabaseShape): Promise<void> {
-  const ids = {
-    organizations: db.organizations.map((r) => r.id),
-    stores: db.stores.map((r) => r.id),
-    branches: db.branches.map((r) => r.id),
-    terminals: db.terminals.map((r) => r.id),
-    users: db.users.map((r) => r.id),
-    products: db.products.map((r) => r.id),
-    shifts: db.shifts.map((r) => r.id),
-    receipts: db.receipts.map((r) => r.id),
-    cashOps: db.cashOps.map((r) => r.id),
-    queues: db.queues.map((r) => r.id),
-    stockMoves: db.stockMoves.map((r) => r.id),
-    syncEvents: db.syncEvents.map((r) => r.id),
-    subscriptions: db.subscriptions.map((r) => r.id),
-    invoices: db.invoices.map((r) => r.id),
-    consents: db.consents.map((r) => r.id),
-    emailOtps: db.emailOtps.map((r) => r.id),
-    masterCatalog: db.masterCatalog.map((r) => r.id),
-    tariffPlans: db.tariffPlans.map((r) => r.id),
+type Table = Exclude<keyof DatabaseShape, "version">;
+
+/** Порядок записи: сначала те, на кого ссылаются. Удаление идёт в обратном порядке. */
+const TABLES = [
+  "organizations", "stores", "branches", "terminals", "users", "products", "branchStock", "shifts", "receipts", "cashOps", "queues",
+  "stockMoves", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
+] as const satisfies readonly Table[];
+
+type Fingerprint = Record<Table, Map<string, string>>;
+
+function rowKey(row: object): string {
+  const { id, branchId, productId } = row as { id?: string; branchId?: string; productId?: string };
+  return id ?? `${branchId}:${productId}`;
+}
+
+function fingerprint(db: DatabaseShape): Fingerprint {
+  return Object.fromEntries(
+    TABLES.map((table) => [table, new Map((db[table] as object[]).map((row) => [rowKey(row), JSON.stringify(row)]))])
+  ) as Fingerprint;
+}
+
+/**
+ * Читает базу, выполняет изменение и записывает только то, что изменилось.
+ * Раньше на каждую продажу переписывались все строки всех магазинов.
+ */
+export async function mutatePrismaDatabase<T>(fn: (db: DatabaseShape) => T): Promise<{ result: T; db: DatabaseShape }> {
+  let catalogTouched = false;
+  const done = await withPrismaTransaction(async (tx) => {
+    const rows = await loadRows(tx);
+    const before = fingerprint(rows);
+    const db = ensureChainShape(normalizeDatabase(rows));
+    const result = fn(db);
+    const after = ensureChainShape(normalizeDatabase(db));
+    const changed = emptyDatabase();
+    const removed = {} as Record<Table, string[]>;
+    for (const table of TABLES) {
+      const old = before[table];
+      const list = after[table] as object[];
+      (changed as unknown as Record<Table, object[]>)[table] = list.filter((row) => old.get(rowKey(row)) !== JSON.stringify(row));
+      const alive = new Set(list.map(rowKey));
+      removed[table] = [...old.keys()].filter((key) => !alive.has(key));
+    }
+    await deleteRows(tx, removed);
+    await writeRows(tx, changed, before);
+    catalogTouched = changed.masterCatalog.length > 0 || removed.masterCatalog.length > 0;
+    return { result, db: after };
+  });
+  if (catalogTouched) catalogCache = null;
+  return done;
+}
+
+const CHUNK = 1000;
+
+function chunks<T>(rows: T[]): T[][] {
+  return Array.from({ length: Math.ceil(rows.length / CHUNK) }, (_, i) => rows.slice(i * CHUNK, (i + 1) * CHUNK));
+}
+
+async function deleteRows(tx: Tx, removed: Record<Table, string[]>): Promise<void> {
+  const each = async (table: Table, run: (ids: string[]) => Promise<unknown>) => {
+    for (const ids of chunks(removed[table])) await run(ids);
   };
-
-  await tx.receiptItem.deleteMany({ where: { receiptId: { notIn: ids.receipts.length ? ids.receipts : ["__none__"] } } });
-  await tx.receipt.deleteMany({ where: { id: { notIn: ids.receipts.length ? ids.receipts : ["__none__"] } } });
-  await tx.cashOp.deleteMany({ where: { id: { notIn: ids.cashOps.length ? ids.cashOps : ["__none__"] } } });
-  await tx.heldQueue.deleteMany({ where: { id: { notIn: ids.queues.length ? ids.queues : ["__none__"] } } });
-  await tx.stockMovement.deleteMany({ where: { id: { notIn: ids.stockMoves.length ? ids.stockMoves : ["__none__"] } } });
-  await tx.syncEvent.deleteMany({ where: { id: { notIn: ids.syncEvents.length ? ids.syncEvents : ["__none__"] } } });
-  await tx.shift.deleteMany({ where: { id: { notIn: ids.shifts.length ? ids.shifts : ["__none__"] } } });
-  const owners = barcodeOwners(db);
-  const stockKeys = db.branchStock.map((row) => `${row.branchId}:${row.productId}`);
-  const existingBarcodes = await tx.productBarcode.findMany();
-  for (const row of existingBarcodes) {
-    // код, перешедший к другому товару, освобождается до записи новых
-    if (owners.get(`${row.storeId}:${row.barcode}`) !== row.productId) {
-      await tx.productBarcode.delete({ where: { id: row.id } });
-    }
-  }
-  const existingStock = await tx.branchStock.findMany();
-  for (const row of existingStock) {
-    if (!stockKeys.includes(`${row.branchId}:${row.productId}`)) {
-      await tx.branchStock.delete({ where: { branchId_productId: { branchId: row.branchId, productId: row.productId } } });
-    }
-  }
-  await tx.product.deleteMany({ where: { id: { notIn: ids.products.length ? ids.products : ["__none__"] } } });
-  await tx.terminal.deleteMany({ where: { id: { notIn: ids.terminals.length ? ids.terminals : ["__none__"] } } });
-  await tx.branch.deleteMany({ where: { id: { notIn: ids.branches.length ? ids.branches : ["__none__"] } } });
-  await tx.billingPayment.deleteMany({ where: { id: { notIn: ids.invoices.length ? ids.invoices : ["__none__"] } } });
-  await tx.subscription.deleteMany({ where: { id: { notIn: ids.subscriptions.length ? ids.subscriptions : ["__none__"] } } });
-  await tx.consentRecord.deleteMany({ where: { id: { notIn: ids.consents.length ? ids.consents : ["__none__"] } } });
-  await tx.user.deleteMany({ where: { id: { notIn: ids.users.length ? ids.users : ["__none__"] } } });
-  await tx.store.deleteMany({ where: { id: { notIn: ids.stores.length ? ids.stores : ["__none__"] } } });
-  await tx.organization.deleteMany({ where: { id: { notIn: ids.organizations.length ? ids.organizations : ["__none__"] } } });
-  await tx.emailOtp.deleteMany({ where: { id: { notIn: ids.emailOtps.length ? ids.emailOtps : ["__none__"] } } });
-  await tx.masterCatalogItem.deleteMany({ where: { id: { notIn: ids.masterCatalog.length ? ids.masterCatalog : ["__none__"] } } });
-  await tx.tariffPlan.deleteMany({ where: { id: { notIn: ids.tariffPlans.length ? ids.tariffPlans : ["__none__"] } } });
+  const where = (ids: string[]) => ({ where: { id: { in: ids } } });
+  await each("receipts", (ids) => tx.receipt.deleteMany(where(ids)));
+  await each("cashOps", (ids) => tx.cashOp.deleteMany(where(ids)));
+  await each("queues", (ids) => tx.heldQueue.deleteMany(where(ids)));
+  await each("stockMoves", (ids) => tx.stockMovement.deleteMany(where(ids)));
+  await each("syncEvents", (ids) => tx.syncEvent.deleteMany(where(ids)));
+  await each("shifts", (ids) => tx.shift.deleteMany(where(ids)));
+  await each("branchStock", (keys) =>
+    tx.branchStock.deleteMany({
+      where: { OR: keys.map((key) => ({ branchId: key.slice(0, key.indexOf(":")), productId: key.slice(key.indexOf(":") + 1) })) },
+    })
+  );
+  await each("products", (ids) => tx.product.deleteMany(where(ids)));
+  await each("terminals", (ids) => tx.terminal.deleteMany(where(ids)));
+  await each("branches", (ids) => tx.branch.deleteMany(where(ids)));
+  await each("invoices", (ids) => tx.billingPayment.deleteMany(where(ids)));
+  await each("subscriptions", (ids) => tx.subscription.deleteMany(where(ids)));
+  await each("consents", (ids) => tx.consentRecord.deleteMany(where(ids)));
+  await each("users", (ids) => tx.user.deleteMany(where(ids)));
+  await each("stores", (ids) => tx.store.deleteMany(where(ids)));
+  await each("organizations", (ids) => tx.organization.deleteMany(where(ids)));
+  await each("emailOtps", (ids) => tx.emailOtp.deleteMany(where(ids)));
+  await each("masterCatalog", (ids) => tx.masterCatalogItem.deleteMany(where(ids)));
+  await each("tariffPlans", (ids) => tx.tariffPlan.deleteMany(where(ids)));
 }
 
+/** Полная запись в пустую базу (тесты и первичное наполнение). */
 export async function persistDatabaseToPrisma(db: DatabaseShape, client: Tx = getPrismaClient()): Promise<void> {
   const snapshot = ensureChainShape(normalizeDatabase(db));
   seedTariffPlans(snapshot);
+  await writeRows(client, snapshot, fingerprint(emptyDatabase()));
+}
+
+/** Пишет переданные строки. `before` нужен, чтобы новые товары вставлять пачкой, а не по одному. */
+async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprint): Promise<void> {
 
   for (const row of snapshot.organizations) {
     await client.organization.upsert({
@@ -593,74 +660,52 @@ export async function persistDatabaseToPrisma(db: DatabaseShape, client: Tx = ge
       },
     });
   }
-  for (const row of snapshot.products) {
-    await client.product.upsert({
-      where: { id: row.id },
-      create: {
-        id: row.id,
-        storeId: row.storeId,
-        sku: row.sku,
-        nameHy: row.nameHy,
-        nameRu: row.nameRu,
-        adgCode: row.adgCode,
-        dep: row.dep,
-        unit: row.unit,
-        salePriceAmd: row.salePriceAmd,
-        costPriceAmd: row.costPriceAmd,
-        stockQty: row.stockQty,
-        minStockQty: row.minStockQty,
-        weightPlu: row.weightPlu,
-        isActive: row.isActive,
-        isQuickTile: Boolean(row.isQuickTile),
-        updatedAt: new Date(row.updatedAt),
-      },
-      update: {
-        sku: row.sku,
-        nameHy: row.nameHy,
-        nameRu: row.nameRu,
-        adgCode: row.adgCode,
-        dep: row.dep,
-        unit: row.unit,
-        salePriceAmd: row.salePriceAmd,
-        costPriceAmd: row.costPriceAmd,
-        stockQty: row.stockQty,
-        minStockQty: row.minStockQty,
-        weightPlu: row.weightPlu,
-        isActive: row.isActive,
-        isQuickTile: Boolean(row.isQuickTile),
-      },
-    });
-    await client.productBarcode.deleteMany({ where: { productId: row.id } });
-    if (row.barcodes.length) {
-      await client.productBarcode.createMany({
-        data: row.barcodes.map((barcode) => ({
-          id: newId(),
-          storeId: row.storeId,
-          barcode,
-          productId: row.id,
-        })),
-      });
-    }
+  // штрихкод мог перейти к другому товару: сначала освобождаем коды всех изменённых товаров
+  for (const rows of chunks(snapshot.products)) {
+    await client.productBarcode.deleteMany({ where: { productId: { in: rows.map((row) => row.id) } } });
   }
-  for (const row of snapshot.branchStock) {
-    await client.branchStock.upsert({
+  const productData = (row: Product) => ({
+    sku: row.sku,
+    nameHy: row.nameHy,
+    nameRu: row.nameRu,
+    adgCode: row.adgCode,
+    dep: row.dep,
+    unit: row.unit,
+    salePriceAmd: row.salePriceAmd,
+    costPriceAmd: row.costPriceAmd,
+    stockQty: row.stockQty,
+    minStockQty: row.minStockQty,
+    weightPlu: row.weightPlu,
+    isActive: row.isActive,
+    isQuickTile: Boolean(row.isQuickTile),
+    updatedAt: new Date(row.updatedAt),
+  });
+  for (const rows of chunks(snapshot.products.filter((row) => !before.products.has(row.id)))) {
+    await client.product.createMany({ data: rows.map((row) => ({ id: row.id, storeId: row.storeId, ...productData(row) })) });
+  }
+  for (const row of snapshot.products.filter((r) => before.products.has(r.id))) {
+    await client.product.update({ where: { id: row.id }, data: productData(row) });
+  }
+  const barcodes = snapshot.products.flatMap((row) =>
+    row.barcodes.map((barcode) => ({ id: newId(), storeId: row.storeId, barcode, productId: row.id }))
+  );
+  for (const data of chunks(barcodes)) await client.productBarcode.createMany({ data });
+  const stockData = (row: BranchStock) => ({
+    quantity: row.quantity ?? row.stockQty,
+    stockQty: row.stockQty,
+    minStockQty: row.minStockQty,
+    priceOverride: row.priceOverride ?? row.salePriceAmd,
+    salePriceAmd: row.salePriceAmd,
+  });
+  for (const rows of chunks(snapshot.branchStock.filter((row) => !before.branchStock.has(rowKey(row))))) {
+    await client.branchStock.createMany({
+      data: rows.map((row) => ({ branchId: row.branchId, productId: row.productId, ...stockData(row) })),
+    });
+  }
+  for (const row of snapshot.branchStock.filter((r) => before.branchStock.has(rowKey(r)))) {
+    await client.branchStock.update({
       where: { branchId_productId: { branchId: row.branchId, productId: row.productId } },
-      create: {
-        branchId: row.branchId,
-        productId: row.productId,
-        quantity: row.quantity ?? row.stockQty,
-        stockQty: row.stockQty,
-        minStockQty: row.minStockQty,
-        priceOverride: row.priceOverride ?? row.salePriceAmd,
-        salePriceAmd: row.salePriceAmd,
-      },
-      update: {
-        quantity: row.quantity ?? row.stockQty,
-        stockQty: row.stockQty,
-        minStockQty: row.minStockQty,
-        priceOverride: row.priceOverride ?? row.salePriceAmd,
-        salePriceAmd: row.salePriceAmd,
-      },
+      data: stockData(row),
     });
   }
   for (const row of snapshot.shifts) {
@@ -772,23 +817,11 @@ export async function persistDatabaseToPrisma(db: DatabaseShape, client: Tx = ge
       },
     });
   }
-  for (const row of snapshot.stockMoves) {
-    await client.stockMovement.upsert({
-      where: { id: row.id },
-      create: {
-        id: row.id,
-        storeId: row.storeId,
-        branchId: row.branchId,
-        productId: row.productId,
-        type: row.type,
-        qty: row.qty,
-        costPriceAmd: row.costPriceAmd,
-        note: row.note,
-        counterpartBranchId: row.counterpartBranchId,
-        createdAt: new Date(row.createdAt),
-      },
-      update: { note: row.note },
-    });
+  for (const rows of chunks(snapshot.stockMoves.filter((row) => !before.stockMoves.has(row.id)))) {
+    await client.stockMovement.createMany({ data: rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt) })) });
+  }
+  for (const row of snapshot.stockMoves.filter((r) => before.stockMoves.has(r.id))) {
+    await client.stockMovement.update({ where: { id: row.id }, data: { branchId: row.branchId, note: row.note } });
   }
   for (const row of snapshot.syncEvents) {
     await client.syncEvent.upsert({
@@ -878,39 +911,27 @@ export async function persistDatabaseToPrisma(db: DatabaseShape, client: Tx = ge
         consumedAt: row.consumedAt ? new Date(row.consumedAt) : null,
         createdAt: new Date(row.createdAt),
       },
-      update: { consumedAt: row.consumedAt ? new Date(row.consumedAt) : null },
+      update: { expiresAt: new Date(row.expiresAt), consumedAt: row.consumedAt ? new Date(row.consumedAt) : null },
     });
   }
-  for (const row of snapshot.masterCatalog) {
-    await client.masterCatalogItem.upsert({
-      where: { id: row.id },
-      create: {
-        id: row.id,
-        barcode: row.barcode || null,
-        nameHy: row.nameHy,
-        nameRu: row.nameRu,
-        unit: row.unit,
-        atgCode: row.atgCode,
-        category: row.category,
-        categoryHy: row.categoryHy,
-        categoryRu: row.categoryRu,
-        industry: row.industry || "grocery",
-        defaultQuickTile: Boolean(row.defaultQuickTile),
-        updatedAt: new Date(row.updatedAt),
-      },
-      update: {
-        barcode: row.barcode || null,
-        nameHy: row.nameHy,
-        nameRu: row.nameRu,
-        unit: row.unit,
-        atgCode: row.atgCode,
-        category: row.category,
-        categoryHy: row.categoryHy,
-        categoryRu: row.categoryRu,
-        industry: row.industry || "grocery",
-        defaultQuickTile: Boolean(row.defaultQuickTile),
-      },
-    });
+  const catalogData = (row: MasterCatalogItem) => ({
+    barcode: row.barcode || null,
+    nameHy: row.nameHy,
+    nameRu: row.nameRu,
+    unit: row.unit,
+    atgCode: row.atgCode,
+    category: row.category,
+    categoryHy: row.categoryHy,
+    categoryRu: row.categoryRu,
+    industry: row.industry || "grocery",
+    defaultQuickTile: Boolean(row.defaultQuickTile),
+    updatedAt: new Date(row.updatedAt),
+  });
+  for (const rows of chunks(snapshot.masterCatalog.filter((row) => !before.masterCatalog.has(row.id)))) {
+    await client.masterCatalogItem.createMany({ data: rows.map((row) => ({ id: row.id, ...catalogData(row) })) });
+  }
+  for (const row of snapshot.masterCatalog.filter((r) => before.masterCatalog.has(r.id))) {
+    await client.masterCatalogItem.update({ where: { id: row.id }, data: catalogData(row) });
   }
   for (const row of snapshot.tariffPlans) {
     await client.tariffPlan.upsert({
@@ -942,8 +963,6 @@ export async function persistDatabaseToPrisma(db: DatabaseShape, client: Tx = ge
       },
     });
   }
-
-  await deleteMissing(client, snapshot);
 }
 
 export async function withPrismaTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
@@ -953,7 +972,7 @@ export async function withPrismaTransaction<T>(fn: (tx: Prisma.TransactionClient
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(872341)`;
       return fn(tx);
     },
-    { timeout: 30000, maxWait: 10000 }
+    { timeout: 60000, maxWait: 15000 }
   );
 }
 
