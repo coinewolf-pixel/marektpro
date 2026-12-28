@@ -2,6 +2,7 @@ import { HdmSpyCard, UpdateBanner, UpdateSettingsCard } from "./UpdateBanner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AMD_BANKNOTES,
+  LABEL_SIZES,
   addBanknote,
   applyTenderKey,
   calculateCashTender,
@@ -9,10 +10,8 @@ import {
   effectiveTenderedAmd,
   filterQuickTileProducts,
   formatAmdAmount,
-  generateInternalBarcode,
   hasPermission,
   parseTenderInput,
-  suggestQuickTile,
   type Locale,
   type Role,
 } from "@marketpro/shared";
@@ -38,6 +37,9 @@ import type {
 } from "../shared/types";
 import { ActivateScreen, LanguageToggle, PinScreen } from "./AuthScreens";
 import { dt } from "./i18n";
+import { EMPTY_PRODUCT, ProductDrawer, productToForm, type ProductForm } from "./ProductDrawer";
+import { ReceiveView } from "./ReceiveView";
+import { useDeviceAction } from "./useDeviceAction";
 
 type Tab = "pos" | "receipts" | "shift" | "products" | "hardware";
 
@@ -49,6 +51,7 @@ function productName(locale: Locale, p: { nameHy: string; nameRu: string }): str
 
 function roleLabel(locale: Locale, role: Role): string {
   if (role === "cashier") return dt(locale, "role.cashier");
+  if (role === "warehouse") return dt(locale, "role.warehouse");
   if (role === "manager") return dt(locale, "role.manager");
   return dt(locale, "role.owner");
 }
@@ -92,10 +95,12 @@ export function App() {
   const readoutClass =
     tender.status === "short" ? "short" : tender.status === "change" || tender.status === "exact" ? "ok" : "neutral";
 
+  const canSell = user ? hasPermission(user.role, "pos") : false;
+
   const refreshCatalog = useCallback(async () => {
     setProducts(await api.listProducts());
-    setQueues(await api.listQueues());
-  }, [api]);
+    if (canSell) setQueues(await api.listQueues());
+  }, [api, canSell]);
 
   const refreshStatus = useCallback(async () => {
     setSync(await api.getSyncStatus());
@@ -110,25 +115,36 @@ export function App() {
     setSettings(session.settings);
     setGate(session.gate);
     if (session.user && session.gate === "pos") {
-      await refreshCatalog();
-      const q1 = (await api.listQueues()).find((q) => q.slot === 1);
-      if (q1) setCart(q1.items);
+      setProducts(await api.listProducts());
+      // очереди есть только у тех, кто продаёт; кладовщик работает без них
+      if (hasPermission(session.user.role, "pos")) {
+        const list = await api.listQueues();
+        setQueues(list);
+        const q1 = list.find((q) => q.slot === 1);
+        if (q1) setCart(q1.items);
+      }
     }
     await refreshStatus();
-  }, [api, refreshCatalog, refreshStatus]);
+  }, [api, refreshStatus]);
 
   useEffect(() => {
     void applySession();
   }, [applySession]);
 
   useEffect(() => {
-    if (user && !visiblePosTabs(user.role).includes(tab)) setTab("pos");
+    const tabs = visiblePosTabs(user?.role);
+    if (tabs[0] && !tabs.includes(tab)) setTab(tabs[0]);
   }, [tab, user]);
 
   useEffect(() => {
     const id = window.setInterval(() => void refreshStatus(), 5000);
     return () => window.clearInterval(id);
   }, [refreshStatus]);
+
+  // остатки и товары, пришедшие из кабинета, видны сразу после сверки
+  useEffect(() => {
+    if (gate === "pos" && user && sync?.lastSyncAt) void refreshCatalog();
+  }, [gate, refreshCatalog, sync?.lastSyncAt, user]);
 
   const persistCart = useCallback(
     async (next: CartLine[], nextSlot = slot) => {
@@ -176,6 +192,7 @@ export function App() {
   const handleScan = useCallback(
     async (barcode: string) => {
       const match = await api.scanBarcode(barcode);
+      if (!payFailed) setError(null);
       if (match) {
         await addProduct(match.product, match.qty);
         setQuery("");
@@ -183,8 +200,14 @@ export function App() {
       }
       const found = await api.searchProducts(barcode);
       if (found[0]) await addProduct(found[0], 1);
+      else {
+        setPayFailed(false);
+        setError(`${dt(locale, "products.notFound")} ${barcode}`);
+        // код в поле поиска спрятал бы все товары; набранное вручную название остаётся для правки
+        if (/^\d{8,}$/.test(barcode)) setQuery("");
+      }
     },
-    [addProduct, api]
+    [addProduct, api, locale, payFailed]
   );
 
   useEffect(() => {
@@ -641,30 +664,6 @@ function formatDate(iso: string): string {
 }
 
 /** Действие с ՀԴՄ: пока оно идёт, повторное нажатие ничего не отправляет, а отказ виден на экране. */
-function useDeviceAction(locale: Locale): { busy: boolean; error: string; run: (action: () => Promise<unknown>) => Promise<boolean> } {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const lock = useRef(false);
-  const run = async (action: () => Promise<unknown>) => {
-    if (lock.current) return false;
-    lock.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-      return true;
-    } catch (err) {
-      const text = err instanceof Error ? err.message : String(err);
-      setError(text.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, "") || dt(locale, "error.generic"));
-      return false;
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
-  };
-  return { busy, error, run };
-}
-
 function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Locale; receipts: ReceiptRecord[]; canReturn: boolean; onReload: () => void }) {
   const [selected, setSelected] = useState<ReceiptRecord | null>(null);
   const [qty, setQty] = useState<Record<number, number>>({});
@@ -804,29 +803,28 @@ function ShiftView({ locale, info, canAdmin, onReload }: { locale: Locale; info:
 }
 
 function ProductsView({ locale, products, canStock, canCost, onReload }: { locale: Locale; products: ProductRecord[]; canStock: boolean; canCost: boolean; onReload: () => Promise<void> }) {
-  const emptyForm = { id: "", sku: "", nameHy: "", nameRu: "", adgCode: "", salePriceAmd: 100, costPriceAmd: 50, stockQty: 0, barcodes: "", unit: "հատ", dep: 1, isQuickTile: false };
-  const [form, setForm] = useState(emptyForm);
-  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState<ProductForm | null>(null);
+  const [receiving, setReceiving] = useState<{ startWith: string | null } | null>(null);
   const [armed, setArmed] = useState("");
   const [search, setSearch] = useState("");
   const { busy, error, run } = useDeviceAction(locale);
   const needle = search.trim().toLowerCase();
   const shown = needle ? products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)) : products;
-  const close = () => { setEditing(false); setForm(emptyForm); setCatalogHits([]); setClassifierHits([]); };
-  const [catalogHits, setCatalogHits] = useState<Array<{ barcode: string; nameHy: string; nameRu: string; unit: string; atgCode: string; defaultQuickTile: boolean }>>([]);
-  const [classifierHits, setClassifierHits] = useState<Array<{ code: string; nameHy: string; nameRu: string }>>([]);
-  const [searchAllVerticals, setSearchAllVerticals] = useState(false);
-
-  async function lookupCatalog(value: string, searchAll = searchAllVerticals) {
-    if (value.trim().length < 2) {
-      setCatalogHits([]);
-      return;
-    }
-    setCatalogHits(await window.marketpro.searchMasterCatalog(value.trim(), searchAll));
-  }
-
   const totalUnits = products.reduce((sum, p) => sum + (p.stockQty > 0 ? p.stockQty : 0), 0);
   const outOfStock = products.filter((p) => p.stockQty <= 0).length;
+
+  if (canStock && receiving) {
+    return (
+      <ReceiveView
+        locale={locale}
+        products={products}
+        canCost={canCost}
+        startWith={receiving.startWith}
+        onReload={onReload}
+        onClose={() => setReceiving(null)}
+      />
+    );
+  }
 
   return (
     <div className="view">
@@ -842,9 +840,11 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
         </div>
       </div>
       <div className="searchrow">
-        <input value={search} placeholder={dt(locale, "products.search")} aria-label={dt(locale, "products.search")} onChange={(e) => setSearch(e.target.value)} />
-        {canStock && <button className="accent" onClick={() => setEditing(true)}>+ {dt(locale, "products.add")}</button>}
+        <input autoFocus value={search} placeholder={dt(locale, "products.search")} aria-label={dt(locale, "products.search")} onChange={(e) => setSearch(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.select(); }} />
+        {canStock && <button className="accent" onClick={() => setReceiving({ startWith: null })}>{dt(locale, "receive.open")}</button>}
+        {canStock && <button onClick={() => setForm(EMPTY_PRODUCT)}>+ {dt(locale, "products.add")}</button>}
       </div>
+      {error && <div className="error">{error}</div>}
       {shown.length === 0 && <div className="empty">{dt(locale, "products.notFound")}</div>}
       {shown.length > 0 && (
         <table className="data">
@@ -867,31 +867,9 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
                 {canCost && <td className="num muted">{p.costPriceAmd == null ? "—" : `${formatAmdAmount(p.costPriceAmd)} ֏`}</td>}
                 <td className="num"><span className={p.stockQty <= 0 ? "tag bad" : "tag"}>{p.stockQty} {p.unit}</span></td>
                 <td className="actions">
-                  <button onClick={() => void window.marketpro.printPriceTag(p.id)}>{dt(locale, "products.printTag")}</button>
-                  {canStock && <button title={dt(locale, "products.receive")} onClick={() => void window.marketpro.receiveStock(p.id, 1).then(() => onReload())}>+1</button>}
-                  {canStock && (
-                    <button
-                      onClick={() => {
-                        setForm({
-                          id: p.id,
-                          sku: p.sku,
-                          nameHy: p.nameHy,
-                          nameRu: p.nameRu,
-                          adgCode: p.adgCode,
-                          salePriceAmd: p.salePriceAmd,
-                          costPriceAmd: p.costPriceAmd ?? 0,
-                          stockQty: p.stockQty,
-                          barcodes: p.barcodes.join(", "),
-                          unit: p.unit,
-                          dep: p.dep,
-                          isQuickTile: p.isQuickTile,
-                        });
-                        setEditing(true);
-                      }}
-                    >
-                      {dt(locale, "products.edit")}
-                    </button>
-                  )}
+                  <button disabled={busy} onClick={() => void run(() => window.marketpro.printLabels([{ productId: p.id, copies: 1 }]))}>{dt(locale, "products.printTag")}</button>
+                  {canStock && <button title={dt(locale, "products.receive")} aria-label={dt(locale, "products.receive")} onClick={() => setReceiving({ startWith: p.id })}>+</button>}
+                  {canStock && <button onClick={() => setForm(productToForm(p))}>{dt(locale, "products.edit")}</button>}
                   {canStock && (
                     <button
                       className={armed === p.id ? "danger" : ""}
@@ -899,7 +877,7 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
                       onClick={() => {
                         if (armed !== p.id) return setArmed(p.id);
                         setArmed("");
-                        void window.marketpro.deleteProduct(p.id).then(() => onReload());
+                        void run(() => window.marketpro.deleteProduct(p.id).then(() => onReload()));
                       }}
                     >
                       {armed === p.id ? dt(locale, "products.deleteSure") : dt(locale, "products.delete")}
@@ -911,107 +889,62 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
           </tbody>
         </table>
       )}
-      {canStock && editing && (
-        <div className="modal side" onClick={close}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="page-head">
-              <h2>{form.id ? dt(locale, "products.edit") : dt(locale, "products.add")}</h2>
-              <button className="icon-btn" aria-label={dt(locale, "products.cancel")} onClick={close}>×</button>
-            </div>
-            <div className="drawer-body">
-              <div className="formgrid">
-          <label>{dt(locale, "products.sku")}<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></label>
-          <label>{dt(locale, "products.unit")}<input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} /></label>
-          <label>{dt(locale, "products.nameHy")}<input value={form.nameHy} onChange={(e) => { const nameHy = e.target.value; setForm({ ...form, nameHy }); void lookupCatalog(nameHy); }} /></label>
-          <label>{dt(locale, "products.nameRu")}<input value={form.nameRu} onChange={(e) => { const nameRu = e.target.value; setForm({ ...form, nameRu }); void lookupCatalog(nameRu); }} /></label>
-          <label>{dt(locale, "products.adg")}<input value={form.adgCode} onChange={(e) => {
-            const adgCode = e.target.value;
-            setForm({ ...form, adgCode });
-            void window.marketpro.searchClassifiers(adgCode).then(setClassifierHits);
-          }} /></label>
-          <label>{dt(locale, "products.price")}<input type="number" value={form.salePriceAmd} onChange={(e) => setForm({ ...form, salePriceAmd: Number(e.target.value) })} /></label>
-          {canCost && <label>{dt(locale, "products.cost")}<input type="number" value={form.costPriceAmd} onChange={(e) => setForm({ ...form, costPriceAmd: Number(e.target.value) })} /></label>}
-          <label>{dt(locale, "products.barcodes")}<input value={form.barcodes} onChange={(e) => {
-            const barcodes = e.target.value;
-            const list = barcodes.split(",").map((s) => s.trim()).filter(Boolean);
-            setForm({ ...form, barcodes, isQuickTile: form.id ? form.isQuickTile : suggestQuickTile(list) });
-            void lookupCatalog(list[0] ?? barcodes);
-          }} /></label>
-          <button
-            type="button"
-            className="ghost"
-            title={dt(locale, "products.internalBarcodeHint")}
-            onClick={() => {
-              const existing = form.barcodes.split(",").map((s) => s.trim()).filter(Boolean);
-              if (existing.length > 0) return;
-              setForm({ ...form, barcodes: generateInternalBarcode() });
-            }}
-          >
-            {dt(locale, "products.internalBarcode")}
-          </button>
-          <label className="check">
-            <input type="checkbox" checked={form.isQuickTile} onChange={(e) => setForm({ ...form, isQuickTile: e.target.checked })} /> {dt(locale, "products.quickTile")}
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={searchAllVerticals}
-              onChange={(e) => {
-                setSearchAllVerticals(e.target.checked);
-                void lookupCatalog(form.nameHy || form.barcodes, e.target.checked);
-              }}
-            />{" "}
-            {dt(locale, "products.searchAllVerticals")}
-          </label>
-              </div>
-              <div className="hits">
-            {catalogHits.map((hit) => (
-              <button key={`${hit.barcode}-${hit.nameHy}`} type="button" onClick={() => {
-                const barcodes = hit.barcode ? [hit.barcode] : [];
-                setForm({
-                  ...form,
-                  nameHy: hit.nameHy,
-                  nameRu: hit.nameRu,
-                  unit: hit.unit,
-                  adgCode: hit.atgCode,
-                  sku: form.sku || hit.barcode || hit.nameHy,
-                  barcodes: hit.barcode,
-                  isQuickTile: hit.defaultQuickTile || suggestQuickTile(barcodes),
-                });
-                setCatalogHits([]);
-              }}>
-                {hit.barcode ? `${hit.barcode} · ` : ""}{locale === "hy" ? hit.nameHy : hit.nameRu} · {hit.atgCode}
-              </button>
-            ))}
-            {classifierHits.map((hit) => (
-              <button key={hit.code} type="button" onClick={() => setForm({ ...form, adgCode: hit.code })}>
-                {hit.code} · {locale === "hy" ? hit.nameHy : hit.nameRu}
-              </button>
-            ))}
-              </div>
-            </div>
-            {error && <div className="error">{error}</div>}
-            <div className="row end">
-              <button onClick={close}>{dt(locale, "products.cancel")}</button>
-              <button
-                className="accent"
-                disabled={busy}
-                onClick={() => void run(async () => {
-                  await window.marketpro.saveProduct({
-                    ...form,
-                    id: form.id || undefined,
-                    barcodes: form.barcodes.split(",").map((s) => s.trim()).filter(Boolean),
-                  });
-                  await onReload();
-                }).then((ok) => { if (ok) close(); })}
-              >
-                {dt(locale, "products.save")}
-              </button>
-            </div>
-          </div>
-        </div>
+      {canStock && form && (
+        <ProductDrawer
+          locale={locale}
+          initial={form}
+          canCost={canCost}
+          onClose={() => setForm(null)}
+          onSaved={async () => {
+            await onReload();
+            setForm(null);
+          }}
+        />
       )}
     </div>
+  );
+}
+
+/** Принтер этикеток выбирается из установленных в Windows: драйвер уже знает свою модель. */
+function LabelPrinterCard({ locale, form, onChange }: { locale: Locale; form: DesktopSettings; onChange: (patch: Partial<DesktopSettings>) => void }) {
+  const [printers, setPrinters] = useState<string[]>([]);
+  const [sent, setSent] = useState(false);
+  const { busy, error, run } = useDeviceAction(locale);
+  useEffect(() => {
+    void window.marketpro.listPrinters().then(setPrinters).catch(() => setPrinters([]));
+  }, []);
+  const options = form.labelPrinter && !printers.includes(form.labelPrinter) ? [form.labelPrinter, ...printers] : printers;
+  return (
+    <section className="block">
+      <h3>{dt(locale, "label.title")}</h3>
+      <p className="hint">{dt(locale, "label.hint")}</p>
+      <div className="formgrid">
+        <label>{dt(locale, "label.printer")}
+          <select value={form.labelPrinter} onChange={(e) => onChange({ labelPrinter: e.target.value })}>
+            <option value="">{dt(locale, "label.none")}</option>
+            {options.map((printer) => <option key={printer} value={printer}>{printer}</option>)}
+          </select>
+        </label>
+        <label>{dt(locale, "label.size")}
+          <select value={form.labelSize} onChange={(e) => onChange({ labelSize: e.target.value })}>
+            {LABEL_SIZES.map((size) => <option key={size} value={size}>{size.replace("x", " × ")}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="row">
+        <button
+          disabled={busy || !form.labelPrinter}
+          onClick={() => {
+            setSent(false);
+            void run(() => window.marketpro.testLabel({ printer: form.labelPrinter, size: form.labelSize })).then(setSent);
+          }}
+        >
+          {busy ? dt(locale, "label.printing") : dt(locale, "label.test")}
+        </button>
+        {sent && <span className="ok">{dt(locale, "label.sent")}</span>}
+      </div>
+      {error && <div className="error">{error}</div>}
+    </section>
   );
 }
 
@@ -1186,6 +1119,7 @@ function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings:
           <label className="check"><input type="checkbox" checked={form.scalesSimulation} onChange={(e) => setForm({ ...form, scalesSimulation: e.target.checked })} /> {dt(locale, "status.scales")}: {dt(locale, "hw.simulation")}</label>
           <label className="check"><input type="checkbox" checked={form.printerSimulation} onChange={(e) => setForm({ ...form, printerSimulation: e.target.checked })} /> {dt(locale, "status.printer")}: {dt(locale, "hw.simulation")}</label>
         </section>
+        <LabelPrinterCard locale={locale} form={form} onChange={(patch) => setForm({ ...form, ...patch })} />
         <section className="block">
           <h3>{dt(locale, "hw.sectionService")}</h3>
         <details className="auto-fields">

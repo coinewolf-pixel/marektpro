@@ -34,6 +34,7 @@ export async function POST(request: Request) {
       const product = await setBranchPrice(session.storeId, body.branchId, body.productId, body.branchPriceAmd ?? null);
       return ok({ product: stripCost(session.role, product) });
     }
+    if (!hasPermission(session.role, "cost_view")) delete body.costPriceAmd;
     const product = await upsertProduct(session.storeId, body, body.branchId);
     return ok({ product: stripCost(session.role, product) });
   } catch (error) {

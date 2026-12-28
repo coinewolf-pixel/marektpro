@@ -1,4 +1,4 @@
-import { parseWeightBarcode } from "@marketpro/shared";
+import { attachScanner, parseWeightBarcode, physicalDigit, type ScanTarget } from "@marketpro/shared";
 import {
   BARCODE_INPUT_ID,
   readDomFocus,
@@ -93,7 +93,8 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
     }
   }
 
-  handleKey(key: string, nowMs: number): void {
+  /** `code` и `shift` нужны при армянской раскладке: сканер жмёт те же клавиши, а Windows выдаёт буквы. */
+  handleKey(key: string, nowMs: number, code?: string, shift = false): void {
     if (!this.handler) return;
     if (nowMs - this.lastKeyAt > this.config.maxInterKeyMs) {
       this.buffer = "";
@@ -110,7 +111,7 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
     }
 
     if (key.length === 1) {
-      this.buffer += key;
+      this.buffer += /\d/.test(key) ? key : (physicalDigit(code, shift) ?? key);
     }
   }
 
@@ -124,7 +125,7 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
       this.buffer = "";
       return;
     }
-    this.handleKey(event.key, Date.now());
+    this.handleKey(event.key, Date.now(), event.code, event.shiftKey);
     if (event.key === this.config.terminatorKey && this.buffer.length === 0) {
       this.ensureFocus();
     }
@@ -137,4 +138,9 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
     }
     window.setTimeout(() => this.ensureFocus(), 0);
   };
+}
+
+/** Сканер на экранах вне кассы (приёмка). Возвращает функцию, которая отключает прослушивание. */
+export function listenForScans(onScan: BarcodeScanHandler, isBlocked: () => boolean): () => void {
+  return attachScanner(window as unknown as ScanTarget, onScan, isBlocked);
 }

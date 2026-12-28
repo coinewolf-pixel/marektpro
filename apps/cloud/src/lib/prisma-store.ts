@@ -364,12 +364,12 @@ export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Pr
   return ensureChainShape(normalizeDatabase(db));
 }
 
-function snapshotBarcodeKeys(db: DatabaseShape): Set<string> {
-  const keys = new Set<string>();
+function barcodeOwners(db: DatabaseShape): Map<string, string> {
+  const owners = new Map<string, string>();
   for (const product of db.products) {
-    for (const barcode of product.barcodes) keys.add(`${product.storeId}:${barcode}`);
+    for (const barcode of product.barcodes) owners.set(`${product.storeId}:${barcode}`, product.id);
   }
-  return keys;
+  return owners;
 }
 
 async function deleteMissing(tx: Tx, db: DatabaseShape): Promise<void> {
@@ -401,11 +401,12 @@ async function deleteMissing(tx: Tx, db: DatabaseShape): Promise<void> {
   await tx.stockMovement.deleteMany({ where: { id: { notIn: ids.stockMoves.length ? ids.stockMoves : ["__none__"] } } });
   await tx.syncEvent.deleteMany({ where: { id: { notIn: ids.syncEvents.length ? ids.syncEvents : ["__none__"] } } });
   await tx.shift.deleteMany({ where: { id: { notIn: ids.shifts.length ? ids.shifts : ["__none__"] } } });
-  const barcodeKeys = snapshotBarcodeKeys(db);
+  const owners = barcodeOwners(db);
   const stockKeys = db.branchStock.map((row) => `${row.branchId}:${row.productId}`);
   const existingBarcodes = await tx.productBarcode.findMany();
   for (const row of existingBarcodes) {
-    if (!barcodeKeys.has(`${row.storeId}:${row.barcode}`)) {
+    // код, перешедший к другому товару, освобождается до записи новых
+    if (owners.get(`${row.storeId}:${row.barcode}`) !== row.productId) {
       await tx.productBarcode.delete({ where: { id: row.id } });
     }
   }

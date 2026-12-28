@@ -34,6 +34,12 @@ export interface ProductRecord {
   updatedAt: string;
 }
 
+export interface StockReceiveInput {
+  /** Ключ приёмки: повтор с тем же ключом остаток не меняет. */
+  batchId?: string;
+  lines: Array<{ productId: string; qty: number; costPriceAmd?: number | null }>;
+}
+
 export interface MasterCatalogHit {
   id: string;
   barcode: string;
@@ -131,6 +137,9 @@ export interface DesktopSettings {
   printerHost: string;
   printerPort: number;
   printerSimulation: boolean;
+  /** Принтер этикеток, установленный в Windows (USB или сеть). Пусто: ценники печатает чековый принтер. */
+  labelPrinter: string;
+  labelSize: string;
   lastSyncAt: string | null;
   sessionToken: string;
   boundEmail: string;

@@ -21,6 +21,7 @@ const PATHS = {
   mixed: "M7 4v13M7 4L4 7M7 4l3 3M17 20V7M17 20l-3-3M17 20l3-3",
   check: "M4.5 12.5l5 5L19.5 7",
   alert: "M12 4l9 16H3L12 4zM12 10v4M12 17v.01",
+  barcode: "M4 5v14M7 5v14M10 5v10M13 5v14M16 5v10M20 5v14",
   printer: "M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7v-6z",
   logout: "M10 4H5v16h5M14 8l4 4-4 4M18 12H9",
   pause: "M8 5v14M16 5v14",

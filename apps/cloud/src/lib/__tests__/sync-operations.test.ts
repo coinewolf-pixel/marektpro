@@ -2,7 +2,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetFileStoreForTestsAsync } from "../file-store";
 import { emptyDatabase } from "../types";
-import { dashboard, getStore, ingestSyncEvents, listProducts, listReceipts, listShifts, registerStore, upsertProduct } from "../domain";
+import { applyStockBatch, dashboard, deleteProduct, getStore, ingestSyncEvents, listProducts, listReceipts, listShifts, registerStore, upsertProduct } from "../domain";
 
 let phoneSeq = 0;
 async function shop(email: string) {
@@ -89,5 +89,56 @@ describe("till events become receipts, stock and shifts the owner sees on the we
     const shifts = await listShifts(storeId, "all", "all");
     expect(shifts.find((s) => s.id === "old")?.closedAt).toBeTruthy();
     expect(shifts.find((s) => s.id === "new")?.closedAt).toBeNull();
+  });
+
+  it("receives goods scanned on the till exactly once and falls back to the SKU", async () => {
+    const { storeId, product } = await shop("sync-stock@shop.am");
+    const receive = ev(storeId, "k-recv", "STOCK_MOVED", {
+      type: "receive",
+      lines: [{ productId: product.id, sku: "HAC-01", qty: 12, costPriceAmd: 180 }, { productId: "missing", sku: "NONE", qty: 3 }],
+    });
+    await ingestSyncEvents(storeId, [receive]);
+    await ingestSyncEvents(storeId, [receive]);
+    await ingestSyncEvents(storeId, [ev(storeId, "k-recv2", "STOCK_MOVED", { type: "receive", lines: [{ productId: "other-id", sku: "HAC-01", qty: 1.5 }] })]);
+    const [row] = await listProducts(storeId, "all");
+    expect(row).toMatchObject({ stockQty: 23.5, costPriceAmd: 180 });
+  });
+
+  it("takes the till snapshot unless the owner already moved this stock in the cabinet", async () => {
+    const { storeId, product } = await shop("sync-snap@shop.am");
+    const other = await upsertProduct(storeId, { sku: "KAT", nameHy: "Կաթ", nameRu: "Молоко", adgCode: "0401", salePriceAmd: 500, stockQty: 5 } as never);
+    await applyStockBatch(storeId, { type: "receive", lines: [{ productId: other.id, qty: 20 }] });
+    await ingestSyncEvents(storeId, [
+      ev(storeId, "k-snap", "STOCK_SNAPSHOT", { lines: [{ productId: product.id, qty: 31 }, { productId: other.id, qty: 5 }] }),
+    ]);
+    const rows = await listProducts(storeId, "all");
+    expect(rows.find((p) => p.id === product.id)?.stockQty).toBe(31);
+    expect(rows.find((p) => p.id === other.id)?.stockQty).toBe(25);
+  });
+
+  it("applies a cabinet batch as a whole and only once", async () => {
+    const { storeId, product } = await shop("batch@shop.am");
+    const lines = [{ productId: product.id, qty: 4 }];
+    await applyStockBatch(storeId, { batchId: "batch-12345", type: "receive", lines });
+    await expect(applyStockBatch(storeId, { batchId: "batch-12345", type: "receive", lines })).rejects.toThrow("already_received");
+    await expect(applyStockBatch(storeId, { type: "receive", lines: [...lines, { productId: "nope", qty: 1 }] })).rejects.toThrow("not_found");
+    await expect(applyStockBatch(storeId, { type: "receive", lines: [{ productId: product.id, qty: -1 }] })).rejects.toThrow("invalid_move");
+    expect((await listProducts(storeId, "all"))[0]?.stockQty).toBe(14);
+  });
+
+  it("keeps one owner per barcode, so a till event can never jam the sync", async () => {
+    const { storeId } = await shop("codes@shop.am");
+    const code = "4850000000013";
+    const base = { nameHy: "Կաթ", nameRu: "Молоко", adgCode: "0401", salePriceAmd: 500, barcodes: [code] };
+    const first = await upsertProduct(storeId, { sku: "A", ...base } as never);
+    await expect(upsertProduct(storeId, { sku: "B", ...base } as never)).rejects.toThrow("barcode_taken");
+    await ingestSyncEvents(storeId, [ev(storeId, "k-up", "PRODUCT_UPSERTED", { id: "till-product", sku: "C", ...base })]);
+    const rows = await listProducts(storeId, "all");
+    expect(rows.find((p) => p.id === first.id)?.barcodes).toEqual([]);
+    expect(rows.find((p) => p.id === "till-product")?.barcodes).toEqual([code]);
+    // удалённый товар можно завести заново с тем же кодом
+    await deleteProduct(storeId, "till-product");
+    const again = await upsertProduct(storeId, { sku: "C", ...base } as never);
+    expect((await listProducts(storeId, "all")).map((p) => p.id)).toContain(again.id);
   });
 });

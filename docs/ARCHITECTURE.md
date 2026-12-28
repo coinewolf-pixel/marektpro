@@ -83,6 +83,7 @@ Bundled directly into both desktop SQLite seed and cloud database so offline cla
 | **Barcode Scanner** | `src/devices/scanner.ts` | USB HID keyboard-wedge (global listener + auto-focus) | Fast SKU & weight label scanning without losing focus |
 | **Electronic Scales** | `src/devices/scales.ts` | RS-232 / USB-Serial COM port (`serialport`) + EAN-13 `20–29` labels | Live weight reading at till + pre-weighed barcode labels |
 | **Thermal Printer** | `src/devices/thermal-printer.ts` | ESC/POS over USB or LAN TCP (`:9100`) | Non-fiscal slips, shift summaries, shelf price tags |
+| **Label Printer** | `src/devices/label-printer.ts` | Любой принтер, установленный в Windows (USB/LAN), печатает драйвер | Ценники и этикетки со штрихкодом, 58×40 … 30×20 мм |
 | **ՀԴՄ Fiscal Printer** | `src/devices/hdm-client.ts` | Local LAN TCP, `3DES/ECB/PKCS7`, Ops `4/6/9/10/11` | Armenia 2027 itemized fiscal receipts, returns, X/Z reports |
 | **Bank POS Terminal** | `HdmTerminalConfig.useExtPOS` | Built-in ՀԴՄ (`useExtPOS: false`) or External Bank POS (`useExtPOS: true`) | Cashless card payments per terminal configuration |
 
@@ -112,3 +113,14 @@ MarketPro POS: apps/desktop/src/main/bridge-worker.ts → executeFiscalSale() �
 - Цены берутся из каталога сервера, коды ԱՏԳ и отделы из каталога кассы.
 - Возврат и закрытие смены (Z-отчёт) делаются только в MarketPro POS.
 - Очередь живёт в памяти одного процесса. Если облако будет работать в нескольких экземплярах, её нужно перенести в общее хранилище.
+
+---
+
+## Приёмка сканером и общий склад
+
+- Приёмка есть в MarketPro POS («Товары» → «Приёмка сканером») и в кабинете (`/app/stock`). Правила списка общие: `packages/shared/src/receiving.ts`.
+- Сканер распознаётся по скорости нажатий (`attachScanner`), цифры берутся по физической клавише, поэтому армянская раскладка не мешает.
+- На кассе приход пишется в SQLite вместе с событием `STOCK_MOVED`; облако применяет его к филиалу один раз. Остаток кассы = остаток кабинета + ещё не отправленные продажи, возвраты и приход (`applyCatalogPull(..., { stock: true })`).
+- Касса отправляет складские события только облаку, которое объявило `features: ["stock"]`; до обновления сервера они ждут и ничего не теряется.
+- `STOCK_SNAPSHOT` уходит один раз после обновления со старой версии: остатки, которые накопила касса. Точки с несколькими кассами и товары, уже двигавшиеся в кабинете, он не меняет.
+- Курсор сверки (`since`) всегда берётся из `serverTime`, а не из часов компьютера.

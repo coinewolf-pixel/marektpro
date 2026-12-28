@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AMD_BANKNOTES,
   addBanknote,
+  attachScanner,
   applyTenderKey,
   calculateCashTender,
   cashDueForPayment,
@@ -12,6 +13,7 @@ import {
   formatAmdAmount,
   matchProductByBarcode,
   parseTenderInput,
+  type ScanTarget,
 } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
@@ -175,14 +177,17 @@ export default function PosPage() {
     else change(line.productId, { qty: next });
   }
 
-  function onScan() {
-    const value = query.trim();
+  function onScan(value = query.trim()) {
     if (!value) return;
     const match = matchProductByBarcode(value, products);
+    const typed = value === query.trim();
     const product =
-      match?.product ?? products.find((p) => p.sku.toLowerCase() === value.toLowerCase()) ?? (shown.length === 1 ? shown[0] : undefined);
+      match?.product ??
+      products.find((p) => p.sku.toLowerCase() === value.toLowerCase()) ??
+      (typed && shown.length === 1 ? shown[0] : undefined);
     if (!product) {
-      if (shown.length === 0) setNotice(t("pos.notFound"));
+      if (!typed || shown.length === 0) setNotice(`${t("pos.notFound")} ${value}`);
+      if (!typed) setQuery("");
       return;
     }
     add(product, match?.qty ?? 1);
@@ -337,6 +342,13 @@ export default function PosPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  const scanner = useRef({ onScan, busy });
+  scanner.current = { onScan, busy };
+  useEffect(
+    () => attachScanner(window as unknown as ScanTarget, (code) => scanner.current.onScan(code), () => scanner.current.busy),
+    [],
+  );
 
   const offline = tills !== null && !till;
   const canPay = Boolean(till?.shiftOpen) && cart.length > 0 && !busy && !(needsCash && tender.status === "short");

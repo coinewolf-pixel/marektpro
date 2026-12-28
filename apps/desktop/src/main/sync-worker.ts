@@ -1,4 +1,4 @@
-import type { OutboxEvent } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, type OutboxEvent, type OutboxEventType } from "@marketpro/shared";
 import type { MarketProDb } from "./db.js";
 import type { BootstrapStaff, DesktopSettings, ProductRecord, SyncStatus } from "../shared/types.js";
 
@@ -12,6 +12,7 @@ export interface SyncPullResponse {
   masterCatalog?: import("../shared/types.js").MasterCatalogHit[];
   staff?: BootstrapStaff[];
   serverTime?: string;
+  features?: string[];
   store?: { id?: string; publicId?: string; industries?: string[]; allIndustries?: boolean };
   branch?: { id?: string; publicId?: string };
   terminal?: { id?: string; publicId?: string; bindToken?: string };
@@ -24,6 +25,8 @@ export interface SyncWorkerOptions {
   intervalMs?: number;
   now?: () => number;
 }
+
+const STOCK_EVENTS: OutboxEventType[] = ["STOCK_MOVED", "STOCK_SNAPSHOT"];
 
 const BASE_BACKOFF_MS = 2_000;
 const MAX_BACKOFF_MS = 60_000;
@@ -38,6 +41,8 @@ export class SyncWorker {
   private running = false;
   private online = false;
   private lastError: string | null = null;
+  /** Облако умеет принимать складские события; старое их молча теряло бы, поэтому до обновления они ждут. */
+  private cloudStock = false;
   private nextAttemptAt = 0;
   private readonly fetchImpl: typeof fetch;
   private readonly intervalMs: number;
@@ -164,6 +169,10 @@ export class SyncWorker {
         headers: authHeaders(settings),
         signal: AbortSignal.timeout(4000),
       });
+      if (res.ok) {
+        const body = (await res.json().catch(() => null)) as SyncPullResponse | null;
+        this.cloudStock = Boolean(body?.features?.includes(CLOUD_FEATURE_STOCK));
+      }
       return res.ok || res.status === 404 || res.status === 405;
     } catch {
       try {
@@ -179,7 +188,7 @@ export class SyncWorker {
   }
 
   private async pushPending(settings: DesktopSettings): Promise<void> {
-    const pending = this.options.db.listPendingOutbox(50);
+    const pending = this.options.db.listPendingOutbox(50, this.cloudStock ? [] : STOCK_EVENTS);
     if (pending.length === 0) return;
 
     const ready = pending.filter((row) => row.attempts === 0 || this.now() >= this.nextAttemptAt);
@@ -239,8 +248,12 @@ export class SyncWorker {
   }
 
   private async pullCatalog(settings: DesktopSettings): Promise<void> {
+    const { db } = this.options;
+    const stock = this.cloudStock && !db.hasUnsentSnapshot();
     const params = new URLSearchParams();
-    if (settings.lastSyncAt) params.set("since", settings.lastSyncAt);
+    // время берётся с сервера: часы на компьютере кассы могут спешить, и тогда изменения терялись бы
+    const since = stock && !db.getMeta("stockSynced") ? "" : db.getMeta("catalogCursor");
+    if (since) params.set("since", since);
     if (settings.deviceId) params.set("deviceId", settings.deviceId);
     if (settings.branchId) params.set("branchId", settings.branchId);
     const query = params.toString() ? `?${params.toString()}` : "";
@@ -255,8 +268,10 @@ export class SyncWorker {
     }
     const body = (await res.json()) as SyncPullResponse;
     if (Array.isArray(body.products) && body.products.length > 0) {
-      this.options.db.applyCatalogPull(body.products);
+      db.applyCatalogPull(body.products, { stock });
     }
+    if (body.serverTime) db.setMeta("catalogCursor", body.serverTime);
+    if (stock) db.setMeta("stockSynced", "1");
     if (Array.isArray(body.masterCatalog) && body.masterCatalog.length > 0) {
       this.options.db.replaceMasterCatalog(body.masterCatalog);
     }

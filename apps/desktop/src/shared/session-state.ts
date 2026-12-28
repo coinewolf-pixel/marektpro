@@ -40,10 +40,7 @@ export function canViewCost(role: Role | null | undefined): boolean {
 export function visiblePosTabs(role: Role | null | undefined): Array<"pos" | "receipts" | "shift" | "products" | "hardware"> {
   if (!role) return [];
   const tabs: Array<"pos" | "receipts" | "shift" | "products" | "hardware"> = [];
-  if (hasPermission(role, "pos") || hasPermission(role, "stock")) tabs.push("pos");
-  if (hasPermission(role, "pos")) {
-    tabs.push("receipts", "shift");
-  }
+  if (hasPermission(role, "pos")) tabs.push("pos", "receipts", "shift");
   if (hasPermission(role, "pos") || hasPermission(role, "stock")) tabs.push("products");
   if (hasPermission(role, "shift_admin")) tabs.push("hardware");
   return tabs;

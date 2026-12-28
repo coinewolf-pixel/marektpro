@@ -5,7 +5,14 @@ export type OutboxEventType =
   | "SHIFT_OPENED"
   | "SHIFT_CLOSED"
   | "PRODUCT_UPSERTED"
-  | "PRODUCT_DELETED";
+  | "PRODUCT_DELETED"
+  /** Приход, списание или пересчёт на кассе: { batchId, type, note, lines: [{ productId, qty, costPriceAmd? }] } */
+  | "STOCK_MOVED"
+  /** Однократно: остатки кассы, накопленные до появления общего склада: { lines: [{ productId, qty }] } */
+  | "STOCK_SNAPSHOT";
+
+/** Возможность облака, без которой касса придерживает складские события. */
+export const CLOUD_FEATURE_STOCK = "stock";
 
 export type OutboxStatus = "pending" | "syncing" | "synced" | "failed";
 

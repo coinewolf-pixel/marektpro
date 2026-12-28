@@ -1,7 +1,9 @@
-import { applyStockMove, importProducts, listProducts, listStoreBranches, transferStock } from "@/lib/domain";
+import { applyStockBatch, applyStockMove, importProducts, listProducts, listStoreBranches, transferStock } from "@/lib/domain";
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
-import { requirePermission, stripCost } from "@/lib/rbac-http";
+import { hasPermission } from "@marketpro/shared";
+import { requirePermission, scopedBranchId, stripCost } from "@/lib/rbac-http";
 import { parseProductFile } from "@/lib/product-import";
+import type { StockBatchLine } from "@/lib/domain";
 import type { StockMoveType } from "@/lib/types";
 
 export async function GET(request: Request) {
@@ -33,6 +35,8 @@ export async function POST(request: Request) {
       return ok({ imported: products.length, errors: [], errorCount: 0 });
     }
     const body = await readJson<{
+      batchId?: string;
+      lines?: StockBatchLine[];
       productId: string;
       type: StockMoveType | "transfer";
       qty: number;
@@ -42,6 +46,15 @@ export async function POST(request: Request) {
       fromBranchId?: string;
       toBranchId?: string;
     }>(request);
+    const canCost = hasPermission(session.role, "cost_view");
+    if (body.lines) {
+      const products = await applyStockBatch(session.storeId, {
+        ...body,
+        branchId: scopedBranchId(session, body.branchId),
+        lines: canCost ? body.lines : body.lines.map(({ costPriceAmd: _hidden, ...line }) => line),
+      });
+      return ok({ products: products.map((p) => stripCost(session.role, p)) });
+    }
     if (body.type === "transfer") {
       const result = await transferStock(session.storeId, {
         productId: body.productId,
@@ -52,7 +65,11 @@ export async function POST(request: Request) {
       });
       return ok({ product: stripCost(session.role, result.product), fromQty: result.fromQty, toQty: result.toQty });
     }
-    const product = await applyStockMove(session.storeId, { ...body, type: body.type as StockMoveType });
+    const product = await applyStockMove(session.storeId, {
+      ...body,
+      costPriceAmd: canCost ? body.costPriceAmd : undefined,
+      type: body.type as StockMoveType,
+    });
     return ok({ product: stripCost(session.role, product) });
   } catch (error) {
     return handleDomain(error);

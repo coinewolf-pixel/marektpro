@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit } from "@marketpro/hdm-protocol";
-import { generateIdempotencyKey, isRole, suggestQuickTile, type OutboxEventType, type Role } from "@marketpro/shared";
+import { MAX_RECEIVE_QTY, generateIdempotencyKey, isRole, roundQty, suggestQuickTile, type OutboxEventType, type Role } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundAmd } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
@@ -16,6 +16,7 @@ import type {
   ReceiptRecord,
   ReturnInput,
   ShiftRecord,
+  StockReceiveInput,
   UserRecord,
 } from "../shared/types.js";
 
@@ -50,6 +51,8 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   printerHost: "192.168.1.60",
   printerPort: 9100,
   printerSimulation: false,
+  labelPrinter: "",
+  labelSize: "58x40",
   lastSyncAt: null,
   sessionToken: "",
   boundEmail: "",
@@ -59,6 +62,14 @@ const DEFAULT_SETTINGS: DesktopSettings = {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function applyStockEffects(start: number, effects: number[]): number {
+  return roundQty(effects.reduce((qty, change) => qty + (Number.isFinite(change) ? change : 0), start));
+}
+
+function asRows(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
 }
 
 function resolveSchemaPath(explicit?: string): string {
@@ -104,6 +115,7 @@ export class MarketProDb {
     this.sqlite.exec(schema);
     this.migrateSchema();
     this.seedIfNeeded();
+    this.queueStockSnapshot();
   }
 
   close(): void {
@@ -254,6 +266,10 @@ export class MarketProDb {
       this.applyCatalogPull(payload.products);
     }
     if (payload.masterCatalog) this.replaceMasterCatalog(payload.masterCatalog);
+    // касса привязана заново: следующая сверка с кабинетом полная, старые остатки не отправляем
+    this.setMeta("stockSnapshot", "1");
+    this.setMeta("stockSynced", "");
+    this.setMeta("catalogCursor", "");
     const terminal = payload.terminal;
     const branch = payload.branch;
     return this.saveSettings({
@@ -360,8 +376,12 @@ export class MarketProDb {
   }): ProductRecord {
     const id = input.id ?? generateIdempotencyKey();
     const updatedAt = nowIso();
-    const barcodes = input.barcodes.map((b) => b.trim()).filter(Boolean);
+    const barcodes = [...new Set(input.barcodes.map((b) => b.trim()).filter(Boolean))];
     const isQuickTile = input.isQuickTile ?? suggestQuickTile(barcodes);
+    if (input.enqueueSync !== false) {
+      const taken = barcodes.find((code) => (this.findProductByBarcode(code)?.id ?? id) !== id);
+      if (taken) throw new Error(`barcode_taken:${taken}`);
+    }
     const tx = this.sqlite.transaction(() => {
       this.sqlite
         .prepare(
@@ -370,7 +390,7 @@ export class MarketProDb {
            ON CONFLICT(id) DO UPDATE SET
              sku=excluded.sku, name_hy=excluded.name_hy, name_ru=excluded.name_ru, adg_code=excluded.adg_code,
              dep=excluded.dep, unit=excluded.unit, sale_price_amd=excluded.sale_price_amd, cost_price_amd=excluded.cost_price_amd,
-             stock_qty=excluded.stock_qty, weight_plu=excluded.weight_plu, is_active=excluded.is_active,
+             weight_plu=excluded.weight_plu, is_active=excluded.is_active,
              is_quick_tile=excluded.is_quick_tile, updated_at=excluded.updated_at`
         )
         .run({
@@ -390,7 +410,7 @@ export class MarketProDb {
           updated_at: updatedAt,
         });
       this.sqlite.prepare("DELETE FROM product_barcodes WHERE product_id = ?").run(id);
-      const insertBarcode = this.sqlite.prepare("INSERT INTO product_barcodes(barcode, product_id) VALUES (?, ?)");
+      const insertBarcode = this.sqlite.prepare("INSERT OR REPLACE INTO product_barcodes(barcode, product_id) VALUES (?, ?)");
       for (const barcode of barcodes) {
         insertBarcode.run(barcode, id);
       }
@@ -405,9 +425,48 @@ export class MarketProDb {
     return this.getProduct(id)!;
   }
 
-  receiveStock(productId: string, qty: number): ProductRecord {
-    this.sqlite.prepare("UPDATE products SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ?").run(qty, nowIso(), productId);
-    return this.getProduct(productId)!;
+  /**
+   * Приход товара. Остатки и событие для кабинета пишутся одной транзакцией;
+   * приёмка с тем же batchId второй раз не проходит.
+   */
+  receiveStock(input: StockReceiveInput): ProductRecord[] {
+    const lines = new Map<string, { product: ProductRecord; qty: number; costPriceAmd?: number }>();
+    for (const line of input.lines) {
+      const qty = roundQty(Number(line.qty));
+      if (!Number.isFinite(qty) || qty <= 0 || qty > MAX_RECEIVE_QTY) throw new Error("invalid_qty");
+      const product = this.getProduct(line.productId);
+      if (!product || !product.isActive) throw new Error("product_not_found");
+      const cost = line.costPriceAmd == null ? undefined : Math.round(Number(line.costPriceAmd));
+      if (cost !== undefined && !(cost >= 0)) throw new Error("invalid_cost");
+      const known = lines.get(product.id);
+      lines.set(product.id, {
+        product,
+        qty: roundQty((known?.qty ?? 0) + qty),
+        costPriceAmd: cost ?? known?.costPriceAmd,
+      });
+    }
+    if (lines.size === 0) throw new Error("empty_batch");
+    const batchId = input.batchId || generateIdempotencyKey();
+    const createdAt = nowIso();
+    this.sqlite.transaction(() => {
+      if (this.sqlite.prepare("SELECT 1 FROM outbox_events WHERE idempotency_key = ?").get(batchId)) throw new Error("already_received");
+      const add = this.sqlite.prepare(
+        "UPDATE products SET stock_qty = ROUND(stock_qty + ?, 3), cost_price_amd = COALESCE(?, cost_price_amd), updated_at = ? WHERE id = ?"
+      );
+      for (const [id, line] of lines) add.run(line.qty, line.costPriceAmd ?? null, createdAt, id);
+      this.insertOutbox(batchId, "STOCK_MOVED", {
+        batchId,
+        type: "receive",
+        createdAt,
+        lines: [...lines.values()].map(({ product, qty, costPriceAmd }) => ({
+          productId: product.id,
+          sku: product.sku,
+          qty,
+          ...(costPriceAmd === undefined ? {} : { costPriceAmd }),
+        })),
+      });
+    })();
+    return [...lines.keys()].map((id) => this.getProduct(id)!);
   }
 
   deleteProduct(productId: string): void {
@@ -415,9 +474,19 @@ export class MarketProDb {
     this.insertOutbox(generateIdempotencyKey(), "PRODUCT_DELETED", { id: productId, productId });
   }
 
-  applyCatalogPull(products: Array<Partial<ProductRecord> & { id: string }>): number {
+  /**
+   * Принимает товары из кабинета. С `stock: true` остаток тоже берётся оттуда, а сверху накладывается
+   * всё, что касса ещё не отправила (продажи, возвраты, приход), поэтому они не теряются.
+   */
+  applyCatalogPull(products: Array<Partial<ProductRecord> & { id: string }>, options: { stock?: boolean } = {}): number {
     let updated = 0;
     const tx = this.sqlite.transaction(() => {
+      const unsent = options.stock ? this.unsentStockEffects() : new Map<string, number[]>();
+      const setStock = this.sqlite.prepare("UPDATE products SET stock_qty = ? WHERE id = ?");
+      const retireTwin = this.sqlite.prepare(
+        `UPDATE products SET is_active = 0 WHERE sku = ? AND id <> ? AND is_active = 1
+         AND NOT EXISTS (SELECT 1 FROM product_barcodes WHERE product_id = products.id)`
+      );
       for (const remote of products) {
         const existing = this.getProduct(remote.id);
         this.upsertProduct({
@@ -430,13 +499,18 @@ export class MarketProDb {
           unit: remote.unit ?? existing?.unit ?? "հատ",
           salePriceAmd: remote.salePriceAmd ?? existing?.salePriceAmd ?? 0,
           costPriceAmd: remote.costPriceAmd ?? existing?.costPriceAmd ?? null,
-          stockQty: existing ? existing.stockQty : (remote.stockQty ?? 0),
+          stockQty: remote.stockQty ?? 0,
           weightPlu: remote.weightPlu ?? existing?.weightPlu ?? null,
           barcodes: remote.barcodes ?? existing?.barcodes ?? [],
           isQuickTile: remote.isQuickTile ?? existing?.isQuickTile ?? false,
           isActive: remote.isActive ?? true,
           enqueueSync: false,
         });
+        // тот же товар завели и в кабинете, и на кассе: остаётся карточка кабинета, её штрихкоды уже перешли к ней
+        if (remote.sku && remote.isActive !== false && (!existing || remote.barcodes?.length)) retireTwin.run(remote.sku, remote.id);
+        if (options.stock && remote.stockQty !== undefined) {
+          setStock.run(applyStockEffects(Number(remote.stockQty) || 0, unsent.get(remote.id) ?? []), remote.id);
+        }
         updated += 1;
       }
     });
@@ -895,12 +969,15 @@ export class MarketProDb {
     return row.c;
   }
 
-  listPendingOutbox(limit = 50) {
+  /** `hold`: события, которые облако пока не понимает; они ждут, не задерживая остальные. */
+  listPendingOutbox(limit = 50, hold: OutboxEventType[] = []) {
     return this.sqlite
       .prepare(
-        `SELECT * FROM outbox_events WHERE status IN ('pending', 'failed') ORDER BY created_at ASC LIMIT ?`
+        `SELECT * FROM outbox_events WHERE status IN ('pending', 'failed')
+         ${hold.length ? `AND event_type NOT IN (${hold.map(() => "?").join(",")})` : ""}
+         ORDER BY created_at ASC, rowid ASC LIMIT ?`
       )
-      .all(limit) as Array<{
+      .all(...hold, limit) as Array<{
       id: string;
       idempotency_key: string;
       event_type: OutboxEventType;
@@ -935,6 +1012,70 @@ export class MarketProDb {
     this.sqlite
       .prepare("UPDATE outbox_events SET status = 'failed', attempts = attempts + 1, last_error = ? WHERE id = ?")
       .run(error, id);
+  }
+
+  /** Служебные отметки кассы (не настройки): что уже сверено с кабинетом. */
+  getMeta(key: string): string {
+    const row = this.sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(`meta.${key}`) as { value: string } | undefined;
+    return row?.value ?? "";
+  }
+
+  setMeta(key: string, value: string): void {
+    this.sqlite
+      .prepare("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(`meta.${key}`, value);
+  }
+
+  hasUnsentSnapshot(): boolean {
+    return Boolean(
+      this.sqlite.prepare("SELECT 1 FROM outbox_events WHERE event_type = 'STOCK_SNAPSHOT' AND status <> 'synced' LIMIT 1").get()
+    );
+  }
+
+  /**
+   * До этой версии приход на кассе не уходил в кабинет. Один раз отправляем накопленные остатки,
+   * чтобы кабинет не затёр их своими.
+   */
+  private queueStockSnapshot(): void {
+    if (this.getMeta("stockSnapshot")) return;
+    const lines = this.listProducts().map((p) => ({ productId: p.id, sku: p.sku, qty: p.stockQty }));
+    this.sqlite.transaction(() => {
+      if (lines.length > 0 && this.isBound()) {
+        this.insertOutbox(generateIdempotencyKey(), "STOCK_SNAPSHOT", { lines, createdAt: nowIso() });
+      }
+      this.setMeta("stockSnapshot", "1");
+    })();
+  }
+
+  /** Изменения остатков из ещё не отправленных событий, по товарам, в порядке появления. */
+  private unsentStockEffects(): Map<string, number[]> {
+    const effects = new Map<string, number[]>();
+    const push = (productId: unknown, change: number) => {
+      const id = String(productId ?? "");
+      effects.set(id, [...(effects.get(id) ?? []), change]);
+    };
+    const rows = this.sqlite
+      .prepare(
+        `SELECT event_type, payload_json FROM outbox_events
+         WHERE status <> 'synced' AND event_type IN ('SALE_COMPLETED', 'RETURN_COMPLETED', 'STOCK_MOVED')
+         ORDER BY created_at ASC, rowid ASC`
+      )
+      .all() as Array<{ event_type: OutboxEventType; payload_json: string }>;
+    const soldProduct = this.sqlite.prepare("SELECT product_id FROM receipt_items WHERE receipt_id = ? AND rpid = ?");
+    for (const row of rows) {
+      const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+      if (row.event_type === "SALE_COMPLETED") {
+        for (const item of asRows(payload.items)) push(item.productId, -Number(item.qty));
+      } else if (row.event_type === "RETURN_COMPLETED") {
+        for (const item of asRows(payload.items)) {
+          const sold = soldProduct.get(String(payload.originalReceiptId), Number(item.rpid)) as { product_id: string } | undefined;
+          if (sold) push(sold.product_id, Number(item.quantity));
+        }
+      } else {
+        for (const line of asRows(payload.lines)) push(line.productId, Number(line.qty));
+      }
+    }
+    return effects;
   }
 
   resetStuckSyncing(): void {
