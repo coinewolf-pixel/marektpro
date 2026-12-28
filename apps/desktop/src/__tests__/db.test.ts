@@ -144,6 +144,28 @@ describe("SQLite offline data layer", () => {
     expect(Date.parse(db.lastShiftClosedAt()!)).toBeGreaterThan(Date.now() - 5000);
   });
 
+  it("carries the whole official ԱՏԳ list, finds codes offline and refuses invented ones", () => {
+    const db = tempDb();
+    const count = () => (db.sqlite.prepare("SELECT COUNT(*) AS c FROM classifiers").get() as { c: number }).c;
+    expect(count()).toBe(1228 + 322);
+    expect(db.searchClassifiers("молоко")[0]!.code).toBe("0401");
+    expect(db.suggestClassifiers("Կոկա Կոլա 0.5լ", "")[0]!.code).toBe("2202");
+    expect(db.isValidClassifier("0401")).toBe(true);
+    expect(db.isValidClassifier("9999")).toBe(false);
+    expect((db.sqlite.prepare("SELECT name_ru FROM classifiers WHERE code = '95.23'").get() as { name_ru: string }).name_ru).not.toBe("95.23");
+  });
+
+  it("refreshes the list after an update of the program", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "marketpro-atg-"));
+    const options = { dbPath: path.join(dir, "till.sqlite"), schemaPath, classifiersDir };
+    const old = openDatabase(options);
+    old.sqlite.exec("DELETE FROM classifiers WHERE code <> '0401'; UPDATE settings SET value = 'old' WHERE key = 'classifiersEdition'");
+    old.close();
+    const db = openDatabase(options);
+    opened.push(db);
+    expect((db.sqlite.prepare("SELECT COUNT(*) AS c FROM classifiers").get() as { c: number }).c).toBe(1228 + 322);
+  });
+
   it("persists held queues 1-9 across database reopen", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "marketpro-q-"));
     const dbPath = path.join(dir, "till.sqlite");

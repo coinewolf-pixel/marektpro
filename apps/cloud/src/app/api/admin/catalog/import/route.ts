@@ -1,6 +1,7 @@
 import { adminFromRequest } from "@/lib/admin";
 import { handleDomain, ok } from "@/lib/api";
 import { catalogTemplateCsv, importMasterCatalogCsv, importMasterCatalogFile } from "@/lib/master-catalog";
+import { readLineCodes } from "@/lib/product-import";
 
 function deny() {
   return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
         return new Response(JSON.stringify({ error: "file_required" }), { status: 400 });
       }
       const buffer = Buffer.from(await file.arrayBuffer());
-      return ok(await importMasterCatalogFile(file.name, buffer));
+      return ok(await importMasterCatalogFile(file.name, buffer, readLineCodes(form.get("codes"))));
     }
     if (contentType.includes("text/csv") || contentType.includes("text/plain")) {
       return ok(await importMasterCatalogCsv(await request.text()));

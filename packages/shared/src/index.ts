@@ -10,3 +10,4 @@ export * from "./barcode-svg.js";
 export * from "./label.js";
 export * from "./receiving.js";
 export * from "./icons.js";
+export * from "./classifier-search.js";

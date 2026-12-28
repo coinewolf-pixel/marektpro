@@ -1,7 +1,7 @@
 import { adminFromRequest } from "@/lib/admin";
 import { handleDomain, ok } from "@/lib/api";
 import { importProducts } from "@/lib/domain";
-import { parseProductFile, productTemplateCsv } from "@/lib/product-import";
+import { importProblems, parseProductFile, productTemplateCsv, readLineCodes } from "@/lib/product-import";
 import { jsonError } from "@/lib/rbac-http";
 
 export async function GET(request: Request) {
@@ -21,8 +21,8 @@ export async function POST(request: Request) {
     const form = await request.formData();
     const file = form.get("file");
     if (!(file instanceof File)) return jsonError("file_required", 400);
-    const { rows, errors } = parseProductFile(file.name, Buffer.from(await file.arrayBuffer()));
-    if (errors.length > 0) return ok({ created: 0, updated: 0, errors: errors.slice(0, 50), errorCount: errors.length });
+    const { rows, errors } = parseProductFile(file.name, Buffer.from(await file.arrayBuffer()), readLineCodes(form.get("codes")));
+    if (errors.length > 0) return ok({ created: 0, updated: 0, ...importProblems(errors) });
     if (rows.length === 0) return jsonError("empty_file", 400);
     const { created, updated } = await importProducts(String(form.get("storeId") ?? ""), rows, String(form.get("branchId") ?? "") || null);
     return ok({ created, updated, errors: [], errorCount: 0 });

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { RETAIL_INDUSTRIES, formatAmdAmount } from "@marketpro/shared";
+import { AtgField } from "@/components/AtgField";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
 import { GoodsUpload } from "@/components/admin/GoodsUpload";
@@ -45,7 +46,6 @@ export default function AdminCatalogPage() {
   const [industry, setIndustry] = useState("all");
   const [sort, setSort] = useState<"name" | "new">("name");
   const [form, setForm] = useState<Item | null>(null);
-  const [codes, setCodes] = useState<Array<{ code: string; nameHy: string; nameRu: string }>>([]);
   const [busy, setBusy] = useState(false);
   const [listError, setListError] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -75,13 +75,6 @@ export default function AdminCatalogPage() {
     const timer = window.setTimeout(() => void load(), 250);
     return () => window.clearTimeout(timer);
   }, [load]);
-
-  async function searchCodes(value: string) {
-    const data = await fetch(`/api/admin/classifiers?q=${encodeURIComponent(value)}`)
-      .then((r) => (r.ok ? r.json() : { items: [] }))
-      .catch(() => ({ items: [] }));
-    setCodes(data.items);
-  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -134,7 +127,6 @@ export default function AdminCatalogPage() {
           className="btn btn-primary"
           onClick={() => {
             setForm(NEW_ITEM);
-            setCodes([]);
             setSaveError("");
           }}
         >
@@ -202,8 +194,7 @@ export default function AdminCatalogPage() {
                       title={t("products.edit")}
                       onClick={() => {
                         setForm(item);
-                        setCodes([]);
-                        setSaveError("");
+                                    setSaveError("");
                       }}
                     >
                       <Icon name="edit" size={18} />
@@ -249,17 +240,7 @@ export default function AdminCatalogPage() {
                     ))}
                   </select>
                 </label>
-                <label className="field">
-                  {t("products.adg")}
-                  <input
-                    required
-                    value={form.atgCode}
-                    onChange={(e: any) => {
-                      setForm({ ...form, atgCode: e.target.value });
-                      void searchCodes(e.target.value);
-                    }}
-                  />
-                </label>
+                <AtgField source="/api/admin/classifiers" value={form.atgCode} nameHy={form.nameHy} nameRu={form.nameRu} onChange={(atgCode) => setForm((prev: any) => ({ ...prev, atgCode }))} />
                 <label className="field">
                   {t("admin.industry")}
                   <select value={form.industry} onChange={(e: any) => setForm({ ...form, industry: e.target.value })}>
@@ -277,24 +258,6 @@ export default function AdminCatalogPage() {
                   {t("products.quickTile")}
                 </label>
               </div>
-              {codes.length > 0 ? (
-                <div className="hits">
-                  <span className="muted small">{t("products.classifier")}</span>
-                  {codes.map((hit) => (
-                    <button
-                      key={hit.code}
-                      type="button"
-                      onClick={() => {
-                        setForm({ ...form, atgCode: hit.code });
-                        setCodes([]);
-                      }}
-                    >
-                      <b>{hit.code}</b>
-                      <span className="muted small">{locale === "hy" ? hit.nameHy : hit.nameRu}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
             </div>
             <footer>
               {saveError ? <p className="error">{saveError}</p> : null}

@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { calculateRefundSplit } from "@marketpro/hdm-protocol";
-import { MAX_RECEIVE_QTY, generateIdempotencyKey, isRole, roundQty, suggestQuickTile, type OutboxEventType, type Role } from "@marketpro/shared";
+import { calculateRefundSplit, isValidClassifierCode } from "@marketpro/hdm-protocol";
+import { MAX_RECEIVE_QTY, generateIdempotencyKey, isRole, rankClassifiers, roundQty, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundAmd } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
@@ -1113,23 +1113,30 @@ export class MarketProDb {
     this.sqlite.prepare("UPDATE outbox_events SET status = 'pending' WHERE status = 'syncing'").run();
   }
 
-  searchClassifiers(query: string, limit = 20): ClassifierHit[] {
-    const q = `%${query.trim()}%`;
-    return (
-      this.sqlite
-        .prepare(
-          `SELECT code, kind, name_hy, name_ru FROM classifiers
-           WHERE code LIKE ? OR name_hy LIKE ? OR name_ru LIKE ?
-           ORDER BY code LIMIT ?`
-        )
-        .all(q, q, q, limit) as Array<{ code: string; kind: "goods" | "service"; name_hy: string; name_ru: string }>
+  private classifierCache: ClassifierHit[] | null = null;
+
+  private allClassifiers(): ClassifierHit[] {
+    this.classifierCache ??= (
+      this.sqlite.prepare("SELECT code, kind, name_hy, name_ru FROM classifiers ORDER BY kind, code").all() as Array<{ code: string; kind: "goods" | "service"; name_hy: string; name_ru: string }>
     ).map((r) => ({ code: r.code, kind: r.kind, nameHy: r.name_hy, nameRu: r.name_ru }));
+    return this.classifierCache;
   }
 
+  /** Поиск по коду, официальному и обычному названию («кола», «շամպուն»). */
+  searchClassifiers(query: string, limit = 60): ClassifierHit[] {
+    return query.trim() ? rankClassifiers(this.allClassifiers(), query, limit) : this.allClassifiers().slice(0, limit);
+  }
+
+  /** Коды, подходящие товару по названию: их предлагает карточка товара. */
+  suggestClassifiers(nameHy: string, nameRu: string): ClassifierHit[] {
+    return suggestClassifiers(this.allClassifiers(), nameHy, nameRu);
+  }
+
+  /** Только коды официального списка: выдуманный код ՀԴՄ отклонит уже на чеке (183). */
   isValidClassifier(code: string): boolean {
-    const row = this.sqlite.prepare("SELECT code FROM classifiers WHERE code = ?").get(code.trim());
-    if (row) return true;
-    return /^\d{4}$/.test(code.trim()) || /^\d{2}\.\d{2}$/.test(code.trim());
+    const all = this.allClassifiers();
+    // список не поставился вместе с программой: проверяем хотя бы вид кода, чтобы склад не встал
+    return all.length > 0 ? all.some((c) => c.code === code.trim()) : isValidClassifierCode(code);
   }
 
   private returnedAmounts(originalReceiptId: string): { cashAmd: number; cardAmd: number; qtyByRpid: Record<number, number> } {
@@ -1276,14 +1283,19 @@ export class MarketProDb {
   }
 
   private seedClassifiers(): void {
-    const count = (this.sqlite.prepare("SELECT COUNT(*) AS c FROM classifiers").get() as { c: number }).c;
-    if (count > 0) return;
     const dir = this.options.classifiersDir;
     if (!dir) return;
     const goodsPath = path.join(dir, "atg_aa_2026_official.json");
     const servicesPath = path.join(dir, "adgt_services_official.json");
-    const insert = this.sqlite.prepare("INSERT OR IGNORE INTO classifiers(code, kind, name_hy, name_ru) VALUES (?, ?, ?, ?)");
+    // обновление программы может принести новую редакцию списка: сверяем файлы, а не только «есть ли строки»
+    const edition = `2:${[goodsPath, servicesPath].map((file) => (fs.existsSync(file) ? fs.statSync(file).size : 0)).join(":")}`;
+    if (edition === "2:0:0") return;
+    const stored = this.sqlite.prepare("SELECT value FROM settings WHERE key = 'classifiersEdition'").get() as { value: string } | undefined;
+    if (stored?.value === edition) return;
+    const insert = this.sqlite.prepare("INSERT OR REPLACE INTO classifiers(code, kind, name_hy, name_ru) VALUES (?, ?, ?, ?)");
     const tx = this.sqlite.transaction(() => {
+      this.sqlite.prepare("DELETE FROM classifiers").run();
+      this.sqlite.prepare("INSERT INTO settings(key, value) VALUES ('classifiersEdition', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(edition);
       if (fs.existsSync(goodsPath)) {
         const json = JSON.parse(fs.readFileSync(goodsPath, "utf8")) as {
           items: Array<{ code: string; name_hy: string; name_ru: string }>;
@@ -1298,7 +1310,7 @@ export class MarketProDb {
         };
         for (const item of json.items ?? []) {
           if (item.kind && item.kind !== "service") continue;
-          insert.run(item.code, "service", item.name_hy ?? item.code, item.name_ru ?? item.code);
+          insert.run(item.code, "service", item.name_hy ?? item.code, item.name_ru ?? item.name_hy ?? item.code);
         }
       }
     });

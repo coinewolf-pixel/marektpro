@@ -1,7 +1,6 @@
 import type { AppUpdater } from "./updater.js";
 import { ipcMain, shell } from "electron";
 import { assertPermission, hasPermission, type Permission, type Role } from "@marketpro/shared";
-import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
 import { resolveScan } from "./runtime.js";
 import { listWindowsPrinters, printLabels } from "../devices/label-printer.js";
@@ -193,7 +192,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     if (!hasPermission(user.role, "cost_view")) {
       input.costPriceAmd = input.id ? (db.getProduct(input.id)?.costPriceAmd ?? null) : null;
     }
-    if (!isValidClassifierCode(input.adgCode) && !db.isValidClassifier(input.adgCode)) {
+    if (!db.isValidClassifier(input.adgCode)) {
       throw new Error("Invalid ԱՏԳ ԱԱ");
     }
     return publicProduct(user.role, db.upsertProduct(input));
@@ -218,6 +217,11 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
   ipcMain.handle("classifiers:search", async (_e, query: string) => {
     requireAny("pos", "stock");
     return db.searchClassifiers(query);
+  });
+
+  ipcMain.handle("classifiers:suggest", async (_e, nameHy: string, nameRu: string) => {
+    requirePerm("stock");
+    return db.suggestClassifiers(String(nameHy ?? ""), String(nameRu ?? ""));
   });
 
   ipcMain.handle("catalog:search", async (_e, query: string, searchAll?: boolean) => {

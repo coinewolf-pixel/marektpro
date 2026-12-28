@@ -5,6 +5,8 @@ import { Icon } from "@/components/Icon";
 import { useLocale } from "@/components/LocaleProvider";
 import type { AdminStore } from "@/lib/admin";
 import type { CloudI18nKey } from "@/lib/i18n";
+import type { CodelessRow, LineCodes } from "@/lib/product-import";
+import { ImportCodes } from "@/components/ImportCodes";
 import type { useAdminApi } from "./useAdminData";
 
 interface Issue {
@@ -36,35 +38,42 @@ export function GoodsUpload({ stores, store, api, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<Result | null>(null);
+  const [codeless, setCodeless] = useState<{ file: File; rows: CodelessRow[] } | null>(null);
   const target = store ?? stores.find((s) => s.id === storeId);
   const ready = scope === "all" || Boolean(target);
 
-  async function upload(file: File) {
+  async function upload(file: File, codes?: LineCodes) {
     setBusy(true);
     setError("");
     setResult(null);
     const body = new FormData();
     body.set("file", file);
+    if (codes) body.set("codes", JSON.stringify(codes));
+    const ask = (rows?: CodelessRow[]) => setCodeless(rows?.length ? { file, rows } : null);
     try {
       if (scope === "all") {
-        const data = await api<{ imported: number; updated: number; errors: Array<{ line: number; field: string; message: string }> }>(
+        const data = await api<{ imported: number; updated: number; errors: Array<{ line: number; field: string; message: string }>; needCode?: CodelessRow[] }>(
           "/api/admin/catalog/import",
           body
         );
+        ask(data.needCode);
+        const errors = data.errors.filter((e) => e.field !== "atgCode");
         setResult({
           created: data.imported,
           updated: data.updated,
           rejected: false,
-          issueCount: data.errors.length,
-          issues: data.errors.slice(0, 20).map((e) => ({ line: e.line, text: t(`admin.issue.${e.message === "required" ? e.field : e.message}` as CloudI18nKey) })),
+          issueCount: errors.length,
+          issues: errors.slice(0, 20).map((e) => ({ line: e.line, text: t(`admin.issue.${e.message === "required" ? e.field : e.message}` as CloudI18nKey) })),
         });
       } else {
         body.set("storeId", target!.id);
         if (branchId) body.set("branchId", branchId);
-        const data = await api<{ created: number; updated: number; errorCount: number; errors: Array<{ line: number; reason: string }> }>(
+        const data = await api<{ created: number; updated: number; errorCount: number; errors: Array<{ line: number; reason: string }>; needCode?: CodelessRow[] }>(
           "/api/admin/stores/import",
           body
         );
+        ask(data.needCode);
+        if (data.needCode?.length) return;
         setResult({
           created: data.created,
           updated: data.updated,
@@ -160,6 +169,9 @@ export function GoodsUpload({ stores, store, api, onDone }: {
         </a>
       </div>
       {error ? <p className="error">{error}</p> : null}
+      {codeless ? (
+        <ImportCodes key={codeless.file.name + codeless.rows.length} source="/api/admin/classifiers" rows={codeless.rows} busy={busy} onSubmit={(codes) => void upload(codeless.file, codes)} onCancel={() => setCodeless(null)} />
+      ) : null}
       {result ? (
         <div className={result.issueCount > 0 ? "banner warn" : "banner"}>
           <b>

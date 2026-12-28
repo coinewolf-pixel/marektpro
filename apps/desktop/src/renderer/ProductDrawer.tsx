@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { generateInternalBarcode, suggestQuickTile, type Locale } from "@marketpro/shared";
 import type { MasterCatalogHit, ProductRecord } from "../shared/types";
+import { AtgField } from "./AtgField";
 import { dt } from "./i18n";
 import { useDeviceAction } from "./useDeviceAction";
 
@@ -64,10 +65,10 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
 }) {
   const [form, setForm] = useState(initial);
   const [catalogHits, setCatalogHits] = useState<MasterCatalogHit[]>([]);
-  const [classifierHits, setClassifierHits] = useState<Array<{ code: string; nameHy: string; nameRu: string }>>([]);
+  const [codeOk, setCodeOk] = useState(false);
   const [searchAllVerticals, setSearchAllVerticals] = useState(false);
   const { busy, error, run } = useDeviceAction(locale);
-  const ready = Boolean((form.nameHy.trim() || form.nameRu.trim()) && form.adgCode.trim()) && (Boolean(form.id) || form.salePriceAmd > 0);
+  const ready = Boolean((form.nameHy.trim() || form.nameRu.trim()) && codeOk) && (Boolean(form.id) || form.salePriceAmd > 0);
 
   async function lookupCatalog(value: string, searchAll = searchAllVerticals) {
     setCatalogHits(value.trim().length < 2 ? [] : await window.marketpro.searchMasterCatalog(value.trim(), searchAll));
@@ -148,15 +149,11 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
             </label>
             <label>{dt(locale, "products.nameHy")}<input value={form.nameHy} onChange={(e) => { const nameHy = e.target.value; setForm({ ...form, nameHy }); void lookupCatalog(nameHy); }} /></label>
             <label>{dt(locale, "products.nameRu")}<input value={form.nameRu} onChange={(e) => { const nameRu = e.target.value; setForm({ ...form, nameRu }); void lookupCatalog(nameRu); }} /></label>
+            <AtgField locale={locale} value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} onValid={setCodeOk} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
             <label>{dt(locale, "products.price")}<input type="number" min={0} value={form.salePriceAmd || ""} onChange={(e) => setForm({ ...form, salePriceAmd: toInt(e.target.value) })} /></label>
             {canCost && (
               <label>{dt(locale, "products.cost")}<input type="number" min={0} value={form.costPriceAmd ?? ""} onChange={(e) => setForm({ ...form, costPriceAmd: e.target.value === "" ? null : toInt(e.target.value) })} /></label>
             )}
-            <label>{dt(locale, "products.adg")}<input value={form.adgCode} onChange={(e) => {
-              const adgCode = e.target.value;
-              setForm({ ...form, adgCode });
-              void window.marketpro.searchClassifiers(adgCode).then(setClassifierHits);
-            }} /></label>
             <label>{dt(locale, "products.unit")}<input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} /></label>
             <label>{dt(locale, "products.sku")}<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></label>
             <label title={dt(locale, "products.pluHint")}>{dt(locale, "products.plu")}<input value={form.weightPlu} inputMode="numeric" onChange={(e) => setForm({ ...form, weightPlu: e.target.value })} /></label>
@@ -179,11 +176,6 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
             {catalogHits.map((hit) => (
               <button key={`${hit.barcode}-${hit.nameHy}`} type="button" onClick={() => applyHit(hit)}>
                 {hit.barcode ? `${hit.barcode} · ` : ""}{locale === "hy" ? hit.nameHy : hit.nameRu} · {hit.atgCode}
-              </button>
-            ))}
-            {classifierHits.map((hit) => (
-              <button key={hit.code} type="button" onClick={() => { setForm({ ...form, adgCode: hit.code }); setClassifierHits([]); }}>
-                {hit.code} · {locale === "hy" ? hit.nameHy : hit.nameRu}
               </button>
             ))}
           </div>

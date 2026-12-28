@@ -1,0 +1,90 @@
+import { useEffect, useRef, useState } from "react";
+import type { Locale } from "@marketpro/shared";
+import type { ClassifierHit } from "../shared/types.js";
+import { dt } from "./i18n";
+
+/**
+ * Код ԱՏԳ товара: подбирается по названию одним нажатием, ищется по цифрам и обычным словам,
+ * а выбранный код сразу показывает своё официальное название. Работает без интернета.
+ */
+export function AtgField({ locale, value, nameHy, nameRu, onChange, onValid }: {
+  locale: Locale;
+  value: string;
+  nameHy: string;
+  nameRu: string;
+  onChange: (code: string) => void;
+  /** Код есть в официальном списке: без этого товар не сохраняется. */
+  onValid: (valid: boolean) => void;
+}) {
+  const [hits, setHits] = useState<ClassifierHit[]>([]);
+  const [suggested, setSuggested] = useState<ClassifierHit[]>([]);
+  const [chosen, setChosen] = useState<ClassifierHit | null>(null);
+  const [wrong, setWrong] = useState(false);
+  const seq = useRef(0);
+  const title = (hit: ClassifierHit) => (locale === "hy" ? hit.nameHy : hit.nameRu) || hit.nameHy;
+  const code = value.trim();
+  const full = /^\d{4}$|^\d{2}\.\d{2}$/.test(code);
+
+  useEffect(() => {
+    if (code || (nameHy.trim().length < 3 && nameRu.trim().length < 3)) {
+      setSuggested([]);
+      return;
+    }
+    const timer = setTimeout(() => void window.marketpro.suggestClassifiers(nameHy, nameRu).then(setSuggested), 200);
+    return () => clearTimeout(timer);
+  }, [code, nameHy, nameRu]);
+
+  useEffect(() => {
+    if (!full) {
+      setChosen(null);
+      setWrong(false);
+      onValid(false);
+      return;
+    }
+    let live = true;
+    void window.marketpro.searchClassifiers(code).then((items) => {
+      if (!live) return;
+      const exact = items.find((i) => i.code === code) ?? null;
+      setChosen(exact);
+      setWrong(exact === null);
+      onValid(exact !== null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [code, full]);
+
+  const type = (text: string) => {
+    onChange(text);
+    const turn = ++seq.current;
+    if (text.trim().length < 2) return setHits([]);
+    void window.marketpro.searchClassifiers(text).then((items) => {
+      if (turn === seq.current) setHits(items.length === 1 && items[0]!.code === text.trim() ? [] : items);
+    });
+  };
+  const pick = (hit: ClassifierHit) => {
+    seq.current += 1;
+    setHits([]);
+    onChange(hit.code);
+  };
+  const list = (items: ClassifierHit[], className: string) => (
+    <div className={className}>
+      {items === suggested && <span className="muted">{dt(locale, "atg.suggested")}</span>}
+      {items.map((hit) => (
+        <button key={hit.code} type="button" onClick={() => pick(hit)}><b>{hit.code}</b> {title(hit)}</button>
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="atg span2">
+      <label>{dt(locale, "products.adg")}
+        <input value={value} autoComplete="off" placeholder={dt(locale, "atg.placeholder")} aria-invalid={wrong} onChange={(e) => type(e.target.value)} />
+      </label>
+      {chosen && hits.length === 0 && <span className="atg-name">{title(chosen)}</span>}
+      {wrong && <span className="error">{dt(locale, "error.invalidAtg")}</span>}
+      {suggested.length > 0 && hits.length === 0 && list(suggested, "atg-list")}
+      {hits.length > 0 && list(hits, "atg-list scroll")}
+    </div>
+  );
+}

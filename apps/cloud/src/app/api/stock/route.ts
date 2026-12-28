@@ -2,7 +2,7 @@ import { applyStockBatch, applyStockMove, importProducts, listProducts, listStor
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
 import { hasPermission } from "@marketpro/shared";
 import { requirePermission, scopedBranchId, stripCost } from "@/lib/rbac-http";
-import { parseProductFile } from "@/lib/product-import";
+import { importProblems, parseProductFile, readLineCodes } from "@/lib/product-import";
 import type { StockBatchLine } from "@/lib/domain";
 import type { StockMoveType } from "@/lib/types";
 
@@ -28,9 +28,9 @@ export async function POST(request: Request) {
         return new Response(JSON.stringify({ error: "file_required" }), { status: 400 });
       }
       const buf = Buffer.from(await file.arrayBuffer());
-      const { rows, errors } = parseProductFile(file.name, buf);
+      const { rows, errors } = parseProductFile(file.name, buf, readLineCodes(form.get("codes")));
       // файл с ошибками не импортируется наполовину: сначала владелец исправляет строки по списку
-      if (errors.length > 0) return ok({ imported: 0, errors: errors.slice(0, 50), errorCount: errors.length });
+      if (errors.length > 0) return ok({ imported: 0, ...importProblems(errors) });
       const { created, updated } = await importProducts(session.storeId, rows, String(form.get("branchId") || "") || null);
       return ok({ imported: created + updated, created, updated, errors: [], errorCount: 0 });
     }
