@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { BillingCard } from "@/components/admin/BillingCard";
 import { BotCard } from "@/components/admin/BotCard";
 import { ContactsForm } from "@/components/admin/ContactsForm";
+import { MailCard } from "@/components/admin/MailCard";
 import { useAdminApi, type PlatformSettings } from "@/components/admin/useAdminData";
 import { useLocale } from "@/components/LocaleProvider";
 
@@ -33,6 +34,7 @@ export default function AdminSettingsPage() {
     <div className="page">
       <h1>{t("admin.settings")}</h1>
       <BotCard bot={data.bot} onChange={changed} />
+      <MailCard data={data} onChange={changed} />
       <BillingCard data={data} onChange={changed} />
       <section className="card">
         <h2>{t("ny.title")}</h2>

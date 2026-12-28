@@ -112,7 +112,7 @@ export async function runBillingCycle(now = Date.now()): Promise<CycleResult> {
     const notices = { ...((await readSetting<Record<string, Notice>>(NOTICES_KEY)) ?? {}) };
     const contacts = await siteContacts();
     const idram = (await idramConfig()).enabled;
-    const canMail = mailConfigured();
+    const canMail = await mailConfigured();
     const offer = await yearOffer();
     let dirty = false;
 

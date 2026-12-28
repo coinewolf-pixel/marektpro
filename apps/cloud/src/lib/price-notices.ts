@@ -36,9 +36,10 @@ let running = false;
 
 /** Письма о повышении. Каждый магазин получает одно письмо; в кабинете предупреждение видно сразу и без почты. */
 export async function sendPriceNotices(now = Date.now()): Promise<number> {
-  if (running || !mailConfigured()) return 0;
+  if (running) return 0;
   running = true;
   try {
+    if (!(await mailConfigured())) return 0;
     const db = await readDb({ everyone: true });
     const announced = db.tariffPlans.filter((plan) => plan.nextPriceAt && Date.parse(plan.nextPriceAt) > now);
     if (announced.length === 0) return 0;

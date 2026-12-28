@@ -15,6 +15,7 @@ function errorKey(code: string | undefined): CloudI18nKey {
   if (code === "link_invalid") return "password.linkInvalid";
   if (code === "weak_password") return "auth.weakPassword";
   if (code === "rate_limited") return "auth.rateLimited";
+  if (code === "mail_unavailable") return "mail.unavailable";
   return "common.error";
 }
 

@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mails: Array<{ to: string; subject: string; text: string }> = [];
 let mailFails = false;
-vi.mock("../mailer", () => ({
-  mailConfigured: () => true,
+vi.mock("../mailer", async (original) => ({
+  ...(await original<typeof import("../mailer")>()),
+  mailConfigured: async () => true,
   sendMail: vi.fn(async (m: { to: string; subject: string; text: string }) => {
     if (mailFails) throw new Error("smtp down");
     if (m.subject.includes("Счёт")) mails.push(m);
