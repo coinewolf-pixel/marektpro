@@ -1,0 +1,11 @@
+.camera-scan { position: relative; overflow: hidden; border-radius: 16px; background: #000; color: #fff; }
+.camera-scan video { display: block; width: 100%; height: clamp(150px, 24vh, 300px); object-fit: cover; }
+.camera-line { position: absolute; left: 8%; right: 8%; top: calc(50% - 24px); height: 2px; border-radius: 2px; background: #ff4d4d; box-shadow: 0 0 12px #ff4d4d; }
+.camera-line.hit { animation: camera-hit 0.5s ease-out; }
+@keyframes camera-hit { 0% { background: #35e08a; box-shadow: 0 0 0 60px rgba(53, 224, 138, 0.35); } }
+.camera-problem { margin: 0; padding: 28px 20px; }
+.camera-bar { display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 0 6px 0 14px; background: rgba(6, 14, 30, 0.92); font-size: 15px; font-weight: 600; }
+.camera-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.camera-bar button { display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 10px; background: none; color: #fff; }
+.camera-bar button.active { background: #f7b731; color: #1a1300; }
+@media (prefers-reduced-motion: reduce) { .camera-line.hit { animation: none; } }

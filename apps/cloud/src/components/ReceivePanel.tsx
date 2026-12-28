@@ -22,6 +22,7 @@ import {
   type ScanTarget,
 } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
+import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon } from "@/components/Icon";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { EMPTY_PRODUCT, ProductDrawer, type CabinetProduct, type ProductForm } from "@/components/ProductDrawer";
@@ -87,6 +88,8 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   const [query, setQuery] = useState("");
   const [form, setForm] = useState<ProductForm | null>(null);
   const [busy, setBusy] = useState(false);
+  const [camera, setCamera] = useState(false);
+  const [lastCode, setLastCode] = useState("");
   const [error, setError] = useState("");
   const [received, setReceived] = useState<Array<{ product: CabinetProduct; qty: number }> | null>(null);
   const [size, setSize] = useState<string>(LABEL_SIZES[0]);
@@ -125,6 +128,10 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
     if (rows) setPast(rows);
   }
 
+  const refocus = () => {
+    if (!isTouch()) inputRef.current?.focus();
+  };
+
   const update = (change: (rows: ReceiveLine[]) => ReceiveLine[]) => {
     setReceived(null);
     setError("");
@@ -136,11 +143,19 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   const remove = (line: ReceiveLine) => update((rows) => rows.filter((row) => !same(row, line)));
 
   const scan = (code: string) => {
+    setLastCode(code);
     // сначала закрываем поле количества, в котором стоял курсор: набранное до скана число сохраняется
     (document.activeElement as HTMLElement | null)?.blur();
     setQuery("");
     update((rows) => receiveScan(rows, code, products));
-    inputRef.current?.focus();
+    refocus();
+  };
+  /** Что вышло из последнего скана камерой: товар и сколько его уже в списке, или код без карточки. */
+  const scanAnswer = () => {
+    if (!lastCode || !lines[0]) return "";
+    const { productId, qty } = lines[0];
+    const product = productId ? byId.get(productId) : undefined;
+    return product ? `${name(product)} · ${qty} ${unitLabel(product.unit, t)}` : `${lastCode} · ${t("receive.unknown")}`;
   };
   const latest = useRef({ scan, blocked: false });
   latest.current = { scan, blocked: Boolean(form) || busy };
@@ -149,7 +164,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
     []
   );
   useEffect(() => {
-    if (!form) inputRef.current?.focus();
+    if (!form) refocus();
   }, [form]);
 
   const needle = query.trim().toLowerCase();
@@ -161,7 +176,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   function pick(productId: string) {
     update((rows) => receiveProduct(rows, productId));
     setQuery("");
-    inputRef.current?.focus();
+    refocus();
   }
 
   function submitQuery() {
@@ -208,7 +223,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
       setError(t("error.network"));
     } finally {
       setBusy(false);
-      inputRef.current?.focus();
+      refocus();
     }
   }
 
@@ -239,6 +254,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
         </label>
       </div>
       {twice ? <p className="banner warn">{t("delivery.twice").replace("{date}", new Date(twice.createdAt).toLocaleDateString("ru-RU"))}</p> : null}
+      {camera ? <CameraScan message={scanAnswer()} paused={Boolean(form) || busy} onScan={scan} onClose={() => setCamera(false)} /> : null}
       <div className="receive-top">
         <div className="scanbox">
           <label className="search-box">
@@ -255,6 +271,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
                 if (e.key === "Escape") setQuery("");
               }}
             />
+            <CameraButton active={camera} onClick={() => setCamera(!camera)} />
           </label>
           {needle.length >= 2 ? (
             <div className="scan-matches">

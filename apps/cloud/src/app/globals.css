@@ -721,3 +721,8 @@ a.stat:hover { border-color: var(--blue); }
 .password-link p { flex-basis: 100%; margin: 0; }
 .forgot-help { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .forgot-help p { margin: 0; }
+
+.camera-btn.active { background: var(--blue); color: #fff; }
+.with-camera { display: flex; align-items: center; gap: 8px; }
+.with-camera input { flex: 1; min-width: 0; }
+.till-main > .camera-scan, .receive > .camera-scan { position: sticky; top: 8px; z-index: 7; }

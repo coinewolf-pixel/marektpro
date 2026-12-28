@@ -1,0 +1,12 @@
+{
+  "name": "@marketpro/camera",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "dependencies": {
+    "@marketpro/shared": "*",
+    "zxing-wasm": "^3.1.9"
+  }
+}

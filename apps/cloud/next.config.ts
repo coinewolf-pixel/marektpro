@@ -2,7 +2,7 @@ import path from "node:path";
 
 const nextConfig = {
   output: "standalone" as const,
-  transpilePackages: ["@marketpro/hdm-protocol", "@marketpro/shared"],
+  transpilePackages: ["@marketpro/camera", "@marketpro/hdm-protocol", "@marketpro/shared"],
   outputFileTracingRoot: path.join(__dirname, "../.."),
   serverExternalPackages: ["@prisma/client", "prisma", "nodemailer"],
   // праздничные картинки не меняются: браузер скачивает их один раз
