@@ -6,10 +6,10 @@ import {
   updateSettings,
 } from "@/lib/domain";
 import { handleDomain, ok, readJson } from "@/lib/api";
-import { requireOwner, requirePermission, requireSession } from "@/lib/rbac-http";
+import { requireOwner, requirePermission } from "@/lib/rbac-http";
 
 export async function GET(request: Request) {
-  const session = requireSession(request);
+  const session = requirePermission(request, "shift_admin");
   if (session instanceof Response) return session;
   return ok(await getSettingsBundle(session.storeId));
 }

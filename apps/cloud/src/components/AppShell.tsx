@@ -3,22 +3,23 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { hasPermission, type Role } from "@marketpro/shared";
+import { hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { Icon, type IconName } from "./Icon";
 import { useLocale } from "./LocaleProvider";
 import { ShellFrame } from "./ShellFrame";
 import { telegramUrl } from "@/lib/legal-config";
 import type { CloudI18nKey } from "@/lib/i18n";
 
-type NavLink = { href: string; key: CloudI18nKey; icon: IconName; perm?: "pos" | "stock" | "shift_admin" | "staff" | "billing" };
+type NavLink = { href: string; key: CloudI18nKey; icon: IconName; perm: Permission };
 
+/** Кассир видит только кассу, кладовщик только товары и склад, владелец всё. */
 const LINKS: NavLink[] = [
-  { href: "/app", key: "app.dashboard", icon: "dashboard" },
+  { href: "/app", key: "app.dashboard", icon: "dashboard", perm: "shift_admin" },
   { href: "/app/pos", key: "app.pos", icon: "pos", perm: "pos" },
   { href: "/app/products", key: "app.products", icon: "products", perm: "stock" },
   { href: "/app/stock", key: "app.stock", icon: "stock", perm: "stock" },
-  { href: "/app/receipts", key: "app.receipts", icon: "receipts" },
-  { href: "/app/shifts", key: "app.shifts", icon: "shifts" },
+  { href: "/app/receipts", key: "app.receipts", icon: "receipts", perm: "pos_return" },
+  { href: "/app/shifts", key: "app.shifts", icon: "shifts", perm: "shift_admin" },
   { href: "/app/staff", key: "app.staff", icon: "staff", perm: "staff" },
   { href: "/app/settings", key: "app.settings", icon: "settings", perm: "shift_admin" },
   { href: "/app/billing", key: "app.billing", icon: "billing", perm: "billing" },
@@ -50,11 +51,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     router.push("/login");
   }
 
-  const links = LINKS.filter((link) => role && (!link.perm || hasPermission(role, link.perm))).map(({ href, key, icon }) => ({
-    href,
-    icon,
-    label: t(key),
-  }));
+  const allowed = role ? LINKS.filter((link) => hasPermission(role, link.perm)) : [];
+  const links = allowed.map(({ href, key, icon }) => ({ href, icon, label: t(key) }));
+  // чужой раздел (и общий адрес /app после входа) ведёт на первый свой: кассира на кассу, кладовщика к товарам
+  const home = role && !allowed.some((link) => link.href === pathname) ? allowed[0]?.href : undefined;
+  useEffect(() => {
+    if (home) router.replace(home);
+  }, [home, router]);
 
   return (
     <ShellFrame
@@ -83,9 +86,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             {t("app.support")}
           </a>
         </div>
-      ) : (
+      ) : role && !home ? (
         children
-      )}
+      ) : null}
     </ShellFrame>
   );
 }

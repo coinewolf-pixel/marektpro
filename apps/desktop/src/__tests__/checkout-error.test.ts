@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { localizeCheckoutError } from "../shared/pos-checkout.js";
 
-const copy = { hdmNotConfigured: "NC", hdmMissingFiscal: "MF", failedPrefix: "FAIL", cashRejected: "CASH", mixedSplit: "SPLIT" };
+const copy = { shiftClosed: "SHIFT", hdmNotConfigured: "NC", hdmMissingFiscal: "MF", failedPrefix: "FAIL", cashRejected: "CASH", mixedSplit: "SPLIT" };
 
 describe("localizeCheckoutError", () => {
   it("shows a clear text when the device refuses a cash amount", () => {
@@ -10,6 +10,9 @@ describe("localizeCheckoutError", () => {
   });
   it("explains a mixed payment without a cash part", () => {
     expect(localizeCheckoutError("Error invoking remote method 'checkout:sale': Error: MIXED_SPLIT", copy)).toBe("SPLIT");
+  });
+  it("asks to open the shift instead of showing a technical code", () => {
+    expect(localizeCheckoutError("Error invoking remote method 'checkout:sale': Error: SHIFT_CLOSED", copy)).toBe("SHIFT");
   });
   it("keeps details for card-only 188 and other codes", () => {
     expect(localizeCheckoutError("ՀԴՄ response code 188 tried: v0[cash=0 card=200 ext=false]", copy)).toContain("188 tried");

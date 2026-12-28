@@ -6,14 +6,20 @@ import {
   persistDatabaseToPrisma,
   resetPrismaStore,
 } from "./prisma-store";
+import { rememberStaffRoles } from "./staff-access";
 import { rememberStoreStatuses } from "./store-status";
 import type { DatabaseShape } from "./types";
 
 assertProductionDatabase();
 
+function rememberAccess(db: DatabaseShape): void {
+  rememberStoreStatuses(db.stores);
+  rememberStaffRoles(db.users);
+}
+
 export async function readDb(): Promise<DatabaseShape> {
   const db = await loadDb();
-  rememberStoreStatuses(db.stores);
+  rememberAccess(db);
   return db;
 }
 
@@ -28,7 +34,7 @@ async function loadDb(): Promise<DatabaseShape> {
 export async function mutateDb<T>(fn: (db: DatabaseShape) => T): Promise<T> {
   if (prismaEnabled()) {
     const { result, db } = await mutatePrismaDatabase(fn);
-    rememberStoreStatuses(db.stores);
+    rememberAccess(db);
     return result;
   }
   if (!memoryStoreAllowed()) {
@@ -36,7 +42,7 @@ export async function mutateDb<T>(fn: (db: DatabaseShape) => T): Promise<T> {
   }
   return mutateMemoryDb((db) => {
     const result = fn(db);
-    rememberStoreStatuses(db.stores);
+    rememberAccess(db);
     return result;
   });
 }

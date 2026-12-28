@@ -159,7 +159,7 @@ export interface SyncStatus {
 export interface HardwareStatus {
   scanner: "ready" | "idle";
   scales: "ready" | "simulation" | "offline";
-  hdm: "ready" | "offline";
+  hdm: "ready" | "idle" | "offline" | "missing";
   printer: "ready" | "simulation" | "offline";
 }
 

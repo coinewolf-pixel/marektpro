@@ -43,8 +43,11 @@ export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
     </Link>
   );
 
+  // раздел один (кассир): меню сбоку ни к чему, экран целиком отдан кассе
+  const solo = links.length === 1;
+
   return (
-    <div className="app-shell">
+    <div className={solo ? "app-shell solo" : "app-shell"}>
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">MP</span>
@@ -55,10 +58,11 @@ export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
       </aside>
       <div className="app-frame">
         <header className="app-top">
-          <div className="brand only-mobile">
+          <div className={solo ? "brand" : "brand only-mobile"}>
             <span className="brand-mark">MP</span>
           </div>
           <div className="app-user">{user}</div>
+          {solo && foot ? <div className="top-foot">{foot}</div> : null}
           <LanguageSwitcher />
           <button className="icon-btn" type="button" aria-label={t("auth.logout")} title={t("auth.logout")} onClick={onLogout}>
             <Icon name="logout" />

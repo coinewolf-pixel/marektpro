@@ -20,7 +20,7 @@ import { HidKeyboardWedgeScanner, listenForScans } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
 import { isBarcodeInput, isEditableElement, shouldYieldKeyboard } from "../shared/focus-guard";
 import { cartAfterFiscalCheckout, localizeCheckoutError, successBannerAfterCartChange } from "../shared/pos-checkout";
-import { visiblePosTabs } from "../shared/session-state";
+import { visiblePosTabs, type PosTab } from "../shared/session-state";
 import type {
   CartLine,
   DesktopGate,
@@ -37,17 +37,43 @@ import type {
   UserRecord,
 } from "../shared/types";
 import { ActivateScreen, LanguageToggle, PinScreen } from "./AuthScreens";
-import { dt } from "./i18n";
+import { dt, unitLabel, type DesktopI18nKey } from "./i18n";
+import { CartRow } from "./CartRow";
+import { Icon, type IconName } from "./Icon";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type ProductForm } from "./ProductDrawer";
 import { ReceiveView } from "./ReceiveView";
 import { useDeviceAction } from "./useDeviceAction";
 
-type Tab = "pos" | "receipts" | "shift" | "products" | "hardware";
-
 /** Человек не успевает нажать Enter так быстро после последней цифры. */
 const SCANNER_ENTER_MS = 200;
 
-const NUMPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫", "C"] as const;
+const NUMPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫"] as const;
+
+const QUEUE_SLOTS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+
+/** Больше плиток на экран не помещается, дальше быстрее найти товар поиском. */
+const GOODS_SHOWN = 60;
+
+const TABS: Record<PosTab, { label: DesktopI18nKey; icon: IconName }> = {
+  pos: { label: "tab.pos", icon: "pos" },
+  receipts: { label: "nav.receipts", icon: "receipts" },
+  shift: { label: "tab.shift", icon: "shifts" },
+  products: { label: "tab.products", icon: "products" },
+  hardware: { label: "tab.hardware", icon: "settings" },
+};
+
+const PAY_METHODS = [
+  { id: "cash", label: "pos.cash", icon: "cash" },
+  { id: "card", label: "pos.card", icon: "card" },
+  { id: "mixed", label: "pay.mixed", icon: "mixed" },
+] as const;
+
+const HDM_STATE = {
+  ready: { dot: "ok", label: "hdm.ready" },
+  idle: { dot: "wait", label: "hdm.idle" },
+  offline: { dot: "", label: "hdm.offline" },
+  missing: { dot: "", label: "hdm.missing" },
+} as const;
 
 function productName(locale: Locale, p: { nameHy: string; nameRu: string }): string {
   return locale === "hy" ? p.nameHy : p.nameRu;
@@ -66,7 +92,7 @@ export function App() {
   const tenderRef = useRef<HTMLInputElement>(null);
   const scanner = useMemo(() => new HidKeyboardWedgeScanner(), []);
   const [locale, setLocale] = useState<Locale>("hy");
-  const [tab, setTab] = useState<Tab>("pos");
+  const [tab, setTab] = useState<PosTab>("pos");
   const [user, setUser] = useState<UserRecord | null>(null);
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [products, setProducts] = useState<ProductRecord[]>([]);
@@ -84,6 +110,7 @@ export function App() {
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [settings, setSettings] = useState<DesktopSettings | null>(null);
   const [shiftInfo, setShiftInfo] = useState<any>(null);
+  const [shiftOpen, setShiftOpen] = useState(true);
   const [gate, setGate] = useState<DesktopGate>("activate");
   const [showPinSwitch, setShowPinSwitch] = useState(false);
   const [printing, setPrinting] = useState<PaymentMethod | null>(null);
@@ -112,7 +139,8 @@ export function App() {
   const refreshStatus = useCallback(async () => {
     setSync(await api.getSyncStatus());
     setHw(await api.getHardwareStatus());
-  }, [api]);
+    if (canSell) setShiftOpen(Boolean((await api.getShift() as { shift: unknown }).shift));
+  }, [api, canSell]);
 
   const applySession = useCallback(async () => {
     const session = await api.getSession();
@@ -121,6 +149,7 @@ export function App() {
     setLocale(session.settings.locale);
     setSettings(session.settings);
     setGate(session.gate);
+    setShiftOpen(Boolean(session.shift));
     if (session.user && session.gate === "pos") {
       setProducts(await api.listProducts());
       // очереди есть только у тех, кто продаёт; кладовщик работает без них
@@ -144,9 +173,13 @@ export function App() {
   }, [tab, user]);
 
   useEffect(() => {
-    const id = window.setInterval(() => void refreshStatus(), 5000);
+    const id = window.setInterval(() => {
+      void refreshStatus();
+      // владелец сменил роль или убрал сотрудника в кабинете: экран сразу становится таким, как положено
+      if (user) void api.getSession().then((now) => { if (now.user?.id !== user.id || now.user.role !== user.role) void applySession(); });
+    }, 5000);
     return () => window.clearInterval(id);
-  }, [refreshStatus]);
+  }, [api, applySession, refreshStatus, user]);
 
   // подсказка про сумму уходит, как только кассир её исправил
   useEffect(() => {
@@ -328,6 +361,7 @@ export function App() {
           failedPrefix: dt(locale, "pay.failed"),
           cashRejected: dt(locale, "error.hdmCashRejected"),
           mixedSplit: dt(locale, "error.mixedSplit"),
+          shiftClosed: dt(locale, "pay.needShift"),
         })
       );
     } finally {
@@ -371,21 +405,36 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const visibleProducts = products.filter((p) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      p.sku.toLowerCase().includes(q) ||
-      p.nameHy.toLowerCase().includes(q) ||
-      p.nameRu.toLowerCase().includes(q) ||
-      p.barcodes.some((b) => b.includes(q))
-    );
-  });
+  const needle = query.trim().toLowerCase();
+  const quickGoods = filterQuickTileProducts(products);
+  const goods = needle
+    ? products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)).slice(0, GOODS_SHOWN)
+    : quickGoods.length > 0
+      ? quickGoods
+      : products.slice(0, GOODS_SHOWN);
+  const heldSlots = new Set(queues.filter((q) => q.items.length > 0).map((q) => q.slot));
+  const freeSlot = QUEUE_SLOTS.find((n) => n !== slot && !heldSlots.has(n));
+
+  const addFromScales = async () => {
+    const weight = await api.readScaleWeight();
+    // вес добавляем только с устойчивых весов и только для выбранного кассиром весового товара
+    if (!weight.stable || !(weight.weightKg > 0)) return;
+    const weighedGoods = products.filter((p) => p.weightPlu);
+    const weighed = needle
+      ? weighedGoods.find((p) => [p.nameHy, p.nameRu, p.sku, p.weightPlu ?? "", ...p.barcodes].some((value) => value.toLowerCase().includes(needle)))
+      : weighedGoods.length === 1
+        ? weighedGoods[0]
+        : undefined;
+    if (weighed) await addProduct(weighed, weight.weightKg);
+  };
 
   const setQty = (idx: number, value: number) => {
     const qty = Math.max(0.001, Number(value.toFixed(3)));
     void persistCart(cart.map((l, i) => (i === idx ? { ...l, qty, lineTotalAmd: lineTotalAmd(qty, l.unitPriceAmd, l.discountPct) } : l)));
   };
+
+  const setDiscount = (idx: number, discountPct: number) =>
+    void persistCart(cart.map((l, i) => (i === idx ? { ...l, discountPct, lineTotalAmd: lineTotalAmd(l.qty, l.unitPriceAmd, discountPct) } : l)));
 
   const canReturn = user ? hasPermission(user.role, "pos_return") : false;
   const canStock = user ? hasPermission(user.role, "stock") : false;
@@ -419,157 +468,133 @@ export function App() {
     );
   }
 
+  const tabs = visiblePosTabs(user?.role);
+  const openTab = (id: PosTab) => {
+    setTab(id);
+    if (id === "receipts") void api.listReceipts().then(setReceipts);
+    if (id === "shift") void api.getShift().then(setShiftInfo);
+    if (id === "hardware") void api.getSettings().then(setSettings);
+  };
+  const hdmState = HDM_STATE[hw?.hdm ?? "idle"];
+  const pending = sync?.pendingOutboxCount ?? 0;
+
   return (
-    <div className="app">
+    // у кассира и кладовщика раздел один: меню не нужно, весь экран отдан работе
+    <div className={tabs.length > 1 ? "app" : "app solo"}>
       <div className="banners">
         <UpdateBanner locale={locale} />
         {sync?.notice && <div className="update-banner warn">{sync.notice} {dt(locale, "status.salesGoOn")}</div>}
       </div>
-      <header className="topbar">
-        <div className="brand">
-          {dt(locale, "app.title")}
-          <small>{dt(locale, "pos.salesTitle")}</small>
-        </div>
-        <div className="chips">
-          <span className="chip"><i className={`dot ${hw?.hdm === "ready" ? "ok" : ""}`} />{dt(locale, "status.hdm")}</span>
-          <span className="chip"><i className={`dot ${hw?.scanner === "ready" ? "ok" : ""}`} />{dt(locale, "status.scanner")}</span>
-          <span className="chip"><i className={`dot ${hw?.scales === "ready" ? "ok" : hw?.scales === "simulation" ? "sim" : ""}`} />{dt(locale, "status.scales")}</span>
-          <span className="chip"><i className={`dot ${hw?.printer === "ready" ? "ok" : hw?.printer === "simulation" ? "sim" : ""}`} />{dt(locale, "status.printer")}</span>
-          <button className="chip" title={dt(locale, "status.syncNow")} onClick={() => void api.syncNow().then(setSync)}>
+      {tabs.length > 1 && (
+        <aside className="sidebar">
+          <div className="brand"><span className="brand-mark">MP</span><span>{dt(locale, "app.title")}</span></div>
+          <nav>
+            {tabs.map((id) => (
+              <button key={id} className={tab === id ? "active" : ""} aria-current={tab === id ? "page" : undefined} title={dt(locale, TABS[id].label)} onClick={() => openTab(id)}>
+                <Icon name={TABS[id].icon} />
+                <span>{dt(locale, TABS[id].label)}</span>
+              </button>
+            ))}
+          </nav>
+        </aside>
+      )}
+      <div className="frame">
+        <header className="app-top">
+          {tabs.length > 1 ? null : <span className="brand-mark">MP</span>}
+          <button className="app-user" title={dt(locale, "user.switch")} onClick={() => setShowPinSwitch(true)}>
+            <b>{user ? (locale === "hy" ? user.nameHy : user.nameRu) : dt(locale, "user.login")}</b>
+            {user ? <span>{roleLabel(locale, user.role)}</span> : null}
+          </button>
+          <button className="net" title={dt(locale, "status.syncNow")} onClick={() => void api.syncNow().then(setSync)}>
             <i className={`dot ${sync?.online ? "ok" : ""}`} />
             {sync?.online ? dt(locale, "status.online") : dt(locale, "status.offline")}
-            {(sync?.pendingOutboxCount ?? 0) > 0 ? ` · ${dt(locale, "status.pending")} ${sync?.pendingOutboxCount}` : ""}
+            {pending > 0 ? ` · ${dt(locale, "status.pending")} ${pending}` : ""}
           </button>
-        </div>
-        <div className="spacer" />
-        <LanguageToggle locale={locale} onChange={setLocale} />
-        <button className="userbox" title={dt(locale, "user.switch")} onClick={() => setShowPinSwitch(true)}>
-          <b>{user ? (locale === "hy" ? user.nameHy : user.nameRu) : dt(locale, "user.login")}</b>
-          <span>{user ? roleLabel(locale, user.role) : dt(locale, "user.switch")}</span>
-        </button>
-        <button className="ghost" onClick={() => void api.logout().then(() => applySession())}>{dt(locale, "user.logout")}</button>
-      </header>
-      <nav className="sidenav">
-          {([
-            ["pos", "tab.pos"],
-            ["receipts", "tab.receipts"],
-            ["shift", "tab.shift"],
-            ["products", "tab.products"],
-            ["hardware", "tab.hardware"],
-          ] as const)
-            .filter(([id]) => visiblePosTabs(user?.role).includes(id))
-            .map(([id, key]) => (
-            <button key={id} className={`side-item ${tab === id ? "active" : ""}`} onClick={() => {
-              setTab(id);
-              if (id === "receipts") void api.listReceipts().then(setReceipts);
-              if (id === "shift") void api.getShift().then(setShiftInfo);
-              if (id === "hardware") void api.getSettings().then(setSettings);
-            }}><TabIcon id={id} /><span>{dt(locale, key)}</span></button>
-          ))}
-      </nav>
+          <LanguageToggle locale={locale} onChange={setLocale} />
+          <button className="icon-btn" title={dt(locale, "user.logout")} aria-label={dt(locale, "user.logout")} onClick={() => void api.logout().then(() => applySession())}>
+            <Icon name="logout" />
+          </button>
+        </header>
 
-      {tab === "pos" && (
-        <div className="pos">
-          <section className="panel">
-            <div className="queues">
-              {Array.from({ length: 9 }, (_, i) => i + 1).map((n) => (
-                <button key={n} className={slot === n ? "active" : ""} onClick={() => void switchQueue(n)}>
-                  {n}{(queues.find((q) => q.slot === n)?.items.length ?? 0) > 0 ? "•" : ""}
-                </button>
-              ))}
-              <span className="hint">{dt(locale, "hotkeys.hint")}</span>
+      {tab === "pos" && canSell && (
+        <div className="till">
+          <section className="till-main">
+            <div className="till-bar">
+              <label className="search-box">
+                <Icon name="search" />
+                <input
+                  id="barcode-input"
+                  ref={scanRef}
+                  autoComplete="off"
+                  value={query}
+                  placeholder={dt(locale, "pos.searchHint")}
+                  aria-label={dt(locale, "pos.searchHint")}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && query.trim()) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void handleScan(query.trim());
+                    }
+                  }}
+                />
+                {query ? (
+                  <button className="icon-btn" aria-label={dt(locale, "pay.close")} onClick={() => { setQuery(""); scanRef.current?.focus(); }}>
+                    <Icon name="close" size={18} />
+                  </button>
+                ) : null}
+              </label>
+              {products.some((p) => p.weightPlu) ? (
+                <button className="scale-btn" onClick={() => void addFromScales()}><Icon name="scales" />{dt(locale, "status.scales")}</button>
+              ) : null}
+              <div className="till-slots" role="group" aria-label={dt(locale, "pos.holdQueue")}>
+                {QUEUE_SLOTS.map((n) => (
+                  <button key={n} className={slot === n ? "active" : heldSlots.has(n) ? "held" : ""} aria-pressed={slot === n} onClick={() => void switchQueue(n)}>{n}</button>
+                ))}
+              </div>
             </div>
-            <div className="searchrow">
-              <input
-                id="barcode-input"
-                ref={scanRef}
-                value={query}
-                placeholder={dt(locale, "pos.scanPlaceholder")}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && query.trim()) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    void handleScan(query.trim());
-                  }
-                }}
-              />
-              <button className="ghost" onClick={() => void api.readScaleWeight().then((w) => {
-                // вес добавляем только с устойчивых весов и только для выбранного кассиром весового товара
-                if (!w.stable || !(w.weightKg > 0)) return;
-                const needle = query.trim().toLowerCase();
-                const weighedProducts = products.filter((p) => p.weightPlu);
-                const weighed = needle
-                  ? weighedProducts.find((p) =>
-                      [p.nameHy, p.nameRu, p.sku, p.weightPlu ?? "", ...p.barcodes].some((value) => value.toLowerCase().includes(needle))
-                    )
-                  : weighedProducts.length === 1
-                    ? weighedProducts[0]
-                    : undefined;
-                if (weighed) void addProduct(weighed, w.weightKg);
-              })}>{dt(locale, "scan.readScales")}</button>
+
+            <div className="till-cart">
+              {cart.length === 0 ? (
+                <div className="till-empty"><Icon name="pos" size={34} /><p>{dt(locale, "cart.empty")}</p></div>
+              ) : (
+                cart.map((line, idx) => (
+                  <CartRow
+                    key={`${line.productId}-${idx}`}
+                    locale={locale}
+                    line={line}
+                    onQty={(qty) => setQty(idx, qty)}
+                    onDiscount={(percent) => setDiscount(idx, percent)}
+                    onRemove={() => void persistCart(cart.filter((_, i) => i !== idx))}
+                  />
+                ))
+              )}
             </div>
-            <div className="cart-scroll">
-              <table className="cart">
-                <thead>
-                  <tr>
-                    <th>{dt(locale, "cart.product")}</th>
-                    <th>{dt(locale, "products.adg")}</th>
-                    <th>{dt(locale, "cart.qty")}</th>
-                    <th>{dt(locale, "cart.discount")}</th>
-                    <th className="num">{dt(locale, "pay.total")}</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {cart.length === 0 && (
-                    <tr><td colSpan={6} className="cart-empty">{dt(locale, "cart.empty")}</td></tr>
-                  )}
-                  {cart.map((line, idx) => (
-                    <tr key={`${line.productId}-${idx}`}>
-                      <td className="cart-name"><b>{locale === "hy" ? line.nameHy : line.nameRu}</b><span>{formatAmdAmount(line.unitPriceAmd)} ֏ / {line.unit}</span></td>
-                      <td><span className="badge">{line.adgCode}</span></td>
-                      <td>
-                        <div className="stepper">
-                          <button aria-label="−" onClick={() => setQty(idx, line.qty - (line.unit === "կգ" ? 0.1 : 1))}>−</button>
-                          <b>{line.qty}</b>
-                          <button aria-label="+" onClick={() => setQty(idx, line.qty + (line.unit === "կգ" ? 0.1 : 1))}>+</button>
-                        </div>
-                      </td>
-                      <td>
-                        <input
-                          className="discount"
-                          type="number"
-                          value={line.discountPct}
-                          onChange={(e) => {
-                            const discountPct = Math.min(100, Math.max(0, Number(e.target.value) || 0));
-                            void persistCart(cart.map((l, i) => i === idx ? { ...l, discountPct, lineTotalAmd: lineTotalAmd(l.qty, l.unitPriceAmd, discountPct) } : l));
-                          }}
-                        />
-                      </td>
-                      <td className="num cart-sum">{formatAmdAmount(line.lineTotalAmd)} ֏</td>
-                      <td><button className="icon-btn" title={dt(locale, "cart.remove")} aria-label={dt(locale, "cart.remove")} onClick={() => void persistCart(cart.filter((_, i) => i !== idx))}>×</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="section-label">{dt(locale, "pos.quickTiles")}</div>
-            {filterQuickTileProducts(products).length === 0 ? (
-              <p className="hint">{dt(locale, "pos.quickTilesEmpty")}</p>
-            ) : (
-              <div className="tiles">
-                {filterQuickTileProducts(visibleProducts).map((p) => (
-                  <button key={p.id} className="tile" onClick={() => void addProduct(p, 1)}>
+
+            <div className="till-goods">
+              <h2>{dt(locale, needle ? "pos.found" : quickGoods.length > 0 ? "pos.quickTiles" : "pos.allGoods")}</h2>
+              {goods.length === 0 ? <p className="hint">{dt(locale, needle ? "products.notFound" : "pos.quickTilesEmpty")}</p> : null}
+              <div className="goods-grid">
+                {goods.map((p) => (
+                  <button key={p.id} className="good" onClick={() => void addProduct(p, 1)}>
                     <b>{productName(locale, p)}</b>
                     <span>{formatAmdAmount(p.salePriceAmd)} ֏</span>
                   </button>
                 ))}
               </div>
-            )}
+            </div>
           </section>
 
-          <section className="panel">
+          <aside className="till-pay">
+            <div className="till-status">
+              <i className={`dot ${shiftOpen ? hdmState.dot : "warn"}`} />
+              <span>{dt(locale, shiftOpen ? hdmState.label : "pos.shiftClosed")}</span>
+              {shiftOpen ? null : (
+                <button className="accent" onClick={() => void api.openShift(0).then(() => { setShiftOpen(true); setError(null); setPayFailed(false); })}>
+                  {dt(locale, "shift.open")}
+                </button>
+              )}
+            </div>
             {successNote && <div className="success-banner">{successNote}</div>}
             {error && (
               <div className="pay-fail-banner">
@@ -577,69 +602,91 @@ export function App() {
                 {payFailed && cart.length > 0 ? (
                   <div className="row">
                     <button className="primary" onClick={() => void checkout()}>{dt(locale, "pay.retry")}</button>
-                    <button
-                      onClick={() => {
-                        pickPayment("cash");
-                        tenderRef.current?.focus();
-                      }}
-                    >
-                      {dt(locale, "pay.switchCash")}
-                    </button>
+                    {payment === "cash" ? null : (
+                      <button onClick={() => { pickPayment("cash"); window.setTimeout(() => tenderRef.current?.focus(), 0); }}>{dt(locale, "pay.switchCash")}</button>
+                    )}
                   </div>
                 ) : null}
               </div>
             )}
-            <div className="total"><span>{dt(locale, "pay.total")}</span><strong>{formatAmdAmount(total)} ֏</strong></div>
-            <div className="paygrid">
-              <button className={payment === "cash" ? "tab active" : "tab"} onClick={() => pickPayment("cash")}>{dt(locale, "pos.cash")}</button>
-              <button className={payment === "card" ? "tab active" : "tab"} onClick={() => pickPayment("card")}>{dt(locale, "pos.card")}</button>
-              <button className={payment === "mixed" ? "tab active" : "tab"} onClick={() => pickPayment("mixed")}>{dt(locale, "pos.mixed")}</button>
-            </div>
-            <div className="tender-panel">
-              <label className="tender-field">
-                {dt(locale, payment === "mixed" ? "pay.byCash" : "pay.tendered")}
-                <input
-                  ref={tenderRef}
-                  id="tendered-input"
-                  className="tender-input"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  value={tenderInput}
-                  onChange={(e) => setTenderInput(e.target.value.replace(/\D/g, "").slice(0, 9))}
-                />
-              </label>
-              <div className={`change-readout ${readoutClass}`} aria-live="polite">
-                <span>{readoutLabel}</span>
-                <strong>{formatAmdAmount(readoutAmount)} ֏</strong>
-              </div>
-            </div>
-            <div className="notes">
-              {AMD_BANKNOTES.map((n) => (
-                <button key={n} onClick={() => setTenderInput(String(addBanknote(tendered, n) || ""))}>+{formatAmdAmount(n)}</button>
-              ))}
-              <button disabled={payment !== "cash"} onClick={() => setTenderInput(total > 0 ? String(total) : "")}>{dt(locale, "pay.exact")}</button>
-              <button onClick={() => setTenderInput("")}>{dt(locale, "pay.clearTender")}</button>
-            </div>
-            <div className="numpad">
-              {NUMPAD_KEYS.map((k) => (
-                <button key={k} onClick={() => {
-                  setTenderInput((prev) => applyTenderKey(prev, k));
-                  tenderRef.current?.focus();
-                }}>{k}</button>
+            <div className="till-total"><span>{dt(locale, "pay.total")}</span><strong>{formatAmdAmount(total)} ֏</strong></div>
+            <div className="methods" role="group">
+              {PAY_METHODS.map((m) => (
+                <button key={m.id} className={payment === m.id ? "active" : ""} aria-pressed={payment === m.id} onClick={() => pickPayment(m.id)}>
+                  <Icon name={m.icon} size={22} />
+                  {dt(locale, m.label)}
+                </button>
               ))}
             </div>
-            <button className="primary pay-now" disabled={cart.length === 0 || printing !== null} onClick={() => void checkout()}>{dt(locale, "pay.printHdm")}</button>
-          </section>
+            {payment === "card" ? null : (
+              <>
+                <div className="tender-panel">
+                  <label className="tender-field">
+                    {dt(locale, payment === "mixed" ? "pay.byCash" : "pay.tendered")}
+                    <span className="tender-box">
+                      <input
+                        ref={tenderRef}
+                        id="tendered-input"
+                        className="tender-input"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder={payment === "cash" && total > 0 ? formatAmdAmount(total) : "0"}
+                        value={tenderInput}
+                        onChange={(e) => setTenderInput(e.target.value.replace(/\D/g, "").slice(0, 9))}
+                      />
+                      {tenderInput ? (
+                        <button className="icon-btn" title={dt(locale, "pay.clearTender")} aria-label={dt(locale, "pay.clearTender")} onClick={() => setTenderInput("")}>
+                          <Icon name="close" size={18} />
+                        </button>
+                      ) : null}
+                    </span>
+                  </label>
+                  <div className={`change-readout ${readoutClass}`} aria-live="polite">
+                    <span>{readoutLabel}</span>
+                    <strong>{formatAmdAmount(readoutAmount)} ֏</strong>
+                  </div>
+                </div>
+                <div className="notes">
+                  {AMD_BANKNOTES.map((n) => (
+                    <button key={n} onClick={() => setTenderInput(String(addBanknote(tendered, n) || ""))}>+{formatAmdAmount(n)}</button>
+                  ))}
+                </div>
+                <div className="numpad">
+                  {NUMPAD_KEYS.map((k) => (
+                    <button key={k} aria-label={k} onClick={() => {
+                      setTenderInput((prev) => applyTenderKey(prev, k));
+                      tenderRef.current?.focus();
+                    }}>{k === "⌫" ? <Icon name="backspace" size={24} /> : k}</button>
+                  ))}
+                </div>
+              </>
+            )}
+            <div className="till-go">
+              <button className="primary pay-now" disabled={cart.length === 0 || printing !== null} onClick={() => void checkout()}>
+                {dt(locale, "pay.now")} {total > 0 ? `${formatAmdAmount(total)} ֏` : ""}
+              </button>
+              <button
+                className="hold"
+                title={dt(locale, "pos.holdQueue")}
+                aria-label={dt(locale, "pos.holdQueue")}
+                disabled={cart.length === 0 || freeSlot === undefined}
+                onClick={() => freeSlot !== undefined && void switchQueue(freeSlot)}
+              >
+                <Icon name="pause" />
+              </button>
+            </div>
+            <p className="hotkeys">{dt(locale, "hotkeys.hint")}</p>
+          </aside>
         </div>
       )}
 
-      {tab === "receipts" && (
+      {tab === "receipts" && canReturn && (
         <ReceiptsView locale={locale} receipts={receipts} canReturn={canReturn} onReload={() => api.listReceipts().then(setReceipts)} />
       )}
-      {tab === "shift" && (
+      {tab === "shift" && canShiftAdmin && (
         <ShiftView locale={locale} info={shiftInfo} canAdmin={canShiftAdmin} onReload={() => api.getShift().then(setShiftInfo)} />
       )}
-      {tab === "products" && (
+      {tab === "products" && canStock && (
         <ProductsView locale={locale} products={products} canStock={canStock} canCost={canCost} onReload={refreshCatalog} />
       )}
       {tab === "hardware" && settings && canShiftAdmin && (
@@ -648,6 +695,7 @@ export function App() {
       {tab === "hardware" && !canShiftAdmin && (
         <div className="view error">{dt(locale, "error.forbidden")}</div>
       )}
+      </div>
 
       {printing && (
         <div className="modal" role="alertdialog" aria-live="assertive">
@@ -681,22 +729,6 @@ export function App() {
         </div>
       )}
     </div>
-  );
-}
-
-const TAB_ICON_PATHS: Record<string, string> = {
-  pos: "M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.7a1 1 0 0 0 1-.8L20 8H6.2M9 20a1 1 0 1 0 0-.01M17 20a1 1 0 1 0 0-.01",
-  receipts: "M6 3h12v18l-3-2-3 2-3-2-3 2V3zM9 8h6M9 12h6",
-  shift: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
-  products: "M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM12 12l8-4.5M12 12v9M12 12L4 7.5",
-  hardware: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 12h2m12 0h2M12 4v2m0 12v2M6.3 6.3l1.4 1.4m8.6 8.6 1.4 1.4m0-11.4-1.4 1.4M7.7 16.3l-1.4 1.4",
-};
-
-function TabIcon({ id }: { id: string }) {
-  return (
-    <svg className="side-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={TAB_ICON_PATHS[id] ?? ""} />
-    </svg>
   );
 }
 
@@ -759,7 +791,7 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
             <p className="hint">{dt(locale, "receipts.qtyReturn")}</p>
             {selected.items.map((item) => (
               <div className="return-row" key={item.id}>
-                <span><b>{item.productName}</b> <span className="muted">{formatAmdAmount(item.unitPriceAmd)} ֏ / {item.unit}</span></span>
+                <span><b>{item.productName}</b> <span className="muted">{formatAmdAmount(item.unitPriceAmd)} ֏ / {unitLabel(locale, item.unit)}</span></span>
                 <input type="number" min={0} max={item.qty} step={item.unit === "կգ" ? 0.001 : 1} value={qty[item.rpid] ?? 0} onChange={(e) => setQty({ ...qty, [item.rpid]: Math.min(item.qty, Math.max(0, Number(e.target.value) || 0)) })} />
                 <span className="muted">/ {item.qty}</span>
               </div>
@@ -906,7 +938,7 @@ function ProductsView({ locale, products, canStock, canCost, onReload }: { local
                 <td><span className="badge">{p.adgCode}</span></td>
                 <td className="num"><b>{formatAmdAmount(p.salePriceAmd)} ֏</b></td>
                 {canCost && <td className="num muted">{p.costPriceAmd == null ? "—" : `${formatAmdAmount(p.costPriceAmd)} ֏`}</td>}
-                <td className="num"><span className={p.stockQty <= 0 ? "tag bad" : "tag"}>{p.stockQty} {p.unit}</span></td>
+                <td className="num"><span className={p.stockQty <= 0 ? "tag bad" : "tag"}>{p.stockQty} {unitLabel(locale, p.unit)}</span></td>
                 <td className="actions">
                   <button disabled={busy} onClick={() => void run(() => window.marketpro.printLabels([{ productId: p.id, copies: 1 }]))}>{dt(locale, "products.printTag")}</button>
                   {canStock && <button title={dt(locale, "products.receive")} aria-label={dt(locale, "products.receive")} onClick={() => setReceiving({ startWith: p.id })}>+</button>}

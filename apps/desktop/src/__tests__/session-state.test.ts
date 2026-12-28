@@ -44,7 +44,9 @@ describe("Desktop auth and session state", () => {
     expect(visiblePosTabs("owner")).toContain("hardware");
     expect(visiblePosTabs("manager")).toContain("hardware");
     expect(visiblePosTabs("manager")).toContain("products");
-    expect(visiblePosTabs("cashier")).not.toContain("hardware");
+    expect(visiblePosTabs("cashier")).toEqual(["pos"]);
+    expect(visiblePosTabs("warehouse")).toEqual(["products"]);
+    expect(visiblePosTabs("owner")).toEqual(["pos", "receipts", "shift", "products", "hardware"]);
   });
 
   it("hashes cashier PINs and unbinds the local account cleanly", () => {

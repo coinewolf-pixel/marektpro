@@ -1,9 +1,9 @@
 import { dashboard } from "@/lib/domain";
-import { requireSession, scopedBranchId, scopedTerminalId, stripCost } from "@/lib/rbac-http";
+import { requirePermission, scopedBranchId, scopedTerminalId, stripCost } from "@/lib/rbac-http";
 import { branchParam, ok, terminalParam } from "@/lib/api";
 
 export async function GET(request: Request) {
-  const session = requireSession(request);
+  const session = requirePermission(request, "shift_admin");
   if (session instanceof Response) return session;
   const data = await dashboard(
     session.storeId,

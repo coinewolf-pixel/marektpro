@@ -1074,13 +1074,47 @@ export async function addStaff(
   });
 }
 
-export async function setStaffPin(organizationId: string, userId: string, pin: string) {
+type StaffActor = { userId: string; role: Role; organizationId: string };
+
+/** Владельца и менеджеров меняет только владелец: иначе менеджер поставил бы владельцу свой PIN и вошёл за него. */
+function staffFor(db: DatabaseShape, actor: StaffActor, userId: string): User {
+  const user = db.users.find((u) => u.id === userId && u.organizationId === actor.organizationId);
+  if (!user) throw new DomainError("not_found", 404);
+  const senior = user.role === "owner" || user.role === "manager";
+  if (senior && actor.role !== "owner" && actor.userId !== user.id) throw new DomainError("forbidden", 403);
+  return user;
+}
+
+export async function setStaffPin(actor: StaffActor, userId: string, pin: string) {
   if (!isValidCashierPin(pin)) throw new DomainError("invalid_pin");
   return mutateDb((db) => {
-    const user = db.users.find((u) => u.id === userId && u.organizationId === organizationId);
-    if (!user) throw new DomainError("not_found", 404);
+    const user = staffFor(db, actor, userId);
     user.pinHash = hashPin(pin);
     return publicUser(user);
+  });
+}
+
+export async function setStaffRole(actor: StaffActor, userId: string, role: Role) {
+  if (role !== "cashier" && role !== "warehouse" && role !== "manager") throw new DomainError("invalid_role");
+  return mutateDb((db) => {
+    const user = staffFor(db, actor, userId);
+    if (user.role === "owner" || user.id === actor.userId) throw new DomainError("forbidden", 403);
+    if (role === "manager" && actor.role !== "owner") throw new DomainError("forbidden", 403);
+    user.role = role;
+    if (role === "cashier" && !user.terminalId) {
+      user.terminalId = db.terminals.find((t) => t.storeId === user.storeId && (!user.branchId || t.branchId === user.branchId))?.id ?? null;
+    }
+    return publicUser(user);
+  });
+}
+
+/** Доступ пропадает сразу на сайте и со следующей сверкой на кассах; чеки и смены сотрудника остаются. */
+export async function removeStaff(actor: StaffActor, userId: string) {
+  return mutateDb((db) => {
+    const user = staffFor(db, actor, userId);
+    if (user.role === "owner" || user.id === actor.userId) throw new DomainError("forbidden", 403);
+    db.users = db.users.filter((u) => u.id !== user.id);
+    return { ok: true };
   });
 }
 

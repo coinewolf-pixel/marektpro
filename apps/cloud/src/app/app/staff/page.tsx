@@ -2,7 +2,10 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import type { Role } from "@marketpro/shared";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { Icon } from "@/components/Icon";
 import { useLocale } from "@/components/LocaleProvider";
+import type { CloudI18nKey } from "@/lib/i18n";
 
 interface Staff {
   id: string;
@@ -12,175 +15,250 @@ interface Staff {
   email: string | null;
 }
 
+const ROLES: Record<Role, { label: CloudI18nKey; sees: CloudI18nKey }> = {
+  owner: { label: "staff.owner", sees: "staff.seesOwner" },
+  manager: { label: "staff.manager", sees: "staff.seesManager" },
+  cashier: { label: "staff.cashier", sees: "staff.seesCashier" },
+  warehouse: { label: "staff.warehouse", sees: "staff.seesWarehouse" },
+};
+
+const ERRORS: Record<string, CloudI18nKey> = {
+  email_taken: "auth.emailTaken",
+  invalid_email: "auth.invalidEmail",
+  phone_taken: "staff.phoneTaken",
+  invalid_pin: "staff.invalidPin",
+  terminal_required: "staff.noTill",
+  forbidden: "error.forbidden",
+};
+
+const EMPTY = { name: "", phone: "", email: "", password: "", pin: "", role: "cashier" as Role, branchId: "", terminalId: "" };
+
+const digits = (value: string) => value.replace(/\D/g, "").slice(0, 8);
+
 export default function StaffPage() {
   const { t } = useLocale();
+  const [me, setMe] = useState<{ id: string; role: Role } | null>(null);
   const [staff, setStaff] = useState<Staff[]>([]);
-  const [form, setForm] = useState({ name: "", phone: "", email: "", password: "", pin: "", role: "cashier" as Role, branchId: "", terminalId: "" });
+  const [form, setForm] = useState(EMPTY);
   const [pinDraft, setPinDraft] = useState<Record<string, string>>({});
   const [branches, setBranches] = useState<Array<{ id: string; name: string }>>([]);
   const [tills, setTills] = useState<Array<{ id: string; name: string; branchId: string }>>([]);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   async function load() {
     const res = await fetch("/api/staff");
-    if (!res.ok) {
-      setError(t("error.forbidden"));
-      return;
-    }
-    const data = (await res.json()) as { staff: Staff[] };
-    setStaff(data.staff);
-    const chain = (await fetch("/api/branches").then((r) => r.json())) as {
-      branches?: Array<{ id: string; name: string }>;
-      terminals?: Array<{ id: string; name: string; branchId: string }>;
-    };
-    setBranches(chain.branches ?? []);
-    setTills(chain.terminals ?? []);
+    if (!res.ok) return setError(t("error.forbidden"));
+    setStaff(((await res.json()) as { staff: Staff[] }).staff);
   }
 
   useEffect(() => {
     void load();
+    void fetch("/api/auth/me")
+      .then((r) => r.json())
+      .then((data: { user?: { id: string; role: Role } }) => setMe(data.user ?? null));
+    void fetch("/api/branches")
+      .then((r) => r.json())
+      .then((chain: { branches?: typeof branches; terminals?: typeof tills }) => {
+        setBranches(chain.branches ?? []);
+        setTills(chain.terminals ?? []);
+      });
   }, []);
+
+  /** Возвращает true, когда сервер принял изменение; отказ всегда виден на экране. */
+  async function send(method: string, body: unknown, done = "", url = "/api/staff"): Promise<boolean> {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(t(ERRORS[data.error ?? ""] ?? "common.error"));
+        return false;
+      }
+      setNotice(done);
+      // список обновится сам: форма не ждёт его, иначе стёрлось бы уже набранное имя следующего сотрудника
+      void load();
+      return true;
+    } catch {
+      setError(t("error.network"));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function onAdd(event: FormEvent) {
     event.preventDefault();
-    await fetch("/api/staff", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(form),
-    });
-    await load();
+    if (await send("POST", form, t("staff.added"))) setForm(EMPTY);
   }
 
-  if (error) return <p className="error">{error}</p>;
+  const set = (patch: Partial<typeof EMPTY>) => setForm({ ...form, ...patch });
+  const text = (key: "name" | "phone" | "email" | "password") => ({
+    value: form[key],
+    onChange: (e: any) => set({ [key]: (e.target as HTMLInputElement).value }),
+  });
+  const givable: Role[] = me?.role === "owner" ? ["cashier", "warehouse", "manager"] : ["cashier", "warehouse"];
+  const canChange = (s: Staff) => s.role !== "owner" && s.id !== me?.id && (me?.role === "owner" || s.role !== "manager");
+  const canPin = (s: Staff) => me?.role === "owner" || s.id === me?.id || canChange(s);
 
   return (
     <div className="page">
       <h1>{t("app.staff")}</h1>
-      <form className="card" onSubmit={(e: any) => void onAdd(e)}>
-        <div className="grid-2">
-          <label className="field">
-            {t("staff.name")}
-            <input value={form.name} onChange={(e: any) => setForm({ ...form, name: (e.target as HTMLInputElement).value })} required />
-          </label>
-          <label className="field">
-            {t("staff.role")}
-            <select value={form.role} onChange={(e: any) => setForm({ ...form, role: (e.target as HTMLSelectElement).value as Role })}>
-              <option value="cashier">{t("staff.cashier")}</option>
-              <option value="warehouse">{t("staff.warehouse")}</option>
-              <option value="manager">{t("staff.manager")}</option>
-            </select>
-          </label>
-          <label className="field">
-            {t("branch.label")}
-            <select value={form.branchId} onChange={(e: any) => setForm({ ...form, branchId: (e.target as HTMLSelectElement).value })}>
-              <option value="">{t("branch.all")}</option>
-              {branches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            {t("till.label")}
-            <select value={form.terminalId} onChange={(e: any) => setForm({ ...form, terminalId: (e.target as HTMLSelectElement).value })}>
-              <option value="">{t("till.all")}</option>
-              {tills
-                .filter((till) => !form.branchId || till.branchId === form.branchId)
-                .map((till) => (
-                  <option key={till.id} value={till.id}>
-                    {till.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label className="field">
-            {t("auth.phone")}
-            <input value={form.phone} onChange={(e: any) => setForm({ ...form, phone: (e.target as HTMLInputElement).value })} />
-          </label>
-          <label className="field">
-            {t("auth.email")}
-            <input
-              type="email"
-              required
-              value={form.email}
-              onChange={(e: any) => setForm({ ...form, email: (e.target as HTMLInputElement).value })}
-            />
-          </label>
-          <label className="field">
-            {t("auth.password")}
-            <input
-              type="password"
-              value={form.password}
-              onChange={(e: any) => setForm({ ...form, password: (e.target as HTMLInputElement).value })}
-              required
-            />
-          </label>
-          <label className="field">
-            {t("staff.pin")}
-            <input
-              inputMode="numeric"
-              value={form.pin}
-              onChange={(e: any) => setForm({ ...form, pin: (e.target as HTMLInputElement).value.replace(/\D/g, "").slice(0, 8) })}
-              placeholder={t("staff.pinHint")}
-            />
-          </label>
-        </div>
-        <button className="btn btn-primary" type="submit">
-          {t("staff.add")}
-        </button>
-      </form>
-      <table className="table">
-        <thead>
-          <tr>
-            <th>{t("auth.ownerName")}</th>
-            <th>{t("staff.role")}</th>
-            <th>{t("auth.phone")}</th>
-            <th>{t("staff.pin")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {staff.map((s) => (
-            <tr key={s.id}>
-              <td>{s.name}</td>
-              <td>
-                {s.role === "owner"
-                  ? t("staff.owner")
-                  : s.role === "manager"
-                    ? t("staff.manager")
-                    : s.role === "warehouse"
-                      ? t("staff.warehouse")
-                      : t("staff.cashier")}
-              </td>
-              <td>{s.phone || s.email}</td>
-              <td>
-                <input
-                  inputMode="numeric"
-                  value={pinDraft[s.id] ?? ""}
-                  onChange={(e: any) =>
-                    setPinDraft({ ...pinDraft, [s.id]: (e.target as HTMLInputElement).value.replace(/\D/g, "").slice(0, 8) })
-                  }
-                  placeholder={t("staff.pinHint")}
-                  style={{ width: 90, marginRight: 8 }}
-                />
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() =>
-                    void fetch("/api/staff", {
-                      method: "PATCH",
-                      headers: { "content-type": "application/json" },
-                      body: JSON.stringify({ userId: s.id, pin: pinDraft[s.id] }),
-                    }).then(() => setPinDraft({ ...pinDraft, [s.id]: "" }))
-                  }
-                >
-                  {t("staff.savePin")}
-                </button>
-              </td>
+      {error ? <p className="banner error">{error}</p> : null}
+      {notice ? <p className="banner">{notice}</p> : null}
+
+      <div className="table-wrap">
+        <table className="table stack">
+          <thead>
+            <tr>
+              <th>{t("staff.name")}</th>
+              <th>{t("staff.role")}</th>
+              <th>{t("staff.pin")}</th>
+              <th />
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {staff.map((s) => (
+              <tr key={s.id}>
+                <td>
+                  <b>{s.name}</b>
+                  <div className="muted small">{[s.phone, s.email].filter(Boolean).join(" · ")}</div>
+                </td>
+                <td data-label={t("staff.role")}>
+                  <div>
+                    {canChange(s) ? (
+                      <select
+                        className="role-select"
+                        aria-label={t("staff.role")}
+                        disabled={busy}
+                        value={s.role}
+                        onChange={(e: any) => void send("PATCH", { userId: s.id, role: (e.target as HTMLSelectElement).value })}
+                      >
+                        {givable.map((role) => (
+                          <option key={role} value={role}>
+                            {t(ROLES[role].label)}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <b>{t(ROLES[s.role].label)}</b>
+                    )}
+                    <div className="muted small">{t(ROLES[s.role].sees)}</div>
+                  </div>
+                </td>
+                <td data-label={t("staff.pin")}>
+                  {canPin(s) ? (
+                    <div className="pin-set">
+                      <input
+                        inputMode="numeric"
+                        autoComplete="off"
+                        aria-label={`${t("staff.pin")}: ${s.name}`}
+                        value={pinDraft[s.id] ?? ""}
+                        placeholder={t("staff.pinHint")}
+                        onChange={(e: any) => setPinDraft({ ...pinDraft, [s.id]: digits((e.target as HTMLInputElement).value) })}
+                      />
+                      <button
+                        className="btn btn-sm"
+                        type="button"
+                        disabled={busy || (pinDraft[s.id] ?? "").length < 4}
+                        onClick={() =>
+                          void send("PATCH", { userId: s.id, pin: pinDraft[s.id] }, t("staff.pinSaved")).then((saved) => {
+                            if (saved) setPinDraft({ ...pinDraft, [s.id]: "" });
+                          })
+                        }
+                      >
+                        {t("staff.savePin")}
+                      </button>
+                    </div>
+                  ) : null}
+                </td>
+                <td className="actions">
+                  {canChange(s) ? (
+                    <ConfirmButton
+                      label={t("staff.remove")}
+                      sure={t("staff.removeSure")}
+                      disabled={busy}
+                      onConfirm={() => void send("DELETE", null, "", `/api/staff?id=${encodeURIComponent(s.id)}`)}
+                    >
+                      <Icon name="trash" />
+                    </ConfirmButton>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <form className="card" onSubmit={(e: any) => void onAdd(e)}>
+        <h2>{t("staff.add")}</h2>
+        <fieldset className="plain" disabled={busy}>
+          <div className="role-pick" role="group" aria-label={t("staff.role")}>
+            {givable.map((role) => (
+              <button key={role} type="button" className={form.role === role ? "active" : ""} aria-pressed={form.role === role} onClick={() => set({ role })}>
+                <b>{t(ROLES[role].label)}</b>
+                <span>{t(ROLES[role].sees)}</span>
+              </button>
+            ))}
+          </div>
+          <div className="grid-2">
+            <label className="field">
+              {t("staff.name")}
+              <input {...text("name")} required />
+            </label>
+            <label className="field">
+              {t("auth.phone")}
+              <input {...text("phone")} />
+            </label>
+            <label className="field">
+              {t("auth.email")}
+              <input type="email" autoComplete="off" required {...text("email")} />
+            </label>
+            <label className="field">
+              {t("auth.password")}
+              <input type="password" autoComplete="new-password" minLength={6} required {...text("password")} />
+            </label>
+            <label className="field">
+              {t("staff.pin")}
+              <input inputMode="numeric" autoComplete="off" value={form.pin} placeholder={t("staff.pinHint")} onChange={(e: any) => set({ pin: digits((e.target as HTMLInputElement).value) })} />
+            </label>
+            {branches.length > 1 ? (
+              <label className="field">
+                {t("branch.label")}
+                <select value={form.branchId} onChange={(e: any) => set({ branchId: (e.target as HTMLSelectElement).value, terminalId: "" })}>
+                  <option value="">{t("branch.all")}</option>
+                  {branches.map((branch) => (
+                    <option key={branch.id} value={branch.id}>
+                      {branch.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {form.role === "cashier" && tills.length > 1 ? (
+              <label className="field">
+                {t("till.label")}
+                <select value={form.terminalId} onChange={(e: any) => set({ terminalId: (e.target as HTMLSelectElement).value })}>
+                  <option value="">{t("till.all")}</option>
+                  {tills
+                    .filter((till) => !form.branchId || till.branchId === form.branchId)
+                    .map((till) => (
+                      <option key={till.id} value={till.id}>
+                        {till.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ) : null}
+          </div>
+          <button className="btn btn-primary" type="submit" disabled={busy}>
+            {t("staff.add")}
+          </button>
+        </fieldset>
+      </form>
     </div>
   );
 }

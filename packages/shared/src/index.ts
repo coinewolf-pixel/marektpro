@@ -9,3 +9,4 @@ export * from "./scan-buffer.js";
 export * from "./barcode-svg.js";
 export * from "./label.js";
 export * from "./receiving.js";
+export * from "./icons.js";

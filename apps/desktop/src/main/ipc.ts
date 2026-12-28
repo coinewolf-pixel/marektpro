@@ -14,9 +14,22 @@ import type { CartLine, CheckoutInput, DesktopSettings, ReturnInput, StockReceiv
 let currentUser: UserRecord | null = null;
 let pendingLoginUserId: string | null = null;
 
-function requireUser(): UserRecord {
-  if (!currentUser) throw new Error("Not authenticated");
+let staffDb: DesktopRuntime["db"] | null = null;
+
+/** Владелец мог сменить роль или убрать сотрудника в кабинете, пока тот стоит за кассой: права берём свежие. */
+function activeUser(): UserRecord | null {
+  const stored = currentUser && staffDb?.getUser(currentUser.id);
+  if (currentUser && stored) {
+    if (!staffDb!.listUsers().some((u) => u.id === stored.id)) currentUser = null;
+    else if (stored.role !== currentUser.role) currentUser = { ...currentUser, role: stored.role };
+  }
   return currentUser;
+}
+
+function requireUser(): UserRecord {
+  const user = activeUser();
+  if (!user) throw new Error("Not authenticated");
+  return user;
 }
 
 function requirePerm(permission: Permission): UserRecord {
@@ -36,7 +49,14 @@ function publicProduct<T extends { costPriceAmd: number | null }>(role: Role, pr
   return { ...product, costPriceAmd: null };
 }
 
+/** Пароль и PIN аппарата нужны на экране только тому, кто его настраивает. */
+function visibleSettings(settings: DesktopSettings): DesktopSettings {
+  if (currentUser && hasPermission(currentUser.role, "shift_admin")) return settings;
+  return { ...settings, hdmPassword: "", hdmPin: "", apiToken: "", terminalToken: "" };
+}
+
 function sessionPayload(runtime: DesktopRuntime) {
+  activeUser();
   const settings = runtime.db.getSettings();
   const users = runtime.db.listUsers();
   const bound = isTerminalBound(settings);
@@ -44,7 +64,7 @@ function sessionPayload(runtime: DesktopRuntime) {
     user: currentUser,
     users,
     shift: runtime.db.getOpenShift(),
-    settings,
+    settings: visibleSettings(settings),
     bound,
     gate: resolveDesktopGate({ bound, user: currentUser, users, settings }),
   };
@@ -54,6 +74,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
   const { db } = runtime;
   currentUser = null;
   pendingLoginUserId = null;
+  staffDb = db;
   const cloud = new CloudAuthClient({ db });
 
   ipcMain.handle("session:get", async () => sessionPayload(runtime));
@@ -217,12 +238,12 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
   });
 
   ipcMain.handle("receipts:list", async () => {
-    requirePerm("pos");
+    requirePerm("pos_return");
     return db.listReceipts();
   });
 
   ipcMain.handle("receipts:get", async (_e, id: string) => {
-    requirePerm("pos");
+    requirePerm("pos_return");
     return db.getReceipt(id);
   });
 
@@ -292,12 +313,14 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
   });
 
   ipcMain.handle("shift:get", async () => {
-    requirePerm("pos");
+    // кассиру достаточно знать, открыта ли смена; суммы видят владелец и менеджер
+    const user = requirePerm("pos");
     const shift = db.getOpenShift();
+    const details = shift && hasPermission(user.role, "shift_admin") ? shift : null;
     return {
       shift,
-      totals: shift ? db.shiftTotals(shift.id) : null,
-      cashOps: shift ? db.listCashOps(shift.id) : [],
+      totals: details ? db.shiftTotals(details.id) : null,
+      cashOps: details ? db.listCashOps(details.id) : [],
     };
   });
 
@@ -320,7 +343,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
   });
 
   ipcMain.handle("shift:xReport", async () => {
-    requirePerm("pos");
+    requirePerm("shift_admin");
     requireConfiguredHdm(db.getSettings());
     const hdm = runtime.getHdm();
     await hdm.printReport(1);
@@ -328,7 +351,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
   });
 
   ipcMain.handle("shift:cash", async (_e, isCashIn: boolean, amountAmd: number, description: string) => {
-    requirePerm("pos");
+    requirePerm("shift_admin");
     requireConfiguredHdm(db.getSettings());
     const hdm = runtime.getHdm();
     await hdm.cashInOut(amountAmd, isCashIn, description);
@@ -338,7 +361,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
 
   ipcMain.handle("settings:get", async () => {
     requireUser();
-    return db.getSettings();
+    return visibleSettings(db.getSettings());
   });
 
   ipcMain.handle("settings:save", async (_e, patch: Partial<DesktopSettings>) => {

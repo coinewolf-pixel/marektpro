@@ -1,0 +1,71 @@
+import { useState } from "react";
+import { formatAmdAmount, type Locale } from "@marketpro/shared";
+import type { CartLine } from "../shared/types";
+import { dt, unitLabel } from "./i18n";
+import { Icon } from "./Icon";
+
+const WEIGHT_UNIT = "կգ";
+
+/** Количество можно набрать: 24 бутылки не нужно прощёлкивать плюсом. В корзину уходит, когда кассир закончил ввод. */
+function QtyField({ value, weighed, label, onCommit }: { value: number; weighed: boolean; label: string; onCommit: (qty: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    const typed = Number((draft ?? "").replace(",", "."));
+    const next = weighed ? typed : Math.round(typed);
+    if (draft !== null && next > 0 && next !== value) onCommit(next);
+    setDraft(null);
+  };
+  return (
+    <input
+      inputMode="decimal"
+      autoComplete="off"
+      aria-label={label}
+      value={draft ?? String(value)}
+      onChange={(e) => setDraft(e.target.value.replace(weighed ? /[^\d.,]/g : /\D/g, "").slice(0, 7))}
+      onFocus={(e) => e.target.select()}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+    />
+  );
+}
+
+export function CartRow({ locale, line, onQty, onDiscount, onRemove }: {
+  locale: Locale;
+  line: CartLine;
+  onQty: (qty: number) => void;
+  onDiscount: (percent: number) => void;
+  onRemove: () => void;
+}) {
+  const weighed = line.unit === WEIGHT_UNIT;
+  const step = weighed ? 0.1 : 1;
+  return (
+    <div className="cart-row">
+      <div className="cart-name">
+        <b>{locale === "hy" ? line.nameHy : line.nameRu}</b>
+        <span>{formatAmdAmount(line.unitPriceAmd)} ֏ / {unitLabel(locale, line.unit)}</span>
+      </div>
+      <div className="stepper">
+        <button aria-label="−" onClick={() => onQty(line.qty - step)}><Icon name="minus" size={18} /></button>
+        <QtyField value={line.qty} weighed={weighed} label={dt(locale, "cart.qty")} onCommit={onQty} />
+        <button aria-label="+" onClick={() => onQty(line.qty + step)}><Icon name="plus" size={18} /></button>
+      </div>
+      <label className="cart-discount">
+        <span>{dt(locale, "cart.discount")}</span>
+        <input
+          type="number"
+          min={0}
+          max={100}
+          value={line.discountPct || ""}
+          placeholder="0"
+          onChange={(e) => onDiscount(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
+        />
+      </label>
+      <strong className="cart-sum">{formatAmdAmount(line.lineTotalAmd)} ֏</strong>
+      <button className="icon-btn" title={dt(locale, "cart.remove")} aria-label={dt(locale, "cart.remove")} onClick={onRemove}>
+        <Icon name="close" size={18} />
+      </button>
+    </div>
+  );
+}

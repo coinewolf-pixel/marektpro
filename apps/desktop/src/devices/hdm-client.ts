@@ -334,6 +334,8 @@ export class TcpHdmClient implements HdmClient {
 
   /** Время последней успешной операции (для индикатора статуса без обращения к аппарату). */
   lastOkAt = 0;
+  /** Время последнего обрыва или таймаута. Отказ аппарата с кодом сюда не входит: связь при нём есть. */
+  lastFailAt = 0;
   private okCashVariant: (typeof SALE_WIRE_VARIANTS)[number] | undefined;
   private okCardVariant: (typeof SALE_WIRE_VARIANTS)[number] | undefined;
   private chain: Promise<unknown> = Promise.resolve();
@@ -601,7 +603,10 @@ export class TcpHdmClient implements HdmClient {
     const base = this.config.timeoutMs ?? 8000;
     const printOps: number[] = [HDM_OP.SALE_RECEIPT, HDM_OP.RETURN_RECEIPT, HDM_OP.REPORT, HDM_OP.CASH_IN_OUT];
     const timeoutMs = timeoutOverrideMs ?? (printOps.includes(op) ? Math.max(base, 45000) : base);
-    const { socket, reader } = await this.ensureSocket(timeoutMs);
+    const { socket, reader } = await this.ensureSocket(timeoutMs).catch((err: unknown) => {
+      this.lastFailAt = Date.now();
+      throw err;
+    });
     try {
       const key = usesPasswordKey(op) ? derivePasswordKey(this.config.password) : this.requireSessionKey();
       const encrypted = encrypt3Des(decimals ? Buffer.from(toDecimalJson(payload), "utf8") : encodeJson(payload), key);
@@ -628,6 +633,7 @@ export class TcpHdmClient implements HdmClient {
       return decodeJson(decrypt3Des(body, key));
     } catch (err) {
       // после любой ошибки соединение и сессия сбрасываются: следующая операция начнёт с нового входа
+      if (!(err instanceof Error && err.message.includes("response code"))) this.lastFailAt = Date.now();
       this.close();
       throw err;
     }

@@ -3,7 +3,7 @@ import { formatAmdAmount, parseQty, receiveProduct, receiveScan, roundQty, settl
 import { listenForScans } from "../devices/scanner";
 import type { ProductRecord } from "../shared/types";
 import { EMPTY_PRODUCT, ProductDrawer, type ProductForm } from "./ProductDrawer";
-import { dt } from "./i18n";
+import { dt, unitLabel } from "./i18n";
 import { useDeviceAction } from "./useDeviceAction";
 
 /** Незаконченная приёмка переживает закрытие программы: коробку в сто позиций не сканируют заново. */
@@ -168,7 +168,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
           <div className="scan-matches">
             {matches.map((p) => (
               <button key={p.id} onClick={() => { update((rows) => receiveProduct(rows, p.id)); setQuery(""); inputRef.current?.focus(); }}>
-                <b>{name(p)}</b><span className="muted">{p.barcodes[0] ?? p.sku} · {p.stockQty} {p.unit}</span>
+                <b>{name(p)}</b><span className="muted">{p.barcodes[0] ?? p.sku} · {p.stockQty} {unitLabel(locale, p.unit)}</span>
               </button>
             ))}
             <button onClick={() => setForm({ ...EMPTY_PRODUCT, ...(/^\d{4,}$/.test(needle) ? { barcodes: needle } : { nameHy: query.trim(), nameRu: query.trim() }) })}>
@@ -215,7 +215,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
                     <b>{product ? name(product) : line.isPlu ? `PLU ${line.code}` : line.code}</b>
                     <span>{product ? (product.barcodes[0] ?? product.sku) : dt(locale, "receive.unknown")}</span>
                   </td>
-                  <td className="num muted">{product ? `${product.stockQty} ${product.unit}` : "—"}</td>
+                  <td className="num muted">{product ? `${product.stockQty} ${unitLabel(locale, product.unit)}` : "—"}</td>
                   <td>
                     <span className="stepper">
                       <button aria-label="−" onClick={() => (line.qty > 1 ? patch(line, { qty: roundQty(line.qty - 1) }) : remove(line))}>−</button>
@@ -236,7 +236,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
                       )}
                     </td>
                   )}
-                  <td className="num">{product ? <b>{roundQty(product.stockQty + line.qty)} {product.unit}</b> : "—"}</td>
+                  <td className="num">{product ? <b>{roundQty(product.stockQty + line.qty)} {unitLabel(locale, product.unit)}</b> : "—"}</td>
                   <td className="actions">
                     {!product && (
                       <button className="accent" onClick={() => setForm({ ...EMPTY_PRODUCT, ...(line.isPlu ? { weightPlu: line.code, unit: "կգ" } : { barcodes: line.code }) })}>

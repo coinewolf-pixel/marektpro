@@ -16,7 +16,9 @@ export function localizeCheckoutError(message: string, copy: {
   failedPrefix: string;
   cashRejected: string;
   mixedSplit: string;
+  shiftClosed: string;
 }): string {
+  if (message.includes("SHIFT_CLOSED")) return copy.shiftClosed;
   if (message.includes("MIXED_SPLIT")) return copy.mixedSplit;
   if (message.includes("HDM_NOT_CONFIGURED")) return copy.hdmNotConfigured;
   if (message.includes("HDM_MISSING_FISCAL")) return copy.hdmMissingFiscal;
