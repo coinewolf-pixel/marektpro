@@ -5,13 +5,14 @@ import { useLocale } from "./LocaleProvider";
 import { useUi } from "./UiProvider";
 import { formatDate } from "@/lib/format";
 import { offerCopy, personalDataCopy, privacyCopy, refundCopy, termsCopy, type LegalPlan } from "@/lib/legal-copy";
+import type { YearOffer } from "@/lib/offer";
 
 export type LegalKind = "offer" | "privacy" | "terms" | "personal-data" | "refund";
 
-export function LegalPage({ kind, plans, updatedAt }: { kind: LegalKind; plans: LegalPlan[]; updatedAt: string }) {
+export function LegalPage({ kind, plans, offer, updatedAt }: { kind: LegalKind; plans: LegalPlan[]; offer: YearOffer; updatedAt: string }) {
   const { locale, t } = useLocale();
   const { contacts } = useUi();
-  const context = { contacts, plans };
+  const context = { contacts, plans, offer };
   const copy =
     kind === "offer"
       ? offerCopy(locale, context)

@@ -6,6 +6,7 @@ import { POST as webhook } from "../../app/api/telegram/webhook/route";
 import { ADMIN_COOKIE, signAdminSession } from "../admin";
 import { DEFAULT_CONTACTS, contactIssue, normalizeContact, supportUrl } from "../contacts";
 import { offerCopy, refundCopy } from "../legal-copy";
+import { DEFAULT_OFFER } from "../offer";
 import { readSetting, resetPlatformSettingsForTests } from "../platform-settings";
 import { resetRateLimitsForTests } from "../rate-limit";
 import { siteContacts } from "../site-contacts";
@@ -84,8 +85,9 @@ describe("site contacts", () => {
     expect((await saveSettings(admin({ action: "contacts", contacts: { phone: "+374 99 112233", telegram: "t.me/real_support" } }))).status).toBe(200);
     const contacts = await siteContacts();
     expect(contacts).toMatchObject({ phone: "+374 99 112233", telegram: "@real_support", tin: DEFAULT_CONTACTS.tin });
+    const offer = DEFAULT_OFFER;
     const plans = [{ nameHy: "Մեկ", nameRu: "Один", priceAmd: 4500, maxTerminals: 2, maxBranches: 1 }];
-    for (const text of [offerCopy("ru", { contacts, plans }), refundCopy("ru", { contacts, plans })].map((doc) => doc.body.join(" "))) {
+    for (const text of [offerCopy("ru", { contacts, plans, offer }), refundCopy("ru", { contacts, plans, offer })].map((doc) => doc.body.join(" "))) {
       expect(text).toContain("+374 99 112233");
       expect(text).toContain("4 500");
     }

@@ -16,34 +16,37 @@ export const DEFAULT_TARIFF_PLANS: Array<Omit<TariffPlan, "id" | "createdAt" | "
     code: "start",
     nameHy: "1 խանութ, 1 դրամարկղ",
     nameRu: "1 магазин, 1 касса",
-    priceAmd: 3000,
+    priceAmd: 4900,
     maxBranches: 1,
     maxTerminals: 1,
+    extraTillAmd: 0,
     isActive: true,
     sortOrder: 1,
     featuresJson: { shops: 1, tills: 1 },
   },
   {
     code: "pro",
-    nameHy: "1 խանութ, մի քանի դրամարկղ",
-    nameRu: "1 магазин, несколько касс",
-    priceAmd: 7000,
+    nameHy: "1 խանութ, մինչև 3 դրամարկղ",
+    nameRu: "1 магазин, до 3 касс",
+    priceAmd: 9900,
     maxBranches: 1,
     maxTerminals: 3,
+    extraTillAmd: 2900,
     isActive: true,
     sortOrder: 2,
     featuresJson: { shops: 1, tills: 3 },
   },
   {
     code: "network",
-    nameHy: "Խանութների ցանց + մի քանի դրամարկղ",
-    nameRu: "Сеть магазинов + несколько касс",
-    priceAmd: 15000,
-    maxBranches: 5,
-    maxTerminals: 10,
+    nameHy: "Մինչև 3 մասնաճյուղ, յուրաքանչյուրում 1 դրամարկղ",
+    nameRu: "До 3 филиалов, в каждом 1 касса",
+    priceAmd: 14900,
+    maxBranches: 3,
+    maxTerminals: 3,
+    extraTillAmd: 2900,
     isActive: true,
     sortOrder: 3,
-    featuresJson: { shops: 5, tills: 10 },
+    featuresJson: { shops: 3, tills: 3 },
   },
 ];
 
@@ -74,7 +77,7 @@ export function limitsForStore(db: DatabaseShape, storeId: string): { maxBranche
   return {
     planId: sub?.planId ?? "start",
     maxBranches: sub?.maxBranches ?? plan?.maxBranches ?? planBranchLimit(sub?.planId ?? "start"),
-    maxTerminals: sub?.maxTerminals ?? plan?.maxTerminals ?? sub?.seatLimit ?? planSeatLimit(sub?.planId ?? "start"),
+    maxTerminals: (sub?.maxTerminals ?? plan?.maxTerminals ?? sub?.seatLimit ?? planSeatLimit(sub?.planId ?? "start")) + (sub?.extraTills ?? 0),
   };
 }
 
@@ -134,6 +137,7 @@ function fillSubscription(sub: Subscription, storeId: string): void {
   if (sub.seatLimit == null) sub.seatLimit = planSeatLimit(sub.planId);
   if (sub.maxBranches === undefined) sub.maxBranches = null;
   if (sub.maxTerminals === undefined) sub.maxTerminals = null;
+  sub.extraTills ??= 0;
 }
 
 export function normalizeDatabase(db: DatabaseShape): DatabaseShape {

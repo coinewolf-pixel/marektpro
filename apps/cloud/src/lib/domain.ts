@@ -6,7 +6,7 @@ import {
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
 import { CLOUD_FEATURE_STOCK, defaultStoreIndustries, matchProductByBarcode, normalizeIndustries, roundQty, suggestQuickTile, type OutboxEvent, type Role } from "@marketpro/shared";
-import { addDays, evaluateSubscription } from "./billing";
+import { addDays, evaluateSubscription, shownInvoice } from "./billing";
 import { DomainError } from "./domain-error";
 import { assertStoreActive } from "./store-status";
 import {
@@ -37,6 +37,8 @@ import { findBoundTill, findStoreByToken } from "./prisma-store";
 import { shiftSums } from "./shift-sums";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
+import { PAY_MONTHS, periodDays, promoEnd, quote, type YearOffer } from "./offer";
+import { yearOffer } from "./offer-store";
 import { hashPassword, verifyPassword } from "./password";
 import { hashPin, isValidCashierPin } from "./pin";
 import type { ImportRow } from "./product-import";
@@ -55,6 +57,7 @@ import type {
   StockMoveType,
   Store,
   Subscription,
+  TariffPlan,
   Terminal,
   User,
 } from "./types";
@@ -178,6 +181,7 @@ export async function registerStore(input: {
       seatLimit: 1,
       maxBranches: null,
       maxTerminals: null,
+      extraTills: 0,
       trialEndsAt,
       currentPeriodEnd: trialEndsAt,
       graceEndsAt: null,
@@ -1228,15 +1232,35 @@ export async function getSettingsBundle(storeId: string) {
 }
 
 /** За пять дней до конца срока и пока он не оплачен: что показать владельцу на каждой странице кабинета. */
-export async function billingReminder(organizationId: string): Promise<{ status: string; endsAt: string; billNo: string | null } | null> {
-  const db = await readDb({ organization: organizationId });
+function reminderFor(db: DatabaseShape, organizationId: string): { status: string; endsAt: string; billNo: string | null } | null {
   const saved = db.subscriptions.find((s) => s.organizationId === organizationId);
   if (!saved) return null;
   const { status, trialEndsAt, currentPeriodEnd } = evaluateSubscription(saved);
   const endsAt = saved.status === "trial" ? trialEndsAt : currentPeriodEnd;
   if (Date.parse(endsAt) - Date.now() > 5 * 86_400_000) return null;
-  const open = db.invoices.find((i) => i.organizationId === organizationId && i.status === "pending");
+  const open = db.invoices.find((i) => i.organizationId === organizationId && shownInvoice(i).status === "pending");
   return { status, endsAt, billNo: open?.billNo ?? null };
+}
+
+export async function billingReminder(organizationId: string) {
+  return reminderFor(await readDb({ organization: organizationId }), organizationId);
+}
+
+/** У кого оплачено больше двух месяцев вперёд, тому об акции не напоминаем. */
+const PROMO_QUIET_MS = 60 * 86_400_000;
+
+/** Что владелец магазина видит над страницами кабинета: срок оплаты и акция на год по его тарифу. */
+export async function ownerNotices(organizationId: string) {
+  const offer = await yearOffer();
+  const db = await readDb({ organization: organizationId });
+  const sub = db.subscriptions.find((s) => s.organizationId === organizationId);
+  const plan = db.tariffPlans.find((p) => p.code === sub?.planId && p.isActive);
+  const paidAhead = sub?.status === "active" && Date.parse(sub.currentPeriodEnd) - Date.now() > PROMO_QUIET_MS;
+  const price = sub && plan && !paidAhead ? quote(plan, 12, sub.extraTills, offer) : null;
+  return {
+    billing: reminderFor(db, organizationId),
+    promo: price?.promo ? { percent: offer.promo.percent, until: new Date(promoEnd(offer)).toISOString(), amountAmd: price.amountAmd, fullAmd: price.fullAmd } : null,
+  };
 }
 
 export async function getSubscription(organizationId: string): Promise<Subscription | null> {
@@ -1244,17 +1268,69 @@ export async function getSubscription(organizationId: string): Promise<Subscript
   return sub ? evaluateSubscription(sub) : null;
 }
 
-/**
- * Открытый счёт на тариф. У магазина один счёт на одну и ту же сумму, как бы он ни платил:
- * выбрал перевод, а потом Idram, и номер остаётся прежним.
- */
-function openInvoice(db: DatabaseShape, organizationId: string, planId: string, method: string): { invoice: Invoice; created: boolean } {
+/** Что покупает магазин: тариф, срок и кассы сверх тарифа. */
+export interface Order {
+  planId: PlanId;
+  months: number;
+  extraTills: number;
+}
+
+function planOf(db: DatabaseShape, planId: string): TariffPlan {
   const plan = db.tariffPlans.find((p) => p.code === planId && p.isActive);
   if (!plan) throw new DomainError("invalid_plan");
-  const open = db.invoices.filter((i) => i.organizationId === organizationId && i.status === "pending" && i.planId === planId);
-  const same = open.find((i) => i.amountAmd === plan.priceAmd);
-  // цену тарифа изменили: счёт по старой цене больше не действует
-  for (const old of open) if (old !== same) old.status = "cancelled";
+  return plan;
+}
+
+/** Счёт ещё можно оплатить: цена та же, что сейчас, либо это счёт по акции и его срок не вышел. */
+function invoiceCurrent(db: DatabaseShape, invoice: Invoice, offer: YearOffer, now = Date.now()): boolean {
+  if (invoice.status !== "pending") return false;
+  const plan = db.tariffPlans.find((p) => p.code === invoice.planId && p.isActive);
+  if (!plan) return false;
+  if (invoice.validUntil) return Date.parse(invoice.validUntil) >= now;
+  return quote(plan, invoice.months, invoice.extraTills, offer, now).amountAmd === invoice.amountAmd;
+}
+
+/** Сколько касс и филиалов будет у магазина после оплаты; если работает больше, сначала нужно решить, что оставить. */
+function assertFits(db: DatabaseShape, organizationId: string, plan: TariffPlan, extraTills: number): void {
+  const sub = db.subscriptions.find((s) => s.organizationId === organizationId);
+  const own = sub?.planId === plan.code ? sub : undefined;
+  const storeIds = new Set(db.stores.filter((s) => s.organizationId === organizationId).map((s) => s.id));
+  const branches = db.branches.filter((b) => storeIds.has(b.storeId)).length;
+  const maxBranches = own?.maxBranches ?? plan.maxBranches;
+  if (branches > maxBranches) {
+    throw new DomainError(
+      "too_many_branches",
+      409,
+      `Ունեք ${branches} մասնաճյուղ, իսկ այս սակագնում թույլատրվում է ${maxBranches}։ Ընտրեք ավելի մեծ սակագին։`,
+      `У вас филиалов: ${branches}, а в этом тарифе ${maxBranches}. Выберите тариф больше.`,
+    );
+  }
+  const tills = db.terminals.filter((t) => storeIds.has(t.storeId) && t.deviceId).length;
+  const maxTills = (own?.maxTerminals ?? plan.maxTerminals) + extraTills;
+  if (tills > maxTills) {
+    throw new DomainError(
+      "too_many_tills",
+      409,
+      `Միացված է ${tills} դրամարկղ, իսկ ընտրված է ${maxTills}։ Ավելացրեք դրամարկղ կամ անջատեք ավելորդը ստորև։`,
+      `Подключено касс: ${tills}, а выбрано ${maxTills}. Добавьте кассу или отвяжите лишнюю ниже.`,
+    );
+  }
+}
+
+/**
+ * Открытый счёт. У магазина один счёт на один и тот же заказ, как бы он ни платил:
+ * выбрал перевод, а потом Idram, и номер остаётся прежним.
+ */
+function openInvoice(db: DatabaseShape, organizationId: string, order: Order, method: string, offer: YearOffer): { invoice: Invoice; created: boolean } {
+  const { planId, months, extraTills } = order;
+  const plan = planOf(db, planId);
+  const price = quote(plan, months, extraTills, offer);
+  const open = db.invoices.filter(
+    (i) => i.organizationId === organizationId && i.status === "pending" && i.planId === planId && i.months === months && i.extraTills === extraTills
+  );
+  const same = open.find((i) => i.amountAmd === price.amountAmd && invoiceCurrent(db, i, offer));
+  // цену изменили или акция закончилась: старый счёт больше не действует
+  for (const old of open) if (old !== same && !invoiceCurrent(db, old, offer)) old.status = "cancelled";
   if (same) {
     same.method = method;
     return { invoice: same, created: false };
@@ -1265,7 +1341,10 @@ function openInvoice(db: DatabaseShape, organizationId: string, planId: string, 
     storeId: db.stores.find((s) => s.organizationId === organizationId)?.id ?? "",
     billNo: newBillNo(db),
     planId,
-    amountAmd: plan.priceAmd,
+    amountAmd: price.amountAmd,
+    months,
+    extraTills,
+    validUntil: price.validUntil,
     status: "pending",
     method,
     idramTransId: null,
@@ -1276,17 +1355,34 @@ function openInvoice(db: DatabaseShape, organizationId: string, planId: string, 
   return { invoice, created: true };
 }
 
-export async function createInvoice(organizationId: string, planId: PlanId, method: string) {
-  return mutateDb({ organization: organizationId }, (db) => openInvoice(db, organizationId, planId, method).invoice);
+/** Счёт по выбору магазина. */
+export async function createInvoice(organizationId: string, order: PlanId | (Pick<Order, "planId"> & Partial<Order>), method: string) {
+  const offer = await yearOffer();
+  const wanted = typeof order === "string" ? { planId: order } : order;
+  return mutateDb({ organization: organizationId }, (db) => {
+    const full: Order = { months: 1, extraTills: 0, ...wanted };
+    const plan = planOf(db, full.planId);
+    if (!(PAY_MONTHS as readonly number[]).includes(full.months)) throw new DomainError("invalid_months");
+    if (!Number.isInteger(full.extraTills) || full.extraTills < 0 || full.extraTills > MAX_EXTRA_TILLS || (full.extraTills > 0 && !plan.extraTillAmd)) throw new DomainError("invalid_tills");
+    assertFits(db, organizationId, plan, full.extraTills);
+    return openInvoice(db, organizationId, full, method, offer).invoice;
+  });
 }
 
-/** Счёт к концу срока. Уже открытый по действующей цене возвращается как есть, и в базу ничего не пишется. */
+/**
+ * Счёт к концу срока: на тот же срок и те же кассы, что в прошлый раз. Если магазин уже выбрал счёт сам
+ * и его можно оплатить, возвращается он, и в базу ничего не пишется.
+ */
 export async function ensureInvoice(organizationId: string, planId: PlanId): Promise<{ invoice: Invoice; created: boolean }> {
+  const offer = await yearOffer();
   const db = await readDb({ organization: organizationId });
-  const price = db.tariffPlans.find((p) => p.code === planId && p.isActive)?.priceAmd;
-  const open = db.invoices.find((i) => i.organizationId === organizationId && i.status === "pending" && i.planId === planId && i.amountAmd === price);
+  const own = db.invoices.filter((i) => i.organizationId === organizationId);
+  const open = own.filter((i) => invoiceCurrent(db, i, offer)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   if (open) return { invoice: open, created: false };
-  return mutateDb({ organization: organizationId }, (fresh) => openInvoice(fresh, organizationId, planId, "bank"));
+  const last = own.filter((i) => i.status === "paid" && i.planId === planId).sort((a, b) => (b.paidAt ?? "").localeCompare(a.paidAt ?? ""))[0];
+  const extraTills = db.subscriptions.find((s) => s.organizationId === organizationId)?.extraTills ?? 0;
+  const order = { planId, months: last?.months === 12 ? 12 : 1, extraTills };
+  return mutateDb({ organization: organizationId }, (fresh) => openInvoice(fresh, organizationId, order, "bank", offer));
 }
 
 export async function setStoreStatus(storeId: string, status: Store["status"]): Promise<void> {
@@ -1305,7 +1401,7 @@ function newBillNo(db: DatabaseShape): string {
 }
 
 /** Оплачено: тариф и лимиты включаются только теперь, а оставшиеся дни прошлого периода сохраняются. */
-function activateSubscription(db: DatabaseShape, organizationId: string, planId: string, days: number): void {
+function activateSubscription(db: DatabaseShape, organizationId: string, { planId, months, extraTills }: Order): void {
   const sub = db.subscriptions.find((s) => s.organizationId === organizationId);
   if (!sub) return;
   if (sub.planId !== planId) {
@@ -1314,8 +1410,9 @@ function activateSubscription(db: DatabaseShape, organizationId: string, planId:
     sub.maxBranches = null;
     sub.maxTerminals = null;
   }
+  sub.extraTills = extraTills;
   const end = Date.parse(sub.currentPeriodEnd);
-  sub.currentPeriodEnd = addDays(new Date(Math.max(Date.now(), Number.isFinite(end) ? end : 0)).toISOString(), days);
+  sub.currentPeriodEnd = addDays(new Date(Math.max(Date.now(), Number.isFinite(end) ? end : 0)).toISOString(), periodDays(months));
   sub.status = "active";
   sub.graceEndsAt = null;
   // остальные открытые счета за тот же срок больше не нужны
@@ -1324,21 +1421,25 @@ function activateSubscription(db: DatabaseShape, organizationId: string, planId:
   for (const store of db.stores) if (store.organizationId === organizationId) store.status = "active";
 }
 
-export const PERIOD_DAYS = 30;
+/** Больше касс это уже договор, а не кнопка. */
+export const MAX_EXTRA_TILLS = 20;
 export const MANUAL_PAYMENT_METHODS = ["cash", "bank", "card", "idram", "free"] as const;
 export type ManualPaymentMethod = (typeof MANUAL_PAYMENT_METHODS)[number];
 
 /** Владелец платформы принял деньги сам (наличные, перевод) или продлил бесплатно: запись остаётся в платежах. */
-export async function recordPayment(input: { storeId: string; planId: string; months: number; amountAmd: number; method: string }) {
+export async function recordPayment(input: { storeId: string; planId: string; months: number; amountAmd: number; method: string; extraTills?: number }) {
   const { months, amountAmd, method } = input;
   if (!Number.isInteger(months) || months < 1 || months > 24) throw new DomainError("invalid_months");
   if (!Number.isInteger(amountAmd) || amountAmd < 0 || amountAmd > 100_000_000) throw new DomainError("invalid_amount");
   if (!(MANUAL_PAYMENT_METHODS as readonly string[]).includes(method)) throw new DomainError("invalid_method");
   if ((method === "free") !== (amountAmd === 0)) throw new DomainError("invalid_amount");
+  if (input.extraTills !== undefined && (!Number.isInteger(input.extraTills) || input.extraTills < 0 || input.extraTills > 1000)) throw new DomainError("invalid_tills");
   return mutateDb({ store: input.storeId }, (db) => {
     const store = db.stores.find((s) => s.id === input.storeId);
     if (!store) throw new DomainError("not_found", 404);
     if (!db.tariffPlans.some((p) => p.code === input.planId)) throw new DomainError("invalid_plan");
+    const sub = db.subscriptions.find((s) => s.organizationId === store.organizationId);
+    const extraTills = input.extraTills ?? (sub?.planId === input.planId ? sub.extraTills : 0);
     const stamp = nowIso();
     const invoice: Invoice = {
       id: newId(),
@@ -1347,6 +1448,9 @@ export async function recordPayment(input: { storeId: string; planId: string; mo
       billNo: newBillNo(db),
       planId: input.planId,
       amountAmd,
+      months,
+      extraTills,
+      validUntil: null,
       status: "paid",
       method,
       idramTransId: null,
@@ -1354,7 +1458,7 @@ export async function recordPayment(input: { storeId: string; planId: string; mo
       paidAt: stamp,
     };
     db.invoices.push(invoice);
-    activateSubscription(db, store.organizationId, input.planId, months * PERIOD_DAYS);
+    activateSubscription(db, store.organizationId, invoice);
     return invoice;
   });
 }
@@ -1370,7 +1474,8 @@ export async function cancelInvoice(billNo: string) {
 }
 
 export async function getInvoiceByBillNo(billNo: string) {
-  return billNo ? (await readDb({ who: { billNo } })).invoices.find((i) => i.billNo === billNo) : undefined;
+  const invoice = billNo ? (await readDb({ who: { billNo } })).invoices.find((i) => i.billNo === billNo) : undefined;
+  return invoice && shownInvoice(invoice);
 }
 
 export async function markInvoicePaid(billNo: string, transId: string | null) {
@@ -1381,13 +1486,13 @@ export async function markInvoicePaid(billNo: string, transId: string | null) {
     invoice.status = "paid";
     invoice.idramTransId = transId;
     invoice.paidAt = nowIso();
-    activateSubscription(db, invoice.organizationId, invoice.planId, PERIOD_DAYS);
+    activateSubscription(db, invoice.organizationId, invoice);
     return invoice;
   });
 }
 
 export async function listInvoices(organizationId: string) {
-  return (await readDb({ organization: organizationId })).invoices.filter((i) => i.organizationId === organizationId);
+  return (await readDb({ organization: organizationId })).invoices.filter((i) => i.organizationId === organizationId).map((i) => shownInvoice(i));
 }
 
 /** Что нужно прочитать, чтобы применить события кассы: только товары, чеки и смены, которые в них названы. */

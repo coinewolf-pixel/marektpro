@@ -16,7 +16,7 @@ import type { CloudI18nKey } from "@/lib/i18n";
 export default function AdminStorePage() {
   const { t, locale } = useLocale();
   const { id } = useParams<{ id: string }>();
-  const { stores, payments, plans, error, setError, reload, api } = useAdminData();
+  const { stores, payments, plans, offer, error, setError, reload, api } = useAdminData();
   const [paying, setPaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [limits, setLimits] = useState<{ tills: string; branches: string } | null>(null);
@@ -82,6 +82,7 @@ export default function AdminStorePage() {
             <dt>{t("admin.limits")}</dt>
             <dd>
               {t("admin.tills")}: {sub.maxTerminals} · {t("admin.branches")}: {sub.maxBranches}
+              {sub.extraTills > 0 ? ` · ${t("admin.extraTills")}: ${sub.extraTills}` : null}
               {sub.customLimits ? <span className="tag"> {t("admin.customLimits")}</span> : null}
             </dd>
           </dl>
@@ -212,6 +213,7 @@ export default function AdminStorePage() {
         <PaymentDrawer
           store={store}
           plans={plans}
+          offer={offer}
           api={api}
           onClose={() => setPaying(false)}
           onSaved={async () => {

@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { hasPermission, type Permission, type Role } from "@marketpro/shared";
+import { formatAmdAmount, hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { Icon, type IconName } from "./Icon";
 import { useLocale } from "./LocaleProvider";
 import { ShellFrame } from "./ShellFrame";
 import { useUi } from "./UiProvider";
 import { supportUrl } from "@/lib/contacts";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatDay } from "@/lib/format";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 type NavLink = { href: string; key: CloudI18nKey; icon: IconName; perm: Permission };
@@ -27,9 +27,28 @@ const LINKS: NavLink[] = [
   { href: "/app/billing", key: "app.billing", icon: "billing", perm: "billing" },
 ];
 
+/** Закрытое сообщение об акции не возвращается, пока не начнётся новая. */
+const PROMO_KEY = "mp-promo-closed";
+
+function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function store(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // браузер без хранилища: сообщение появится снова, это не мешает работе
+  }
+}
+
 /** Роль из сессии показывает экран сразу; ответ сервера уточняет её, если владелец успел её сменить. */
 export function AppShell({ initialRole, initialName, children }: { initialRole: Role; initialName: string; children: ReactNode }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { contacts } = useUi();
   const pathname = usePathname();
   const router = useRouter();
@@ -37,6 +56,7 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
   const [name, setName] = useState(initialName);
   const [suspended, setSuspended] = useState(false);
   const [billing, setBilling] = useState<{ status: string; endsAt: string; billNo: string | null } | null>(null);
+  const [promo, setPromo] = useState<{ percent: number; until: string; amountAmd: number; fullAmd: number } | null>(null);
 
   useEffect(() => {
     void fetch("/api/auth/me").then(async (res) => {
@@ -44,9 +64,10 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
         router.replace("/login");
         return;
       }
-      const data = (await res.json()) as { user: { role: Role; name: string }; suspended?: boolean; billing?: typeof billing };
+      const data = (await res.json()) as { user: { role: Role; name: string }; suspended?: boolean; billing?: typeof billing; promo?: typeof promo };
       setSuspended(Boolean(data.suspended));
       setBilling(data.billing ?? null);
+      setPromo(data.promo && readStored(PROMO_KEY) !== data.promo.until ? data.promo : null);
       setRole(data.user.role);
       setName(data.user.name);
     });
@@ -101,6 +122,28 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
               </span>
               <b>{t("remind.pay")}</b>
             </Link>
+          ) : null}
+          {promo && pathname !== "/app/billing" && pathname !== "/app/pos" ? (
+            <div className="banner promo-line">
+              <Link href="/app/billing">
+                <span className="tag ok">−{promo.percent}%</span>
+                <span>
+                  {t("promo.short").replace("{date}", formatDay(promo.until, locale)).replace("{p}", String(promo.percent))}:{" "}
+                  <b>{t("promo.price").replace("{price}", formatAmdAmount(promo.amountAmd)).replace("{full}", formatAmdAmount(promo.fullAmd))}</b>
+                </span>
+              </Link>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={t("common.close")}
+                onClick={() => {
+                  store(PROMO_KEY, promo.until);
+                  setPromo(null);
+                }}
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
           ) : null}
           {children}
         </>

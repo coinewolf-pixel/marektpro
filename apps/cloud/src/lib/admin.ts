@@ -3,7 +3,7 @@ import { DomainError } from "./domain";
 import { prismaEnabled } from "./db-mode";
 import { mutateDb, readDb } from "./persistence";
 import { getPrismaClient } from "./prisma-client";
-import { evaluateSubscription, isPlanId } from "./billing";
+import { evaluateSubscription, isPlanId, shownInvoice } from "./billing";
 import { newId, nowIso } from "./ids";
 import { sessionSecret } from "./session";
 import { limitsForStore } from "./normalize";
@@ -86,6 +86,8 @@ export interface AdminStore {
     endsAt: string;
     maxTerminals: number;
     maxBranches: number;
+    /** Кассы, оплаченные сверх тарифа; в `maxTerminals` они уже есть. */
+    extraTills: number;
     /** Лимиты заданы вручную, а не тарифом. */
     customLimits: boolean;
   };
@@ -100,6 +102,7 @@ export interface AdminPayment {
   storeName: string;
   planId: string;
   amountAmd: number;
+  months: number;
   method: string;
   status: InvoiceStatus;
   createdAt: string;
@@ -140,6 +143,7 @@ export async function listAdminStores(): Promise<AdminStore[]> {
           endsAt: sub?.currentPeriodEnd ?? store.createdAt,
           maxTerminals: limits.maxTerminals,
           maxBranches: limits.maxBranches,
+          extraTills: sub?.extraTills ?? 0,
           customLimits: sub?.maxTerminals != null || sub?.maxBranches != null,
         },
         branches: db.branches.filter((b) => b.storeId === store.id).map(({ id, name, address }) => ({ id, name, address })),
@@ -156,8 +160,9 @@ export async function listAdminPayments(): Promise<AdminPayment[]> {
   const db = await readDb({ everyone: true });
   const names = new Map(db.stores.map((s) => [s.id, s.name]));
   return db.invoices
-    .map(({ billNo, storeId, planId, amountAmd, method, status, createdAt, paidAt }) => ({
-      billNo, storeId, storeName: names.get(storeId) ?? "—", planId, amountAmd, method, status, createdAt, paidAt,
+    .map((i) => shownInvoice(i))
+    .map(({ billNo, storeId, planId, amountAmd, months, method, status, createdAt, paidAt }) => ({
+      billNo, storeId, storeName: names.get(storeId) ?? "—", planId, amountAmd, months, method, status, createdAt, paidAt,
     }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
@@ -183,7 +188,8 @@ export async function adminUpdateStore(
       if (input.seatLimit != null) sub.seatLimit = input.seatLimit;
       if (input.maxBranches !== undefined) sub.maxBranches = input.maxBranches;
       if (input.maxTerminals !== undefined) {
-        sub.maxTerminals = input.maxTerminals;
+        // владелец платформы задаёт, сколько касс всего; оплаченные сверх тарифа уже входят в это число
+        sub.maxTerminals = input.maxTerminals == null ? null : Math.max(0, input.maxTerminals - sub.extraTills);
         if (input.maxTerminals != null) sub.seatLimit = input.maxTerminals;
       }
       if (input.extendDays) {
@@ -213,7 +219,7 @@ export async function upsertTariffPlan(
   input: Partial<TariffPlan> & { code: string; nameHy: string; nameRu: string; priceAmd: number; maxBranches: number; maxTerminals: number }
 ): Promise<TariffPlan> {
   const whole = (n: number, min: number) => Number.isInteger(n) && n >= min && n <= 100_000_000;
-  if (!whole(input.maxBranches, 1) || !whole(input.maxTerminals, 1) || !whole(input.priceAmd, 0)) throw new DomainError("invalid_plan");
+  if (!whole(input.maxBranches, 1) || !whole(input.maxTerminals, 1) || !whole(input.priceAmd, 0) || !whole(input.extraTillAmd ?? 0, 0)) throw new DomainError("invalid_plan");
   if (!isPlanId(input.code) || !input.nameHy?.trim() || !input.nameRu?.trim()) throw new DomainError("invalid_plan");
   return mutateDb({}, (db) => {
     const existing = input.id
@@ -227,6 +233,7 @@ export async function upsertTariffPlan(
       existing.priceAmd = input.priceAmd;
       existing.maxBranches = input.maxBranches;
       existing.maxTerminals = input.maxTerminals;
+      if (input.extraTillAmd !== undefined) existing.extraTillAmd = input.extraTillAmd;
       if (input.isActive !== undefined) existing.isActive = input.isActive;
       if (input.sortOrder !== undefined) existing.sortOrder = input.sortOrder;
       if (input.featuresJson) existing.featuresJson = input.featuresJson;
@@ -241,6 +248,7 @@ export async function upsertTariffPlan(
       priceAmd: input.priceAmd,
       maxBranches: input.maxBranches,
       maxTerminals: input.maxTerminals,
+      extraTillAmd: input.extraTillAmd ?? 0,
       isActive: input.isActive ?? true,
       sortOrder: input.sortOrder ?? db.tariffPlans.length + 1,
       featuresJson: input.featuresJson ?? {},

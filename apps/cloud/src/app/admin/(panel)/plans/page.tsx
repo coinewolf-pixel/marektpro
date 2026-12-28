@@ -3,14 +3,15 @@
 import { useState, type FormEvent } from "react";
 import { formatAmdAmount } from "@marketpro/shared";
 import { Icon } from "@/components/Icon";
+import { OfferCard } from "@/components/admin/OfferCard";
 import { useAdminData, type AdminPlan } from "@/components/admin/useAdminData";
 import { useLocale } from "@/components/LocaleProvider";
 
-const NEW_PLAN = { id: "", code: "", nameHy: "", nameRu: "", priceAmd: 0, maxBranches: 1, maxTerminals: 1, isActive: true, sortOrder: 0 } satisfies AdminPlan;
+const NEW_PLAN = { id: "", code: "", nameHy: "", nameRu: "", priceAmd: 0, maxBranches: 1, maxTerminals: 1, extraTillAmd: 0, isActive: true, sortOrder: 0 } satisfies AdminPlan;
 
 export default function AdminPlansPage() {
   const { t, locale } = useLocale();
-  const { stores, plans, error, reload, api } = useAdminData();
+  const { stores, plans, offer, error, reload, api } = useAdminData();
   const [form, setForm] = useState<AdminPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -34,14 +35,14 @@ export default function AdminPlansPage() {
     }
   }
 
-  const number = (key: "priceAmd" | "maxTerminals" | "maxBranches", label: string, min: number) => (
+  const number = (key: "priceAmd" | "maxTerminals" | "maxBranches" | "extraTillAmd", label: string, min: number) => (
     <label className="field">
       {label}
       <input
         type="number"
         required
         min={min}
-        value={form![key] || (min === 0 && form!.id ? 0 : form![key] || "")}
+        value={form![key] || (min === 0 && (form!.id || key === "extraTillAmd") ? 0 : "")}
         onChange={(e: any) => setForm({ ...form!, [key]: Math.round(Number(e.target.value) || 0) })}
       />
     </label>
@@ -69,6 +70,12 @@ export default function AdminPlansPage() {
             <p>
               {t("admin.tills")}: {plan.maxTerminals} · {t("admin.branches")}: {plan.maxBranches}
               <br />
+              {plan.extraTillAmd > 0 ? (
+                <>
+                  {t("billing.extraTill")}: +{formatAmdAmount(plan.extraTillAmd)} {t("common.amd")}
+                  <br />
+                </>
+              ) : null}
               {t("admin.planStores")}: {stores.filter((s) => s.subscription.planId === plan.code).length}
             </p>
             <button type="button" className="btn btn-ghost" onClick={() => setForm(plan)}>
@@ -77,6 +84,7 @@ export default function AdminPlansPage() {
           </article>
         ))}
       </div>
+      <OfferCard offer={offer} plans={plans} api={api} onSaved={reload} />
       {form ? (
         <div className="drawer-back" onClick={() => setForm(null)}>
           <form className="drawer" onClick={(e: any) => e.stopPropagation()} onSubmit={(e: FormEvent) => void save(e)}>
@@ -105,6 +113,7 @@ export default function AdminPlansPage() {
                 )}
                 {number("maxTerminals", t("admin.maxTerminals"), 1)}
                 {number("maxBranches", t("admin.maxBranches"), 1)}
+                {number("extraTillAmd", `${t("admin.extraTill")} (${t("admin.extraTillHint")})`, 0)}
                 <label className="check">
                   <input type="checkbox" checked={form.isActive} onChange={(e: any) => setForm({ ...form, isActive: e.target.checked })} />
                   {t("admin.planOnSite")}

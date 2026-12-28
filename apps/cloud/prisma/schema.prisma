@@ -378,6 +378,8 @@ model Subscription {
   seatLimit        Int                @default(1)
   maxBranches      Int?
   maxTerminals     Int?
+  /// Кассы, оплаченные сверх тарифа.
+  extraTills       Int                @default(0)
   trialEndsAt      DateTime
   currentPeriodEnd DateTime
   graceEndsAt      DateTime?
@@ -392,6 +394,10 @@ model BillingPayment {
   billNo         String        @unique
   planId         String
   amountAmd      Int
+  months         Int           @default(1)
+  extraTills     Int           @default(0)
+  /// Цена по акции действует до этого времени.
+  validUntil     DateTime?
   status         InvoiceStatus @default(pending)
   method         String        @default("idram")
   idramTransId   String?
@@ -436,6 +442,8 @@ model TariffPlan {
   priceAmd     Int
   maxBranches  Int
   maxTerminals Int
+  /// Каждая касса сверх тарифа, драмов в месяц; 0: добавить нельзя.
+  extraTillAmd Int      @default(0)
   isActive     Boolean  @default(true)
   sortOrder    Int      @default(0)
   featuresJson Json

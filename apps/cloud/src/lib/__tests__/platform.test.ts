@@ -45,7 +45,7 @@ describe("subscription payments", () => {
     await markInvoicePaid(invoice.billNo, null);
     await markInvoicePaid(invoice.billNo, null);
     const sub = await getSubscription(organizationId);
-    expect(sub).toMatchObject({ planId: "network", status: "active", seatLimit: 10 });
+    expect(sub).toMatchObject({ planId: "network", status: "active", seatLimit: 3 });
     expect(daysLeft(sub!.currentPeriodEnd)).toBe(14 + 30);
   });
 
@@ -66,7 +66,7 @@ describe("subscription payments", () => {
     const { organizationId } = await shop();
     const invoice = await createInvoice(organizationId, "network", "idram");
     // подделка с ключом, который лежал в открытом коде
-    const fields = { recAccount: "100000000", amount: "15000.00", secretKey: "marketpro-idram-dev-secret", billNo: invoice.billNo, payerAccount: "1", transId: "1", transDate: "1" };
+    const fields = { recAccount: "100000000", amount: "14900.00", secretKey: "marketpro-idram-dev-secret", billNo: invoice.billNo, payerAccount: "1", transId: "1", transDate: "1" };
     const answer = () =>
       idramCallback(new Request("http://x/api/billing/idram/callback", {
         method: "POST",
@@ -181,7 +181,7 @@ describe("platform owner panel", () => {
     const shops = await (await adminStores(as(boss()))).text();
     expect(JSON.parse(shops).stores[0]).toMatchObject({ id: storeId, productCount: 1, subscription: { planId: "start", status: "trial" } });
     for (const secret of [store.syncToken, "SECRET-SKU", "98765", "passwordHash", "bindToken", "receipt", "totalAmd"]) expect(shops).not.toContain(secret);
-    expect((await (await adminPayments(as(boss()))).json()).payments).toMatchObject([{ storeId, planId: "pro", amountAmd: 7000, status: "pending" }]);
+    expect((await (await adminPayments(as(boss()))).json()).payments).toMatchObject([{ storeId, planId: "pro", amountAmd: 9900, status: "pending" }]);
   });
 
   it("confirms a bank transfer once and cannot cancel it afterwards", async () => {

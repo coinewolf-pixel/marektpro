@@ -19,7 +19,7 @@ const FILTERS: Array<{ id: string; states: StoreState[] | null }> = [
 
 export default function AdminStoresPage() {
   const { t } = useLocale();
-  const { stores, plans, error, reload, api } = useAdminData();
+  const { stores, plans, offer, error, reload, api } = useAdminData();
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
   const [paying, setPaying] = useState<AdminStore | null>(null);
@@ -58,6 +58,7 @@ export default function AdminStoresPage() {
         <PaymentDrawer
           store={paying}
           plans={plans}
+          offer={offer}
           api={api}
           onClose={() => setPaying(null)}
           onSaved={async () => {

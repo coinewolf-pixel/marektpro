@@ -5,17 +5,21 @@ import { formatAmdAmount } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { PaymentLogos } from "@/components/PaymentLogos";
-import { PlanCards, type PublicPlan } from "@/components/PlanCards";
+import { PlanCards, type PlanChoice, type PublicPlan } from "@/components/PlanCards";
+import { PromoBand } from "@/components/PromoBand";
 import { SupportButton } from "@/components/SupportButton";
+import { termLabel } from "@/lib/billing";
 import { formatDate } from "@/lib/format";
+import type { YearOffer } from "@/lib/offer";
 import { useUi } from "@/components/UiProvider";
 import { companyBank, companyName } from "@/lib/contacts";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 interface BillingState {
-  subscription: { planId: string; status: string; currentPeriodEnd: string; maxTerminals: number | null } | null;
-  invoices: Array<{ billNo: string; amountAmd: number; status: string; planId: string; createdAt: string; paidAt: string | null }>;
+  subscription: { planId: string; status: string; currentPeriodEnd: string; maxTerminals: number | null; extraTills: number } | null;
+  invoices: Array<{ billNo: string; amountAmd: number; months: number; extraTills: number; validUntil: string | null; status: string; planId: string; createdAt: string; paidAt: string | null }>;
   plans: PublicPlan[];
+  offer: YearOffer;
   terminals?: Array<{ id: string; publicId: string; name: string; deviceId: string | null }>;
   store?: { publicId: string } | null;
   idram: { enabled: boolean };
@@ -57,7 +61,7 @@ export default function BillingPage() {
     return () => window.clearInterval(timer);
   }, []);
 
-  async function pay(planId: string, method: "idram" | "bank") {
+  async function pay(planId: string, { months, extraTills }: PlanChoice, method: "idram" | "bank") {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -65,9 +69,14 @@ export default function BillingPage() {
       const res = await fetch("/api/billing", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ planId, method, locale }),
+        body: JSON.stringify({ planId, months, extraTills, method, locale }),
       });
-      if (!res.ok) return setError(t("common.error"));
+      if (!res.ok) {
+        const problem = (await res.json().catch(() => ({}))) as { messageHy?: string; messageRu?: string };
+        setError((locale === "hy" ? problem.messageHy : problem.messageRu) || t("common.error"));
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
       const body = (await res.json()) as {
         invoice: { billNo: string; amountAmd: number };
         checkout: { action: string; fields: Record<string, string> };
@@ -118,7 +127,7 @@ export default function BillingPage() {
   const pending = data.invoices.filter((i) => i.status === "pending");
   // открытый счёт виден сразу: выбранный только что или последний выписанный
   const invoice = pending.find((i) => i.billNo === chosen) ?? pending[pending.length - 1];
-  const seats = data.subscription?.maxTerminals ?? plan?.maxTerminals ?? 1;
+  const seats = (data.subscription?.maxTerminals ?? plan?.maxTerminals ?? 1) + (data.subscription?.extraTills ?? 0);
   const bound = (data.terminals ?? []).filter((row) => row.deviceId);
 
   return (
@@ -143,6 +152,11 @@ export default function BillingPage() {
           <dl className="facts">
             <dt>{t("billing.plan")}</dt>
             <dd>{planName(invoice.planId)}</dd>
+            <dt>{t("billing.term")}</dt>
+            <dd>
+              {termLabel(invoice.months, t)}
+              {invoice.extraTills > 0 ? `, ${t("billing.extraTills")}: ${invoice.extraTills}` : null}
+            </dd>
             <dt>{t("hero.total")}</dt>
             <dd>
               <b>
@@ -158,10 +172,13 @@ export default function BillingPage() {
               {contacts.bankAccount}, {companyBank(contacts, locale)}
             </dd>
           </dl>
-          <p className="muted">{t("billing.invoiceHint")}</p>
+          <p className="muted">
+            {t("billing.invoiceHint")}
+            {invoice.validUntil ? ` ${t("billing.payUntil")} ${formatDate(invoice.validUntil)}.` : null}
+          </p>
           <div className="form-foot">
             {data.idram.enabled ? (
-              <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void pay(invoice.planId, "idram")}>
+              <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void pay(invoice.planId, invoice, "idram")}>
                 {t("billing.payIdram")}
               </button>
             ) : null}
@@ -172,13 +189,17 @@ export default function BillingPage() {
         </div>
       ) : null}
 
+      {invoice?.months === 12 ? null : <PromoBand plans={data.plans} offer={data.offer} note={t("billing.keepDays")} />}
+
       <PlanCards
         plans={data.plans}
+        offer={data.offer}
         current={data.subscription?.planId}
-        action={(p) => (
+        currentExtra={data.subscription?.extraTills}
+        action={(p, choice) => (
           <>
             {data.idram.enabled ? (
-              <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void pay(p.code, "idram")}>
+              <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void pay(p.code, choice, "idram")}>
                 {t("billing.payIdram")}
               </button>
             ) : null}
@@ -186,7 +207,7 @@ export default function BillingPage() {
               className={data.idram.enabled ? "btn btn-ghost" : "btn btn-primary"}
               type="button"
               disabled={busy}
-              onClick={() => void pay(p.code, "bank")}
+              onClick={() => void pay(p.code, choice, "bank")}
             >
               {t("billing.invoice")}
             </button>
@@ -213,7 +234,9 @@ export default function BillingPage() {
                 <tr key={inv.billNo}>
                   <td>{inv.billNo}</td>
                   <td data-label={t("billing.date")}>{formatDate(inv.createdAt)}</td>
-                  <td data-label={t("billing.plan")}>{planName(inv.planId)}</td>
+                  <td data-label={t("billing.plan")}>
+                    {planName(inv.planId)}, {termLabel(inv.months, t)}
+                  </td>
                   <td data-label={t("hero.total")} className="num">
                     {formatAmdAmount(inv.amountAmd)} {t("common.amd")}
                   </td>

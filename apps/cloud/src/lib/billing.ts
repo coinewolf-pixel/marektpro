@@ -1,5 +1,6 @@
+import type { CloudI18nKey } from "./i18n";
 import { LEGAL, planSeatLimit, type PlanId } from "./legal-config";
-import type { Subscription, SubscriptionStatus } from "./types";
+import type { Invoice, Subscription, SubscriptionStatus } from "./types";
 
 export function addDays(iso: string, days: number): string {
   const date = new Date(iso);
@@ -37,4 +38,17 @@ export function isPlanId(value: string): value is PlanId {
 
 export function seatLimitForPlan(planId: PlanId): number {
   return planSeatLimit(planId);
+}
+
+/** Счёт по акции, срок которого вышел, показывается отменённым, даже если его ещё не убрали из открытых. */
+export function shownInvoice(invoice: Invoice, now = Date.now()): Invoice {
+  const late = invoice.status === "pending" && invoice.validUntil && Date.parse(invoice.validUntil) < now;
+  return late ? { ...invoice, status: "cancelled" } : invoice;
+}
+
+/** Срок счёта словами: «1 год (365 дней)». */
+export function termLabel(months: number, t: (key: CloudI18nKey) => string): string {
+  if (months === 1) return t("billing.term1");
+  if (months === 12) return t("billing.term12");
+  return `${months} ${t("billing.termN")}`;
 }

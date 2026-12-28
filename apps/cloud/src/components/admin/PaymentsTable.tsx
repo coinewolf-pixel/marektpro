@@ -5,6 +5,7 @@ import { formatAmdAmount } from "@marketpro/shared";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { useLocale } from "@/components/LocaleProvider";
 import type { AdminPayment } from "@/lib/admin";
+import { termLabel } from "@/lib/billing";
 import { formatDate } from "@/lib/format";
 import type { CloudI18nKey } from "@/lib/i18n";
 import type { AdminPlan } from "./useAdminData";
@@ -43,7 +44,9 @@ export function PaymentsTable({ payments, plans, hideStore, busy, onAct }: {
                 {hideStore ? null : <div className="muted small">{row.billNo}</div>}
               </td>
               <td data-label={t("billing.date")}>{formatDate(row.paidAt ?? row.createdAt)}</td>
-              <td data-label={t("billing.plan")}>{planName(row.planId)}</td>
+              <td data-label={t("billing.plan")}>
+                {planName(row.planId)}, {termLabel(row.months, t)}
+              </td>
               <td data-label={t("admin.method")}>{t(`admin.method.${row.method}` as CloudI18nKey) || row.method}</td>
               <td data-label={t("admin.amount")} className="num strong">
                 {formatAmdAmount(row.amountAmd)} {t("common.amd")}

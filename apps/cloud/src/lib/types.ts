@@ -242,6 +242,8 @@ export interface Subscription {
   seatLimit: number;
   maxBranches: number | null;
   maxTerminals: number | null;
+  /** Кассы, оплаченные сверх тарифа. */
+  extraTills: number;
   trialEndsAt: string;
   currentPeriodEnd: string;
   graceEndsAt: string | null;
@@ -255,6 +257,11 @@ export interface Invoice {
   billNo: string;
   planId: PlanId;
   amountAmd: number;
+  /** За сколько месяцев счёт. */
+  months: number;
+  extraTills: number;
+  /** Цена по акции действует до этого времени; `null`: без срока. */
+  validUntil: string | null;
   status: InvoiceStatus;
   method: string;
   idramTransId: string | null;
@@ -318,6 +325,8 @@ export interface TariffPlan {
   priceAmd: number;
   maxBranches: number;
   maxTerminals: number;
+  /** Каждая касса сверх тарифа, драмов в месяц; 0: добавить нельзя. */
+  extraTillAmd: number;
   isActive: boolean;
   sortOrder: number;
   featuresJson: Record<string, unknown>;

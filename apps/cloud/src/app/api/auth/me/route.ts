@@ -1,4 +1,4 @@
-import { billingReminder, getUserById } from "@/lib/domain";
+import { ownerNotices, getUserById } from "@/lib/domain";
 import { jsonError, requireSession } from "@/lib/rbac-http";
 import { ok } from "@/lib/api";
 import { isStoreSuspended } from "@/lib/store-status";
@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     user,
     session,
     suspended: isStoreSuspended(session.storeId),
-    // напоминание об оплате видит только тот, кто платит
-    billing: user.role === "owner" ? await billingReminder(session.organizationId) : null,
+    // об оплате узнаёт только тот, кто платит
+    ...(user.role === "owner" ? await ownerNotices(session.organizationId) : { billing: null, promo: null }),
   });
 }

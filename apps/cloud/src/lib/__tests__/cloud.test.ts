@@ -45,7 +45,7 @@ describe("Idram checksum verification", () => {
   it("accepts a valid MD5 checksum and rejects a tampered one", () => {
     const checksum = buildIdramChecksum({
       recAccount: "100000000",
-      amount: "3000.00",
+      amount: "4900.00",
       secretKey: "secret",
       billNo: "MP1",
       payerAccount: "200000000",
@@ -56,7 +56,7 @@ describe("Idram checksum verification", () => {
       verifyIdramChecksum(
         {
           EDP_REC_ACCOUNT: "100000000",
-          EDP_AMOUNT: "3000.00",
+          EDP_AMOUNT: "4900.00",
           EDP_BILL_NO: "MP1",
           EDP_PAYER_ACCOUNT: "200000000",
           EDP_TRANS_ID: "12345678901234",
@@ -70,7 +70,7 @@ describe("Idram checksum verification", () => {
     expect(
       verifyIdramChecksum(
         {
-          EDP_AMOUNT: "3000.00",
+          EDP_AMOUNT: "4900.00",
           EDP_BILL_NO: "MP1",
           EDP_PAYER_ACCOUNT: "200000000",
           EDP_TRANS_ID: "12345678901234",
@@ -164,6 +164,7 @@ describe("Subscription grace", () => {
       seatLimit: 1,
       maxBranches: null,
       maxTerminals: null,
+      extraTills: 0,
       trialEndsAt,
       currentPeriodEnd: trialEndsAt,
       graceEndsAt: null,

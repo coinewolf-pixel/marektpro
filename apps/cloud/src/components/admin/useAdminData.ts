@@ -5,17 +5,18 @@ import { useCallback, useEffect, useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
 import type { AdminPayment, AdminStore } from "@/lib/admin";
 import type { SiteContacts } from "@/lib/contacts";
+import { DEFAULT_OFFER, type YearOffer } from "@/lib/offer";
 import type { IdramStatus } from "@/lib/idram";
 import type { BotStatus } from "@/lib/telegram-bot";
 import type { TariffPlan } from "@/lib/types";
 import type { CloudI18nKey } from "@/lib/i18n";
 
-export type AdminPlan = Pick<TariffPlan, "id" | "code" | "nameHy" | "nameRu" | "priceAmd" | "maxBranches" | "maxTerminals" | "isActive" | "sortOrder">;
+export type AdminPlan = Pick<TariffPlan, "id" | "code" | "nameHy" | "nameRu" | "priceAmd" | "maxBranches" | "maxTerminals" | "extraTillAmd" | "isActive" | "sortOrder">;
 
 /** Коды ошибок сервера, у которых есть перевод; остальные показываем общей фразой. */
 const KNOWN_ERRORS = [
   "invalid_months", "invalid_amount", "invalid_method", "invalid_plan", "invalid_limit", "invoice_closed", "file_required", "empty_file",
-  "invalid_classifier", "barcode_taken", "idram_account", "idram_secret",
+  "invalid_classifier", "barcode_taken", "invalid_offer", "invalid_tills", "idram_account", "idram_secret",
 ] as const;
 const BOT_ERRORS = ["telegram_token", "telegram_unreachable", "telegram_refused", "telegram_not_linked"] as const;
 
@@ -59,16 +60,18 @@ export function useAdminData() {
   const [stores, setStores] = useState<AdminStore[] | null>(null);
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [plans, setPlans] = useState<AdminPlan[]>([]);
+  const [offer, setOffer] = useState<YearOffer>(DEFAULT_OFFER);
   const [error, setError] = useState("");
 
   const reload = useCallback(async () => {
     try {
       const [main, money] = await Promise.all([
-        api<{ stores: AdminStore[]; plans: AdminPlan[] }>("/api/admin/stores"),
+        api<{ stores: AdminStore[]; plans: AdminPlan[]; offer: YearOffer }>("/api/admin/stores"),
         api<{ payments: AdminPayment[] }>("/api/admin/payments"),
       ]);
       setStores(main.stores);
       setPlans(main.plans);
+      setOffer(main.offer);
       setPayments(money.payments);
       setError("");
     } catch (err) {
@@ -80,7 +83,7 @@ export function useAdminData() {
     void reload();
   }, [reload]);
 
-  return { stores, payments, plans, error, setError, reload, api };
+  return { stores, payments, plans, offer, error, setError, reload, api };
 }
 
 const DAY = 86_400_000;

@@ -1,11 +1,12 @@
 import { adminFromRequest, adminUnlinkTerminal, adminUpdateStore, listAdminStores, listTariffPlans } from "@/lib/admin";
 import { handleDomain, ok, readJson } from "@/lib/api";
+import { yearOffer } from "@/lib/offer-store";
 import { DomainError } from "@/lib/domain-error";
 import { jsonError } from "@/lib/rbac-http";
 
 export async function GET(request: Request) {
   if (!adminFromRequest(request)) return jsonError("forbidden", 403);
-  return ok({ stores: await listAdminStores(), plans: await listTariffPlans() });
+  return ok({ stores: await listAdminStores(), plans: await listTariffPlans(), offer: await yearOffer() });
 }
 
 /** null возвращает лимит тарифа. */

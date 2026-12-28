@@ -20,7 +20,7 @@ const month = (iso: string) => new Intl.DateTimeFormat("en-CA", { year: "numeric
 export default function AdminOverviewPage() {
   const { t } = useLocale();
   const { contacts } = useUi();
-  const { stores, payments, plans, error, setError, reload, api } = useAdminData();
+  const { stores, payments, plans, offer, error, setError, reload, api } = useAdminData();
   const [paying, setPaying] = useState<AdminStore | null>(null);
   const [busy, setBusy] = useState(false);
   useAutoRefresh(reload, 60_000);
@@ -95,6 +95,7 @@ export default function AdminOverviewPage() {
         <PaymentDrawer
           store={paying}
           plans={plans}
+          offer={offer}
           api={api}
           onClose={() => setPaying(null)}
           onSaved={async () => {
