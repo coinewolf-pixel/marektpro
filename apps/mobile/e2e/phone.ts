@@ -118,6 +118,7 @@ async function main(): Promise<void> {
 
   // телефон выключился посреди дня: чеки и смена на месте, ՀԴՄ снова отвечает
   adb("shell", "am", "force-stop", APP);
+  await until("приложение закрылось", () => device.webViews().length === 0, 20);
   page = await open();
   await page.locator(".pin-pad").waitFor({ timeout: 60_000 });
   await pin(page);
