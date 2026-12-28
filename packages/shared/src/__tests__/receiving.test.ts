@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { attachScanner, computeEan13CheckDigit, parseQty, receiveProduct, receiveScan, settleReceive, type ScanEvent } from "../index";
+
+const milk = { id: "milk", barcodes: ["4850000000013"], weightPlu: null };
+const cheese = { id: "cheese", barcodes: [], weightPlu: "123" };
+const weighed = "210012301250";
+const label = weighed + computeEan13CheckDigit(weighed); // PLU 00123, 1,250 кг
+
+describe("receiving list", () => {
+  it("counts repeated scans, adds the weight of a scale label and keeps the last scan on top", () => {
+    let lines = receiveScan([], "4850000000013", [milk, cheese]);
+    lines = receiveScan(lines, label, [milk, cheese]);
+    lines = receiveScan(lines, "4850000000013", [milk, cheese]);
+    expect(lines.map((l) => [l.productId, l.qty])).toEqual([["milk", 2], ["cheese", 1.25]]);
+  });
+  it("keeps an unknown code with its count until the card appears", () => {
+    let lines = receiveScan(receiveScan([], "4850000000013", []), "4850000000013", []);
+    lines = receiveScan(lines, label, []);
+    expect(lines).toMatchObject([{ productId: null, code: "00123", isPlu: true, qty: 1.25 }, { productId: null, code: "4850000000013", qty: 2 }]);
+    expect(settleReceive(lines, [milk, cheese]).map((l) => [l.productId, l.qty])).toEqual([["cheese", 1.25], ["milk", 2]]);
+  });
+  it("merges a resolved code into the product line and drops deleted products", () => {
+    const lines = receiveProduct(receiveScan(receiveProduct([], "gone"), "4850000000013", []), "milk", 3);
+    expect(settleReceive(lines, [milk]).map((l) => [l.productId, l.qty])).toEqual([["milk", 4]]);
+  });
+  it("reads a quantity typed right before a scan with another layout", () => {
+    expect(parseQty("2,5")).toBe(2.5);
+    expect(parseQty("12ձյօ")).toBe(12);
+    expect(parseQty("0")).toBeNull();
+    expect(parseQty("-3")).toBeNull();
+    expect(parseQty("4850000000013")).toBeNull();
+  });
+});
+
+describe("attachScanner", () => {
+  it("catches a fast scan, swallows its Enter and stays silent when blocked", () => {
+    let listener: ((e: ScanEvent) => void) | null = null;
+    const target = { addEventListener: (_t: string, l: (e: ScanEvent) => void) => void (listener = l), removeEventListener: () => void (listener = null) };
+    const codes: string[] = [];
+    let blocked = false;
+    let stopped = 0;
+    const off = attachScanner(target, (code) => codes.push(code), () => blocked);
+    const press = (key: string) =>
+      listener?.({ key, code: /\d/.test(key) ? `Digit${key}` : key, ctrlKey: false, altKey: false, metaKey: false, preventDefault: () => undefined, stopPropagation: () => void stopped++ });
+    for (const key of [..."4850000000013", "Enter"]) press(key);
+    blocked = true;
+    for (const key of [..."4850000000013", "Enter"]) press(key);
+    expect(codes).toEqual(["4850000000013"]);
+    expect(stopped).toBe(1);
+    off();
+    expect(listener).toBeNull();
+  });
+});

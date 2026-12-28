@@ -4,7 +4,7 @@ import {
   calculateRefundSplit,
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
-import { defaultStoreIndustries, matchProductByBarcode, normalizeIndustries, suggestQuickTile, type OutboxEvent, type Role } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, defaultStoreIndustries, matchProductByBarcode, normalizeIndustries, roundQty, suggestQuickTile, type OutboxEvent, type Role } from "@marketpro/shared";
 import { evaluateSubscription, planPrice } from "./billing";
 import {
   assertBranchCapacity,
@@ -36,6 +36,7 @@ import type {
   Branch,
   BranchFilter,
   CashOp,
+  DatabaseShape,
   HeldQueue,
   Invoice,
   Product,
@@ -270,6 +271,27 @@ export async function getProduct(storeId: string, id: string, branchId?: string 
   return (await listProducts(storeId, branchId)).find((p) => p.id === id);
 }
 
+/**
+ * У штрихкода в магазине один хозяин: второй не даст сохранить база. Код удалённого товара освобождается;
+ * если код занят живым товаром, форма получает понятную ошибку, а данные кассы (`force`) забирают его себе.
+ */
+function claimBarcodes(db: DatabaseShape, storeId: string, ownerId: string | null, raw: string[], force: boolean): string[] {
+  const codes = [...new Set(raw.map((code) => code.trim()).filter(Boolean))];
+  const holders = db.products.filter((p) => p.storeId === storeId && p.id !== ownerId && p.barcodes.some((code) => codes.includes(code)));
+  const busy = force ? undefined : holders.find((p) => p.isActive);
+  if (busy) {
+    const code = busy.barcodes.find((c) => codes.includes(c));
+    throw new DomainError(
+      "barcode_taken",
+      409,
+      `${code} շտրիխկոդն արդեն ունի «${busy.nameHy}» ապրանքը`,
+      `Штрихкод ${code} уже у товара «${busy.nameRu || busy.nameHy}»`,
+    );
+  }
+  for (const holder of holders) holder.barcodes = holder.barcodes.filter((code) => !codes.includes(code));
+  return codes;
+}
+
 export async function upsertProduct(
   storeId: string,
   input: Partial<Product> & { sku: string; nameHy: string; nameRu: string; adgCode: string; industry?: string; category?: string },
@@ -282,7 +304,10 @@ export async function upsertProduct(
       ? db.products.find((p) => p.id === input.id && p.storeId === storeId)
       : db.products.find((p) => p.storeId === storeId && p.sku === input.sku);
     const targetBranch = operationalBranchId(db, storeId, branchId);
+    const barcodes = input.barcodes ? claimBarcodes(db, storeId, existing?.id ?? null, input.barcodes, false) : undefined;
     if (existing) {
+      // удалённый товар завели заново
+      existing.isActive = true;
       existing.sku = input.sku;
       existing.nameHy = input.nameHy;
       existing.nameRu = input.nameRu;
@@ -293,7 +318,7 @@ export async function upsertProduct(
       if (input.costPriceAmd !== undefined) existing.costPriceAmd = input.costPriceAmd;
       existing.minStockQty = input.minStockQty ?? existing.minStockQty;
       existing.weightPlu = input.weightPlu ?? existing.weightPlu;
-      if (input.barcodes) existing.barcodes = input.barcodes;
+      if (barcodes) existing.barcodes = barcodes;
       if (input.isQuickTile !== undefined) existing.isQuickTile = Boolean(input.isQuickTile);
       existing.updatedAt = nowIso();
       const row = stockRow(db, targetBranch, existing.id);
@@ -320,8 +345,8 @@ export async function upsertProduct(
       minStockQty: input.minStockQty ?? 0,
       weightPlu: input.weightPlu ?? null,
       isActive: true,
-      isQuickTile: input.isQuickTile ?? suggestQuickTile(input.barcodes ?? []),
-      barcodes: input.barcodes ?? [],
+      isQuickTile: input.isQuickTile ?? suggestQuickTile(barcodes ?? []),
+      barcodes: barcodes ?? [],
       updatedAt: nowIso(),
     };
     db.products.push(product);
@@ -381,6 +406,106 @@ export async function applyStockMove(
     });
     return overlayProduct(db, product, branchId);
   });
+}
+
+export interface StockBatchLine {
+  productId?: string;
+  sku?: string;
+  qty: number;
+  costPriceAmd?: number | null;
+}
+
+type StockBatchType = "receive" | "writeoff" | "inventory";
+
+function isBatchType(type: unknown): type is StockBatchType {
+  return type === "receive" || type === "writeoff" || type === "inventory";
+}
+
+const batchApplied = (db: DatabaseShape, batchId: string) => db.stockMoves.some((move) => move.id.startsWith(`${batchId}:`));
+
+/** Одна складская операция из многих строк. Повтор с тем же batchId ничего не меняет. */
+function applyStockLines(
+  db: DatabaseShape,
+  storeId: string,
+  branchId: string,
+  batch: { batchId: string; type: StockBatchType; lines: StockBatchLine[]; note?: string | null; createdAt?: string }
+): Product[] {
+  const touched: Product[] = [];
+  if (batchApplied(db, batch.batchId)) return touched;
+  batch.lines.forEach((line, index) => {
+    const product =
+      db.products.find((p) => p.storeId === storeId && p.id === line.productId) ??
+      (line.sku ? db.products.find((p) => p.storeId === storeId && p.sku === line.sku) : undefined);
+    const qty = roundQty(Number(line.qty));
+    if (!product || !Number.isFinite(qty)) return;
+    const row = stockRow(db, branchId, product.id);
+    row.stockQty = roundQty(batch.type === "inventory" ? qty : row.stockQty + (batch.type === "writeoff" ? -qty : qty));
+    if (line.costPriceAmd != null) product.costPriceAmd = Math.round(Number(line.costPriceAmd));
+    product.updatedAt = nowIso();
+    syncCatalogStockMirror(db, product);
+    db.stockMoves.push({
+      id: `${batch.batchId}:${index}`,
+      storeId,
+      branchId,
+      productId: product.id,
+      type: batch.type,
+      qty,
+      costPriceAmd: line.costPriceAmd ?? null,
+      note: batch.note ?? null,
+      counterpartBranchId: null,
+      createdAt: batch.createdAt ?? nowIso(),
+    });
+    touched.push(product);
+  });
+  return touched;
+}
+
+export async function applyStockBatch(
+  storeId: string,
+  input: { batchId?: string; type: string; lines: StockBatchLine[]; note?: string; branchId?: string | null }
+) {
+  const { type, lines } = input;
+  if (!isBatchType(type) || !Array.isArray(lines) || lines.length === 0 || lines.length > 1000) throw new DomainError("invalid_move");
+  for (const line of lines) {
+    const qty = Number(line.qty);
+    const cost = line.costPriceAmd == null ? 0 : Number(line.costPriceAmd);
+    const min = type === "inventory" ? 0 : 0.001;
+    if (!Number.isFinite(qty) || qty < min || qty > 1_000_000 || !(cost >= 0)) throw new DomainError("invalid_move");
+  }
+  return mutateDb((db) => {
+    if (lines.some((line) => !db.products.some((p) => p.id === line.productId && p.storeId === storeId))) {
+      throw new DomainError("not_found", 404);
+    }
+    const branchId = operationalBranchId(db, storeId, input.branchId);
+    const batchId = /^[\w-]{8,64}$/.test(input.batchId ?? "") ? `${storeId}:${input.batchId}` : newId();
+    if (batchApplied(db, batchId)) throw new DomainError("already_received", 409);
+    return applyStockLines(db, storeId, branchId, { batchId, type, lines, note: input.note }).map((p) => overlayProduct(db, p, branchId));
+  });
+}
+
+/** Складские события кассы: приход со сканера и однократная сверка остатков. */
+function applyStockSyncEvent(db: DatabaseShape, storeId: string, event: OutboxEvent, branchId: string, terminalId: string): void {
+  const payload = (event.payload ?? {}) as Record<string, unknown>;
+  const lines = Array.isArray(payload.lines) ? (payload.lines as StockBatchLine[]) : [];
+  if (event.eventType === "STOCK_MOVED") {
+    if (!isBatchType(payload.type)) return;
+    applyStockLines(db, storeId, branchId, {
+      batchId: `${storeId}:${event.idempotencyKey}`,
+      type: payload.type,
+      lines,
+      createdAt: typeof payload.createdAt === "string" ? payload.createdAt : undefined,
+    });
+    return;
+  }
+  // Остаток одной кассы не знает о продажах другой, поэтому сверка годится только для точки с одной кассой,
+  // а товары, по которым владелец уже двигал остаток в кабинете, не трогаем.
+  if (db.syncEvents.some((e) => e.branchId === branchId && e.terminalId !== terminalId)) return;
+  const moved = new Set(db.stockMoves.filter((m) => m.branchId === branchId).map((m) => m.productId));
+  const differs = lines.filter((line) => {
+    const product = db.products.find((p) => p.storeId === storeId && p.id === line.productId);
+    return product && !moved.has(product.id) && stockRow(db, branchId, product.id).stockQty !== roundQty(Number(line.qty));
+  });
+  applyStockLines(db, storeId, branchId, { batchId: `${storeId}:${event.idempotencyKey}`, type: "inventory", lines: differs });
 }
 
 export async function transferStock(
@@ -1134,6 +1259,9 @@ export async function ingestSyncEvents(
       });
       applyProductSyncEvent(db, storeId, event, branchId);
       applyOperationalSyncEvent(db, storeId, event, branchId, eventTerminalId);
+      if (event.eventType === "STOCK_MOVED" || event.eventType === "STOCK_SNAPSHOT") {
+        applyStockSyncEvent(db, storeId, event, branchId, eventTerminalId);
+      }
       if (event.eventType === "PRODUCT_UPSERTED") {
         const payload = (event.payload ?? {}) as Record<string, unknown>;
         contributeAnonymousCatalogInDb(db, storeId, {
@@ -1350,9 +1478,10 @@ function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: 
   const nameRu = String(payload.nameRu ?? nameHy);
   const adgCode = String(payload.adgCode ?? "");
   if (!nameHy || !isOfficialClassifierCode(adgCode)) return;
-  const barcodes = Array.isArray(payload.barcodes) ? payload.barcodes.map((b) => String(b)) : [];
   const existing = db.products.find((p) => p.id === productId && p.storeId === storeId)
     ?? db.products.find((p) => p.storeId === storeId && p.sku === sku);
+  const rawBarcodes = Array.isArray(payload.barcodes) ? payload.barcodes.map((b) => String(b)) : [];
+  const barcodes = claimBarcodes(db, storeId, existing?.id ?? null, rawBarcodes, true);
   if (existing) {
     existing.sku = sku;
     existing.nameHy = nameHy;
@@ -1395,7 +1524,15 @@ function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: 
   syncCatalogStockMirror(db, product);
 }
 
+/** Что понимает это облако: касса сверяется со списком, прежде чем отправлять новые виды событий. */
+export const CLOUD_FEATURES: string[] = [CLOUD_FEATURE_STOCK];
+const PULL_OVERLAP_MS = 2 * 60_000;
+
 export async function pullCatalog(storeId: string, since?: string, meta?: { deviceId?: string; branchId?: string; terminalId?: string }) {
+  // время до чтения базы, а выборка с запасом: правка, которая сохранялась в этот момент, не потеряется
+  const serverTime = nowIso();
+  const sinceMs = since ? Date.parse(since) : NaN;
+  const from = Number.isFinite(sinceMs) ? new Date(sinceMs - PULL_OVERLAP_MS).toISOString() : "";
   const db = await readDb();
   let terminal: Terminal | undefined;
   if (meta?.deviceId) {
@@ -1407,7 +1544,7 @@ export async function pullCatalog(storeId: string, since?: string, meta?: { devi
   }
   const branchId = terminal?.branchId ?? (meta?.branchId ? operationalBranchId(db, storeId, meta.branchId) : defaultBranch(db, storeId)?.id);
   const products = db.products
-    .filter((p) => p.storeId === storeId && (!since || p.updatedAt > since))
+    .filter((p) => p.storeId === storeId && p.updatedAt >= from)
     .map((p) => overlayProduct(db, p, branchId ?? "all"));
   const store = await getStore(storeId);
   const branch = branchId ? getBranch(db, storeId, branchId) : defaultBranch(db, storeId);
@@ -1431,7 +1568,8 @@ export async function pullCatalog(storeId: string, since?: string, meta?: { devi
       industry: item.industry,
       defaultQuickTile: item.defaultQuickTile,
     })),
-    serverTime: nowIso(),
+    features: CLOUD_FEATURES,
+    serverTime,
   };
 }
 

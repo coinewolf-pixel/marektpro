@@ -4,11 +4,12 @@ import { assertPermission, hasPermission, type Permission, type Role } from "@ma
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
 import { resolveScan } from "./runtime.js";
+import { listWindowsPrinters, printLabels } from "../devices/label-printer.js";
 import { executeFiscalSale, requireConfiguredHdm } from "./checkout.js";
 import { CloudAuthClient } from "./cloud-auth.js";
 import { cloudPageUrl } from "../shared/cloud-url.js";
 import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
-import type { CartLine, CheckoutInput, DesktopSettings, ReturnInput, UserRecord } from "../shared/types.js";
+import type { CartLine, CheckoutInput, DesktopSettings, ReturnInput, StockReceiveInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
 let pendingLoginUserId: string | null = null;
@@ -21,6 +22,12 @@ function requireUser(): UserRecord {
 function requirePerm(permission: Permission): UserRecord {
   const user = requireUser();
   assertPermission(user.role, permission);
+  return user;
+}
+
+function requireAny(...permissions: Permission[]): UserRecord {
+  const user = requireUser();
+  if (!permissions.some((permission) => hasPermission(user.role, permission))) throw new Error("Forbidden");
   return user;
 }
 
@@ -157,8 +164,13 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     return { product: match.product, qty: match.qty, isWeight: match.isWeight };
   });
 
-  ipcMain.handle("products:save", async (_e, input: Parameters<typeof db.upsertProduct>[0]) => {
+  ipcMain.handle("products:save", async (_e, form: Parameters<typeof db.upsertProduct>[0]) => {
     const user = requirePerm("stock");
+    // остаток меняется только приёмкой, а себестоимость сохраняет лишь тот, кто её видит
+    const { stockQty: _stock, enqueueSync: _sync, ...input } = form;
+    if (!hasPermission(user.role, "cost_view")) {
+      input.costPriceAmd = input.id ? (db.getProduct(input.id)?.costPriceAmd ?? null) : null;
+    }
     if (!isValidClassifierCode(input.adgCode) && !db.isValidClassifier(input.adgCode)) {
       throw new Error("Invalid ԱՏԳ ԱԱ");
     }
@@ -170,13 +182,19 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     db.deleteProduct(id);
   });
 
-  ipcMain.handle("products:receive", async (_e, id: string, qty: number) => {
+  ipcMain.handle("stock:receive", async (_e, input: StockReceiveInput) => {
     const user = requirePerm("stock");
-    return publicProduct(user.role, db.receiveStock(id, qty));
+    const canCost = hasPermission(user.role, "cost_view");
+    const received = db.receiveStock({
+      batchId: input.batchId,
+      lines: input.lines.map((line) => ({ ...line, costPriceAmd: canCost ? line.costPriceAmd : undefined })),
+    });
+    void runtime.sync.syncNow();
+    return received.map((p) => publicProduct(user.role, p));
   });
 
   ipcMain.handle("classifiers:search", async (_e, query: string) => {
-    requirePerm("pos");
+    requireAny("pos", "stock");
     return db.searchClassifiers(query);
   });
 
@@ -338,17 +356,48 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     return runtime.scales.readWeight();
   });
 
-  ipcMain.handle("hardware:printTag", async (_e, productId: string) => {
-    requirePerm("pos");
-    const product = db.getProduct(productId);
-    if (!product) throw new Error("Product not found");
-    await runtime.printer.printPriceTag({
-      productName: product.nameHy,
-      barcode: product.barcodes[0] ?? "",
-      priceAmd: product.salePriceAmd,
-      unit: product.unit,
-      adgCode: product.adgCode,
+  ipcMain.handle("labels:print", async (_e, items: Array<{ productId: string; copies: number }>) => {
+    requireAny("pos", "stock");
+    const labels = items.map(({ productId, copies }) => {
+      const product = db.getProduct(productId);
+      if (!product) throw new Error("product_not_found");
+      return { product, copies: Math.max(1, Math.min(500, Math.round(copies) || 1)) };
     });
+    const { labelPrinter, labelSize } = db.getSettings();
+    if (labelPrinter) {
+      await printLabels(
+        labels.map(({ product, copies }) => ({
+          name: product.nameHy || product.nameRu,
+          priceAmd: product.salePriceAmd,
+          unit: product.unit,
+          barcode: product.barcodes[0] ?? "",
+          copies,
+        })),
+        { printer: labelPrinter, size: labelSize }
+      );
+      return;
+    }
+    for (const { product, copies } of labels) {
+      for (let i = 0; i < copies; i++) {
+        await runtime.printer.printPriceTag({
+          productName: product.nameHy,
+          barcode: product.barcodes[0] ?? "",
+          priceAmd: product.salePriceAmd,
+          unit: product.unit,
+          adgCode: product.adgCode,
+        });
+      }
+    }
+  });
+
+  ipcMain.handle("labels:printers", async () => {
+    requirePerm("shift_admin");
+    return listWindowsPrinters();
+  });
+
+  ipcMain.handle("labels:test", async (_e, target: { printer: string; size: string }) => {
+    requirePerm("shift_admin");
+    await printLabels([{ name: "MarketPro", priceAmd: 0, unit: "—", barcode: "0400000000008", copies: 1 }], target);
   });
 
   ipcMain.handle("hardware:testHdm", async (_e, target?: { host?: string; port?: number }) => {

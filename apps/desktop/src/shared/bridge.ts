@@ -14,6 +14,7 @@ import type {
   ReceiptRecord,
   ReturnInput,
   SessionState,
+  StockReceiveInput,
   SyncStatus,
   UserRecord,
 } from "./types.js";
@@ -43,7 +44,7 @@ export interface MarketProBridge {
   scanBarcode(barcode: string): Promise<{ product: ProductRecord; qty: number; isWeight: boolean } | null>;
   saveProduct(input: unknown): Promise<ProductRecord>;
   deleteProduct(id: string): Promise<void>;
-  receiveStock(id: string, qty: number): Promise<ProductRecord>;
+  receiveStock(input: StockReceiveInput): Promise<ProductRecord[]>;
   searchClassifiers(query: string): Promise<ClassifierHit[]>;
   searchMasterCatalog(query: string, searchAll?: boolean): Promise<import("./types.js").MasterCatalogHit[]>;
   listQueues(): Promise<HeldQueueRecord[]>;
@@ -62,7 +63,9 @@ export interface MarketProBridge {
   saveSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>;
   getHardwareStatus(): Promise<HardwareStatus>;
   readScaleWeight(): Promise<{ weightKg: number; stable: boolean }>;
-  printPriceTag(productId: string): Promise<void>;
+  printLabels(items: Array<{ productId: string; copies: number }>): Promise<void>;
+  listPrinters(): Promise<string[]>;
+  testLabel(target: { printer: string; size: string }): Promise<void>;
   testHdm(target?: { host?: string; port?: number }): Promise<HdmTestResult>;
   spyStart(): Promise<{ running: boolean; port: number }>;
   spyStop(): Promise<void>;

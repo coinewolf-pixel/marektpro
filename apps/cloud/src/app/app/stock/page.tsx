@@ -6,17 +6,9 @@ import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { unitLabel } from "@/lib/units";
 import { Icon } from "@/components/Icon";
+import type { CabinetProduct as Product } from "@/components/ProductDrawer";
+import { ReceivePanel } from "@/components/ReceivePanel";
 import { BranchFilter, branchQuery, readStoredBranch, type BranchOption } from "@/components/BranchFilter";
-
-interface Product {
-  id: string;
-  sku: string;
-  nameHy: string;
-  nameRu: string;
-  stockQty: number;
-  minStockQty?: number;
-  unit: string;
-}
 
 export default function StockPage() {
   const { t, locale } = useLocale();
@@ -33,6 +25,8 @@ export default function StockPage() {
   const [message, setMessage] = useState("");
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"move" | "transfer" | "import">("move");
+  const [mode, setMode] = useState<"scan" | "list">("scan");
+  const [loaded, setLoaded] = useState(false);
   const canStock = hasPermission(role, "stock");
 
   useEffect(() => {
@@ -42,12 +36,13 @@ export default function StockPage() {
   async function load() {
     const me = (await fetch("/api/auth/me").then((r) => r.json())) as { user: { role: Role } };
     setRole(me.user.role);
-    if (!hasPermission(me.user.role, "stock")) return;
+    if (!hasPermission(me.user.role, "stock")) return setLoaded(true);
     const data = (await fetch(`/api/stock${branchQuery(branchId)}`).then((r) => r.json())) as {
       products: Product[];
       branches: BranchOption[];
     };
     setProducts(data.products);
+    setLoaded(true);
     setBranches(data.branches ?? []);
     setProductId((current) => (current && data.products.some((p) => p.id === current) ? current : (data.products[0]?.id ?? "")));
     if (data.branches?.[0] && !fromBranchId) setFromBranchId(data.branches[0].id);
@@ -62,11 +57,13 @@ export default function StockPage() {
 
   async function onMove(event: FormEvent) {
     event.preventDefault();
-    await fetch("/api/stock", {
+    setMessage("");
+    const res = await fetch("/api/stock", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ productId, type, qty, note, branchId: branchId === "all" ? undefined : branchId }),
-    });
+    }).catch(() => null);
+    setMessage(res?.ok ? t("stock.saved") : t("common.error"));
     await load();
   }
 
@@ -117,10 +114,11 @@ export default function StockPage() {
     await load();
   }
 
+  if (!loaded && !canStock) return <p className="muted">{t("common.loading")}</p>;
   if (!canStock) return <p className="error">{t("error.forbidden")}</p>;
 
   const label = (p: Product) => (locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy;
-  const shown = products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const shown = products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(q.trim().toLowerCase()));
   const productField = (
     <label className="field">
       {t("app.products")}
@@ -172,6 +170,17 @@ export default function StockPage() {
           <BranchFilter value={branchId} onChange={setBranchId} />
         </div>
       </div>
+      <div className="segmented stock-mode" role="tablist">
+        {(["scan", "list"] as const).map((id) => (
+          <button key={id} type="button" role="tab" aria-selected={mode === id} className={mode === id ? "active" : ""} onClick={() => setMode(id)}>
+            {id === "scan" ? t("receive.open") : t("stock.listTab")}
+          </button>
+        ))}
+      </div>
+      {mode === "scan" ? (
+        loaded ? <ReceivePanel role={role} products={products} branches={branches} branchId={branchId} onChanged={load} /> : null
+      ) : (
+      <>
       {message ? <p className="banner">{message}</p> : null}
       <div className="split">
         <section>
@@ -264,6 +273,8 @@ export default function StockPage() {
           )}
         </aside>
       </div>
+      </>
+      )}
     </div>
   );
 }
