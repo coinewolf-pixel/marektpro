@@ -9,6 +9,8 @@ export interface MailMessage {
   text: string;
   html?: string;
   replyTo?: string;
+  /** Номер письма, на которое это ответ: у получателя они лягут в одну переписку. */
+  inReplyTo?: string;
   attachments?: Array<{ filename: string; contentType: string; content: Uint8Array }>;
 }
 
@@ -66,6 +68,12 @@ async function transport(server: Pick<MailServer, "host" | "port" | "user" | "pa
   });
 }
 
+/** Ящик, подключённый в админке: его письма можно и читать. */
+export async function ownMailbox(): Promise<Pick<MailServer, "host" | "user" | "password"> | null> {
+  const server = await mailServer();
+  return server?.source === "admin" ? server : null;
+}
+
 /** Настроена ли отправка писем. В разработке письма печатаются в журнал. */
 export async function mailConfigured(): Promise<boolean> {
   return Boolean(process.env.RESEND_API_KEY || (await mailServer())) || process.env.NODE_ENV !== "production";
@@ -73,7 +81,7 @@ export async function mailConfigured(): Promise<boolean> {
 
 export async function sendMail(message: MailMessage): Promise<void> {
   const server = await mailServer();
-  const { to, subject, text, html, replyTo } = message;
+  const { to, subject, text, html, replyTo, inReplyTo } = message;
   const files = message.attachments?.map((file) => ({ ...file, content: Buffer.from(file.content) }));
   // ящик, указанный в админке, главнее старых настроек в файле сервера
   if (process.env.RESEND_API_KEY && server?.source !== "admin") {
@@ -86,7 +94,7 @@ export async function sendMail(message: MailMessage): Promise<void> {
     return;
   }
   if (server) {
-    await (await transport(server)).sendMail({ from: server.from, to, subject, text, ...(html ? { html } : {}), ...(replyTo ? { replyTo } : {}), ...(files ? { attachments: files } : {}) });
+    await (await transport(server)).sendMail({ from: server.from, to, subject, text, ...(html ? { html } : {}), ...(replyTo ? { replyTo } : {}), ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}), ...(files ? { attachments: files } : {}) });
     return;
   }
   if (process.env.NODE_ENV !== "production") {

@@ -3,6 +3,7 @@ import { ensureInvoice, setStoreStatus } from "./domain";
 import { idramConfig } from "./idram";
 import { sendInvoiceMail, type MailStage } from "./invoice-mail";
 import { LEGAL } from "./legal-config";
+import { announceLetters } from "./mail-inbox";
 import { mailConfigured } from "./mailer";
 import { readDb } from "./persistence";
 import { readSetting, writeSetting } from "./platform-settings";
@@ -162,4 +163,6 @@ export function startBillingSchedule(): void {
   };
   setTimeout(tick, 60_000).unref();
   setInterval(tick, HOUR).unref();
+  // пять минут: быстрее, чем человек начнёт звонить, и незаметно для почтового сервера
+  setInterval(() => void announceLetters().catch((error: Error) => console.error("letters check failed", error.message)), 5 * 60_000).unref();
 }

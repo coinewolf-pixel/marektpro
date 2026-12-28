@@ -244,6 +244,21 @@ a.stat:hover { border-color: var(--blue); }
 .page > section:not(.card, .promo) { display: flex; flex-direction: column; gap: 12px; }
 .table td a { color: var(--link); font-weight: 700; }
 .facts a { color: var(--link); }
+.inbox { display: grid; gap: 18px; align-items: start; }
+.inbox.reading { grid-template-columns: minmax(260px, 380px) minmax(0, 1fr); }
+.letters { display: block; padding: 6px; }
+.letters li + li { border-top: 1px solid var(--line); }
+.letters button { display: grid; gap: 4px; justify-items: start; width: 100%; padding: 12px; border: 0; border-radius: var(--radius-s); background: none; text-align: left; overflow-wrap: anywhere; }
+.letters button:hover, .letters button.active { background: var(--surface-2); }
+.letters button > :first-child { display: flex; justify-content: space-between; gap: 12px; width: 100%; }
+.letters b { font-weight: 500; }
+.letters .new b, .letters .new > :nth-child(2) { font-weight: 700; }
+.letters .new b::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--blue); }
+.letters time { flex: none; color: var(--muted); font-size: 13px; }
+.letter { display: grid; gap: 14px; }
+.letter-text { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 75ch; }
+.letter form { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+@media (max-width: 860px) { .inbox.reading { grid-template-columns: minmax(0, 1fr); } .inbox.reading .letters { display: none; } }
 .stmt { display: grid; gap: 8px; margin-top: 16px; }
 .stmt li { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
 .stmt li > :nth-child(2) { flex: 1 1 200px; }
