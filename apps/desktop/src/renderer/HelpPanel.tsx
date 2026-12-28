@@ -23,7 +23,7 @@ export function HelpPanel({ locale, onClose }: { locale: Locale; onClose: () => 
       <div className="card help" onClick={(e) => e.stopPropagation()}>
         <div className="page-head">
           <h2>{dt(locale, "help.title")}</h2>
-          <button className="icon-btn" aria-label={dt(locale, "pay.close")} onClick={onClose}><Icon name="close" size={18} /></button>
+          <button data-back className="icon-btn" aria-label={dt(locale, "pay.close")} onClick={onClose}><Icon name="close" size={18} /></button>
         </div>
         {!info ? <p className="muted">{dt(locale, "help.loading")}</p> : (
           <>

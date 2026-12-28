@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { generateInternalBarcode, suggestQuickTile, type Locale } from "@marketpro/shared";
+import { generateInternalBarcode, parsePrice, suggestQuickTile, type Locale } from "@marketpro/shared";
 import type { MasterCatalogHit, ProductRecord } from "../shared/types";
 import { AtgField } from "./AtgField";
+import { CameraButton, CameraScan } from "./Camera";
 import { dt } from "./i18n";
 import { useDeviceAction } from "./useDeviceAction";
 
@@ -67,6 +68,7 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
   onSaved: (product: ProductRecord) => Promise<void> | void;
 }) {
   const [form, setForm] = useState(initial);
+  const [camera, setCamera] = useState(false);
   const [catalogHits, setCatalogHits] = useState<MasterCatalogHit[]>([]);
   const [codeOk, setCodeOk] = useState(false);
   const [searchAllVerticals, setSearchAllVerticals] = useState(false);
@@ -93,6 +95,12 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
     });
     setCatalogHits([]);
   }
+
+  const setBarcodes = (barcodes: string) => {
+    const list = splitCodes(barcodes);
+    setForm({ ...form, barcodes, isQuickTile: form.id ? form.isQuickTile : suggestQuickTile(list) });
+    void lookupCatalog(list[0] ?? barcodes);
+  };
 
   // новый товар по отсканированному коду: если он есть в общем каталоге, название и ԱՏԳ подставятся сами
   useEffect(() => {
@@ -126,18 +134,26 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
       <div className="drawer" onClick={(e) => e.stopPropagation()}>
         <div className="page-head">
           <h2>{form.id ? dt(locale, "products.edit") : dt(locale, "products.new")}</h2>
-          <button className="icon-btn" aria-label={dt(locale, "products.cancel")} onClick={onClose}>×</button>
+          <button data-back className="icon-btn" aria-label={dt(locale, "products.cancel")} onClick={onClose}>×</button>
         </div>
         <div className="drawer-body">
           <div className="formgrid">
+            {camera && (
+              <div className="span2">
+                <CameraScan
+                  locale={locale}
+                  onClose={() => setCamera(false)}
+                  onScan={(code) => {
+                    setCamera(false);
+                    setBarcodes([...new Set([...splitCodes(form.barcodes), code])].join(", "));
+                  }}
+                />
+              </div>
+            )}
             <label className="span2">{dt(locale, "products.barcodes")}
               <span className="with-button">
-                <input value={form.barcodes} onChange={(e) => {
-                  const barcodes = e.target.value;
-                  const list = splitCodes(barcodes);
-                  setForm({ ...form, barcodes, isQuickTile: form.id ? form.isQuickTile : suggestQuickTile(list) });
-                  void lookupCatalog(list[0] ?? barcodes);
-                }} />
+                <input value={form.barcodes} onChange={(e) => setBarcodes(e.target.value)} />
+                <CameraButton locale={locale} active={camera} onClick={() => setCamera(!camera)} />
                 {!form.barcodes.trim() && !form.weightPlu.trim() && (
                   <button
                     type="button"
@@ -155,7 +171,7 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
             <AtgField locale={locale} value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} onValid={setCodeOk} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
             <label>{dt(locale, "products.price")}<input type="number" min={0} value={form.salePriceAmd || ""} onChange={(e) => setForm({ ...form, salePriceAmd: toInt(e.target.value) })} /></label>
             {canCost && (
-              <label>{dt(locale, "products.cost")}<input type="number" min={0} value={form.costPriceAmd ?? ""} onChange={(e) => setForm({ ...form, costPriceAmd: e.target.value === "" ? null : toInt(e.target.value) })} /></label>
+              <label>{dt(locale, "products.cost")}<input type="number" min={0} step="0.01" value={form.costPriceAmd ?? ""} onChange={(e) => setForm({ ...form, costPriceAmd: parsePrice(e.target.value) })} /></label>
             )}
             <label>{dt(locale, "products.unit")}<input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} /></label>
             <label title={dt(locale, "products.minStockHint")}>{dt(locale, "products.minStock")}<input type="number" min={0} step="any" value={form.minStockQty || ""} placeholder="0" onChange={(e) => setForm({ ...form, minStockQty: Math.max(0, Number(e.target.value) || 0) })} /></label>

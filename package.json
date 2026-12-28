@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "scripts": {
-    "typecheck": "tsc -p packages/hdm-protocol/tsconfig.json --noEmit && tsc -p packages/shared/tsconfig.json --noEmit && tsc -p packages/camera/tsconfig.json --noEmit && tsc -p apps/desktop/tsconfig.json --noEmit && tsc -p apps/cloud/tsconfig.json --noEmit",
+    "typecheck": "tsc -p packages/hdm-protocol/tsconfig.json --noEmit && tsc -p packages/shared/tsconfig.json --noEmit && tsc -p packages/camera/tsconfig.json --noEmit && tsc -p apps/desktop/tsconfig.json --noEmit && tsc -p apps/cloud/tsconfig.json --noEmit && tsc -p apps/mobile/tsconfig.json --noEmit",
     "build": "npm --workspace @marketpro/cloud run build",
     "test": "vitest run",
     "test:watch": "vitest",

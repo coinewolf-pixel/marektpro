@@ -30,7 +30,7 @@ export function LowStock({ locale, products, alerts, name }: { locale: Locale; p
           <div className="card" onClick={(e) => e.stopPropagation()}>
             <div className="page-head">
               <h2>{dt(locale, "low.title")}</h2>
-              <button className="icon-btn" aria-label={dt(locale, "pay.close")} onClick={() => setOpen(false)}><Icon name="close" size={18} /></button>
+              <button data-back className="icon-btn" aria-label={dt(locale, "pay.close")} onClick={() => setOpen(false)}><Icon name="close" size={18} /></button>
             </div>
             <div className="low-list">
               {rows.map(({ product, alert }) => (
