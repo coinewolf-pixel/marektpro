@@ -1,4 +1,4 @@
-import { hasPermission, isRole, type Role } from "@marketpro/shared";
+import { hasPermission, isRole, type Permission, type Role } from "@marketpro/shared";
 import type { DesktopSettings, UserRecord } from "./types.js";
 
 export type DesktopGate = "activate" | "pin" | "set-pin" | "pos";
@@ -37,11 +37,18 @@ export function canViewCost(role: Role | null | undefined): boolean {
   return Boolean(role && hasPermission(role, "cost_view"));
 }
 
-export function visiblePosTabs(role: Role | null | undefined): Array<"pos" | "receipts" | "shift" | "products" | "hardware"> {
+export type PosTab = "pos" | "receipts" | "shift" | "products" | "hardware";
+
+const TAB_PERMISSION: ReadonlyArray<[PosTab, Permission]> = [
+  ["pos", "pos"],
+  ["receipts", "pos_return"],
+  ["shift", "shift_admin"],
+  ["products", "stock"],
+  ["hardware", "shift_admin"],
+];
+
+/** Кассир видит только кассу, кладовщик только товары и приёмку, владелец и менеджер всё. */
+export function visiblePosTabs(role: Role | null | undefined): PosTab[] {
   if (!role) return [];
-  const tabs: Array<"pos" | "receipts" | "shift" | "products" | "hardware"> = [];
-  if (hasPermission(role, "pos")) tabs.push("pos", "receipts", "shift");
-  if (hasPermission(role, "pos") || hasPermission(role, "stock")) tabs.push("products");
-  if (hasPermission(role, "shift_admin")) tabs.push("hardware");
-  return tabs;
+  return TAB_PERMISSION.filter(([, permission]) => hasPermission(role, permission)).map(([tab]) => tab);
 }

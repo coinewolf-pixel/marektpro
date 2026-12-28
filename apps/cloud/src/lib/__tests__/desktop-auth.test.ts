@@ -35,7 +35,7 @@ describe("Cloud desktop auth endpoints", () => {
       pin: "2468",
       role: "cashier",
     });
-    await setStaffPin(registered.organizationId, registered.user.id, "1357");
+    await setStaffPin({ userId: registered.user.id, role: "owner", organizationId: registered.organizationId }, registered.user.id, "1357");
 
     const loginRes = await desktopLogin(
       new Request("http://localhost/api/desktop/login", {

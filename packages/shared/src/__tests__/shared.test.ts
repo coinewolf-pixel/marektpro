@@ -47,9 +47,9 @@ describe("EAN-13 Weight Barcode & Multi-Barcode Matching", () => {
 });
 
 describe("RBAC Permissions", () => {
-  it("restricts cashier to POS sales and returns (no stock, no cost_view, no shift_admin)", () => {
+  it("restricts cashier to the till only: no returns, stock, cost or shift totals", () => {
     expect(hasPermission("cashier", "pos")).toBe(true);
-    expect(hasPermission("cashier", "pos_return")).toBe(true);
+    expect(hasPermission("cashier", "pos_return")).toBe(false);
     expect(hasPermission("cashier", "stock")).toBe(false);
     expect(hasPermission("cashier", "cost_view")).toBe(false);
     expect(hasPermission("cashier", "shift_admin")).toBe(false);

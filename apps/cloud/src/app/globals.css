@@ -156,6 +156,19 @@ fieldset.field { border: 1px solid var(--line); border-radius: var(--radius-s); 
 .sidebar a:hover { background: var(--surface-2); color: var(--text); }
 .sidebar a.active { background: var(--blue); color: #fff; box-shadow: 0 8px 26px rgba(47, 123, 255, 0.35); }
 .sidebar-foot { margin-top: auto; }
+.app-shell.solo { grid-template-columns: minmax(0, 1fr); }
+.app-shell.solo .sidebar { display: none; }
+.top-foot a { display: flex; align-items: center; gap: 8px; padding: 8px; color: var(--muted); font-size: 14px; }
+.top-foot a:hover { color: var(--text); }
+.plain { min-width: 0; margin: 0; padding: 0; border: 0; }
+.role-select { min-height: 40px; margin-bottom: 4px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 10px; background: #0a1530; color: var(--text); font-weight: 700; }
+.pin-set { display: flex; align-items: center; gap: 8px; }
+.pin-set input { width: 104px; min-height: 40px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 10px; background: #0a1530; color: var(--text); }
+.pin-set .btn { min-height: 40px; white-space: nowrap; }
+.role-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 14px 0 18px; }
+.role-pick button { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #0a1530; text-align: left; }
+.role-pick button span { color: var(--muted); font-size: 13px; }
+.role-pick button.active { border-color: var(--blue); background: var(--blue-soft); }
 .app-frame { display: flex; flex-direction: column; min-width: 0; }
 .app-top { display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 26px; border-bottom: 1px solid var(--line-soft); }
 .app-user { margin-right: auto; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -426,7 +439,7 @@ a.stat:hover { border-color: var(--blue); }
 @media (max-width: 860px) {
   .only-mobile { display: flex !important; }
   .app-shell { display: block; padding-bottom: calc(68px + var(--safe-b)); }
-  .sidebar { display: none; }
+  .sidebar, .top-foot { display: none; }
   .app-top { padding: 0 14px; min-height: 58px; position: sticky; top: 0; z-index: 15; background: var(--bg); }
   .app-top .lang button { padding: 7px 9px; font-size: 13px; }
   .app-main { padding: 16px 14px 24px; }
@@ -473,6 +486,9 @@ a.stat:hover { border-color: var(--blue); }
   .table.stack tr { padding: 13px 16px; border-bottom: 1px solid var(--line-soft); }
   .table.stack tr:last-child { border-bottom: 0; }
   .table.stack td { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 4px 0; border: 0; text-align: right; white-space: normal; font-size: 15px; }
+  .table.stack td:has(.pin-set) { flex-wrap: wrap; }
+  .table.stack .pin-set { flex: 1 1 100%; }
+  .table.stack .pin-set input { flex: 1; min-width: 0; }
   .table.stack td::before { content: attr(data-label); color: var(--muted); font-size: 13px; font-weight: 400; text-align: left; flex: none; }
   .table.stack td:first-child { display: block; text-align: left; font-size: 16px; margin-bottom: 4px; }
   .table.stack td:first-child::before, .table.stack td.actions::before { display: none; }

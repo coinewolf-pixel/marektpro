@@ -214,6 +214,9 @@ export function PinScreen({
     pinRef.current?.focus();
   }, [mode]);
 
+  // после выхода из аккаунта кассу заново подключает только владелец: одно случайное нажатие не должно её отключить
+  const [unbinding, setUnbinding] = useState(false);
+
   const applyKey = (key: string) => {
     setError(null);
     if (key === "C") {
@@ -332,8 +335,13 @@ export function PinScreen({
         <button className="primary" type="button" onClick={() => void submit()}>
           {dt(locale, "user.login")}
         </button>
-        <button className="ghost" type="button" onClick={() => void onUnbind()}>
-          {dt(locale, "user.unbind")}
+        <button
+          className={unbinding ? "danger" : "ghost"}
+          type="button"
+          onBlur={() => setUnbinding(false)}
+          onClick={() => (unbinding ? void onUnbind() : setUnbinding(true))}
+        >
+          {dt(locale, unbinding ? "user.unbindSure" : "user.unbind")}
         </button>
       </div>
     </div>

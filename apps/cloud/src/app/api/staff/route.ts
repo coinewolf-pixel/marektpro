@@ -1,6 +1,6 @@
-import { addStaff, listStaff, setStaffPin } from "@/lib/domain";
+import { addStaff, listStaff, removeStaff, setStaffPin, setStaffRole } from "@/lib/domain";
 import { handleDomain, ok, readJson } from "@/lib/api";
-import { requireStaffManager } from "@/lib/rbac-http";
+import { jsonError, requireStaffManager } from "@/lib/rbac-http";
 import type { Role } from "@marketpro/shared";
 
 export async function GET(request: Request) {
@@ -23,6 +23,7 @@ export async function POST(request: Request) {
       branchId?: string;
       terminalId?: string;
     }>(request);
+    if (body.role === "manager" && session.role !== "owner") return jsonError("forbidden", 403);
     const user = await addStaff(session.organizationId, session.storeId, body);
     return ok({ user });
   } catch (error) {
@@ -34,15 +35,20 @@ export async function PATCH(request: Request) {
   const session = requireStaffManager(request);
   if (session instanceof Response) return session;
   try {
-    const body = await readJson<{ userId?: string; pin?: string }>(request);
-    if (!body.userId || !body.pin) {
-      return new Response(JSON.stringify({ error: "invalid_pin" }), {
-        status: 400,
-        headers: { "content-type": "application/json" },
-      });
-    }
-    const user = await setStaffPin(session.organizationId, body.userId, body.pin);
+    const body = await readJson<{ userId?: string; pin?: string; role?: Role }>(request);
+    if (!body.userId || (!body.pin && !body.role)) return jsonError("invalid_pin", 400);
+    const user = body.role ? await setStaffRole(session, body.userId, body.role) : await setStaffPin(session, body.userId, body.pin!);
     return ok({ user });
+  } catch (error) {
+    return handleDomain(error);
+  }
+}
+
+export async function DELETE(request: Request) {
+  const session = requireStaffManager(request);
+  if (session instanceof Response) return session;
+  try {
+    return ok(await removeStaff(session, new URL(request.url).searchParams.get("id") ?? ""));
   } catch (error) {
     return handleDomain(error);
   }

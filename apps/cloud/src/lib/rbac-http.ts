@@ -1,3 +1,4 @@
+import { currentStaffRole } from "./staff-access";
 import { STORE_SUSPENDED, isStoreSuspended } from "./store-status";
 import { hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { readSession, SESSION_COOKIE, type SessionPayload } from "./session";
@@ -28,7 +29,9 @@ export function requireSession(request: Request, options: { allowSuspended?: boo
   if (!options.allowSuspended && isStoreSuspended(session.storeId)) {
     return new Response(JSON.stringify(STORE_SUSPENDED), { status: 403, headers: { "content-type": "application/json" } });
   }
-  return session;
+  const role = currentStaffRole(session.userId);
+  if (role === null) return jsonError("unauthorized", 401);
+  return role && role !== session.role ? { ...session, role } : session;
 }
 
 export function requirePermission(

@@ -12,6 +12,7 @@ import { openDatabase, type MarketProDb } from "./db.js";
 import { assertFiscalLines, hdmConfigFromSettings } from "./checkout.js";
 import { SyncWorker } from "./sync-worker.js";
 import { BridgeWorker } from "./bridge-worker.js";
+import { hdmLinkState } from "../shared/hdm-status.js";
 import type { HardwareStatus, HdmDiscoverHit, HdmTestResult, LocalNetworkInfo } from "../shared/types.js";
 
 export { assertFiscalLines, hdmConfigFromSettings };
@@ -118,12 +119,16 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
 
   const hardwareStatus = async (): Promise<HardwareStatus> => {
     const settings = db.getSettings();
-    let hdm: HardwareStatus["hdm"] = "offline";
-    if (isHdmEndpointConfigured(settings.hdmHost, settings.hdmPort)) {
-      // индикатор статуса НЕ обращается к аппарату: только состояние общей сессии и последняя успешная операция
-      const client = sharedClient();
-      hdm = client.isSessionActive() || Date.now() - client.lastOkAt < 10 * 60_000 ? "ready" : "offline";
-    }
+    const configured = isHdmEndpointConfigured(settings.hdmHost, settings.hdmPort);
+    // индикатор статуса НЕ обращается к аппарату: только состояние общей сессии и итог последней операции
+    const client = configured ? sharedClient() : null;
+    const hdm = hdmLinkState({
+      configured,
+      sessionActive: client?.isSessionActive() ?? false,
+      lastOkAt: client?.lastOkAt ?? 0,
+      lastFailAt: client?.lastFailAt ?? 0,
+      now: Date.now(),
+    });
     return {
       scanner: "ready",
       scales: settings.scalesSimulation || scales.isSimulation() ? "simulation" : "ready",
