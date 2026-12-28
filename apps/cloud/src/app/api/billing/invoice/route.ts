@@ -1,5 +1,6 @@
 import { formatAmdAmount } from "@marketpro/shared";
 import { listTariffPlans } from "@/lib/admin";
+import { termLabel } from "@/lib/billing";
 import { companyAddress, companyBank, companyName } from "@/lib/contacts";
 import { getStore, listInvoices } from "@/lib/domain";
 import { formatDate } from "@/lib/format";
@@ -23,6 +24,7 @@ export async function GET(request: Request) {
   const contacts = await siteContacts();
   const plan = (await listTariffPlans()).find((p) => p.code === invoice.planId);
   const planName = plan ? (lang === "hy" ? plan.nameHy : plan.nameRu) : invoice.planId;
+  const details = [termLabel(invoice.months, (key) => ct(lang, key)), invoice.extraTills ? `${ct(lang, "billing.extraTills")}: ${invoice.extraTills}` : ""].filter(Boolean).join(", ");
   const total = `${formatAmdAmount(invoice.amountAmd)} ${t("common.amd")}`;
   const row = (label: string, value: string) => `<tr><th>${label}</th><td>${escape(value)}</td></tr>`;
   const html = `<!DOCTYPE html>
@@ -56,9 +58,9 @@ button { margin-top: 26px; padding: 11px 22px; font: inherit; font-weight: 600; 
 <h2>${t("invoice.payer")}</h2>
 <table class="facts">${row(t("invoice.store"), `${store?.name ?? ""} (${store?.publicId ?? ""})`)}</table>
 <table class="lines"><thead><tr><th>${t("invoice.service")}</th><th class="num">${t("hero.total")}</th></tr></thead><tbody>
-<tr><td>MarketPro «${escape(planName)}», 30 ${t("invoice.days")}</td><td class="num">${total}</td></tr>
+<tr><td>MarketPro «${escape(planName)}»<br>${escape(details)}</td><td class="num">${total}</td></tr>
 <tr class="total"><td>${t("invoice.toPay")}</td><td class="num">${total}</td></tr></tbody></table>
-${invoice.status === "pending" ? `<p class="note">${t("billing.invoiceHint")}</p>` : ""}
+${invoice.status === "pending" ? `<p class="note">${t("billing.invoiceHint")}${invoice.validUntil ? ` ${t("billing.payUntil")} ${escape(formatDate(invoice.validUntil))}.` : ""}</p>` : ""}
 <button type="button" onclick="print()">${t("invoice.print")}</button>
 </body></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store" } });

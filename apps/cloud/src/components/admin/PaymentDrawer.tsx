@@ -7,16 +7,18 @@ import { useLocale } from "@/components/LocaleProvider";
 import type { AdminStore } from "@/lib/admin";
 import { formatDate } from "@/lib/format";
 import type { CloudI18nKey } from "@/lib/i18n";
+import { periodDays, quote, type YearOffer } from "@/lib/offer";
 import type { AdminPlan, useAdminApi } from "./useAdminData";
 
 const METHODS = ["cash", "bank", "card", "idram", "free"] as const;
 const MONTHS = [1, 3, 6, 12];
-const PERIOD_MS = 30 * 86_400_000;
+const DAY_MS = 86_400_000;
 
 /** Деньги пришли мимо сайта (наличные, перевод) или продлеваем бесплатно: запись остаётся в платежах. */
-export function PaymentDrawer({ store, plans, api, onClose, onSaved }: {
+export function PaymentDrawer({ store, plans, offer, api, onClose, onSaved }: {
   store: AdminStore;
   plans: AdminPlan[];
+  offer: YearOffer;
   api: ReturnType<typeof useAdminApi>;
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -24,13 +26,16 @@ export function PaymentDrawer({ store, plans, api, onClose, onSaved }: {
   const { t, locale } = useLocale();
   const [planId, setPlanId] = useState(store.subscription.planId);
   const [months, setMonths] = useState(1);
+  const [extraTills, setExtraTills] = useState(store.subscription.extraTills);
   const [method, setMethod] = useState<(typeof METHODS)[number]>("cash");
   const [custom, setCustom] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const plan = plans.find((p) => p.code === planId);
-  const amount = method === "free" ? 0 : (custom ?? (plan?.priceAmd ?? 0) * months);
-  const until = new Date(Math.max(Date.now(), Date.parse(store.subscription.endsAt)) + months * PERIOD_MS).toISOString();
+  const extra = plan?.extraTillAmd || planId === store.subscription.planId ? extraTills : 0;
+  // та же формула, что в счёте: за год сумма сразу со скидкой
+  const amount = method === "free" ? 0 : (custom ?? (plan ? quote(plan, months, extra, offer).amountAmd : 0));
+  const until = new Date(Math.max(Date.now(), Date.parse(store.subscription.endsAt)) + periodDays(months) * DAY_MS).toISOString();
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -38,7 +43,7 @@ export function PaymentDrawer({ store, plans, api, onClose, onSaved }: {
     setBusy(true);
     setError("");
     try {
-      await api("/api/admin/payments", { action: "record", storeId: store.id, planId, months, amountAmd: amount, method });
+      await api("/api/admin/payments", { action: "record", storeId: store.id, planId, months, extraTills: extra, amountAmd: amount, method });
       await onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -94,6 +99,22 @@ export function PaymentDrawer({ store, plans, api, onClose, onSaved }: {
               ))}
             </div>
           </div>
+          {plan?.extraTillAmd ? (
+            <label className="field">
+              {t("admin.extraTills")}
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={1000}
+                value={extraTills}
+                onChange={(e: any) => {
+                  setExtraTills(Math.max(0, Math.round(Number(e.target.value) || 0)));
+                  setCustom(null);
+                }}
+              />
+            </label>
+          ) : null}
           <label className="field">
             {t("admin.method")}
             <select value={method} onChange={(e: any) => setMethod(e.target.value)}>

@@ -41,9 +41,9 @@ describe("License seats: 1 active PC per paid seat", () => {
   it("exposes plan seat limits from the central pricing config", () => {
     expect(LEGAL.plans.start.tills).toBe(1);
     expect(LEGAL.plans.pro.tills).toBe(3);
-    expect(LEGAL.plans.network.tills).toBe(10);
+    expect(LEGAL.plans.network.tills).toBe(3);
     expect(LEGAL.plans.start.branches).toBe(1);
-    expect(LEGAL.plans.network.branches).toBe(5);
+    expect(LEGAL.plans.network.branches).toBe(3);
   });
 
   it("binds the first PC, blocks a second PC on Start, and allows replace after unlink", async () => {

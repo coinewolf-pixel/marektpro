@@ -91,7 +91,7 @@ describe("automatic invoices", () => {
     expect(await runBillingCycle()).toEqual({ invoiced: 1, mailed: 1, suspended: 0 });
     expect(await runBillingCycle()).toEqual({ invoiced: 0, mailed: 0, suspended: 0 });
     const [invoice] = await listInvoices(soon.organizationId);
-    expect(invoice).toMatchObject({ amountAmd: 3000, status: "pending", method: "bank" });
+    expect(invoice).toMatchObject({ amountAmd: 4900, status: "pending", method: "bank" });
     expect(await listInvoices(later.organizationId)).toHaveLength(0);
     expect(mails[0]!.to).toMatch(/^b\d+@shop\.am$/);
     expect(mails[0]!.text).toContain(invoice!.billNo);
@@ -162,7 +162,7 @@ describe("automatic invoices", () => {
   });
 
   it("writes the letter in both languages without empty places", () => {
-    const invoice = { billNo: "MP1", amountAmd: 3000 } as never;
+    const invoice = { billNo: "MP1", amountAmd: 4900, months: 1, extraTills: 0 } as never;
     for (const stage of ["invoice", "last", "grace", "closed"] as const) {
       const { text, subject } = renderInvoiceMail(stage, { invoice, storeName: "Shop", planHy: "Սկիզբ", planRu: "Старт", end: Date.UTC(2027, 0, 10), contacts: DEFAULT_CONTACTS, idram: false });
       expect(subject).toContain("MP1");
@@ -233,10 +233,10 @@ describe("Idram keys from the admin panel", () => {
     await setStoreStatus(storeId, "suspended");
     const invoice = await createInvoice(organizationId, "start", "idram");
     const post = (fields: Record<string, string>) => idramCallback(new Request("https://shop.test/api/billing/idram/callback", { method: "POST", body: new URLSearchParams(fields) })).then((r) => r.text());
-    const base = { EDP_BILL_NO: invoice.billNo, EDP_REC_ACCOUNT: "110000123", EDP_AMOUNT: "3000.00" };
+    const base = { EDP_BILL_NO: invoice.billNo, EDP_REC_ACCOUNT: "110000123", EDP_AMOUNT: "4900.00" };
     expect(await post({ ...base, EDP_PRECHECK: "YES" })).toBe("OK");
     const signed = { ...base, EDP_PAYER_ACCOUNT: "200000001", EDP_TRANS_ID: "77", EDP_TRANS_DATE: "28/12/2026" };
-    const sum = (secretKey: string) => buildIdramChecksum({ recAccount: "110000123", amount: "3000.00", secretKey, billNo: invoice.billNo, payerAccount: "200000001", transId: "77", transDate: "28/12/2026" });
+    const sum = (secretKey: string) => buildIdramChecksum({ recAccount: "110000123", amount: "4900.00", secretKey, billNo: invoice.billNo, payerAccount: "200000001", transId: "77", transDate: "28/12/2026" });
     expect(await post({ ...signed, EDP_CHECKSUM: sum("чужой ключ") })).toBe("NO");
     expect((await getStore(storeId))!.status).toBe("suspended");
     expect(await post({ ...signed, EDP_CHECKSUM: sum(SECRET) })).toBe("OK");
@@ -271,7 +271,7 @@ describe("invoice for the accountant", () => {
     const html = await res.text();
     expect(res.status).toBe(200);
     expect(html).toContain(invoice.billNo);
-    expect(html).toContain("3 000");
+    expect(html).toContain("4 900");
     expect(html).not.toContain("<script>x");
     expect((await open(b)).status).toBe(404);
     expect((await invoicePage(new Request("https://shop.test/api/billing/invoice?no=1"))).status).toBe(401);

@@ -241,7 +241,7 @@ fieldset.field { border: 1px solid var(--line); border-radius: var(--radius-s); 
 .back { color: var(--muted); }
 a.stat { color: inherit; }
 a.stat:hover { border-color: var(--blue); }
-.page > section:not(.card) { display: flex; flex-direction: column; gap: 12px; }
+.page > section:not(.card, .promo) { display: flex; flex-direction: column; gap: 12px; }
 .table td a { color: var(--link); font-weight: 700; }
 .facts a { color: var(--link); }
 .card > .facts + .btn, .card > .limits { margin-top: 16px; }
@@ -442,6 +442,56 @@ a.stat:hover { border-color: var(--blue); }
 .price.current { border-color: var(--blue); }
 .price small { font-size: 15px; font-weight: 400; color: var(--muted); }
 .price p { color: var(--muted); flex: 1; }
+.plans { display: flex; flex-direction: column; gap: 16px; }
+.section .plans { margin-top: 22px; }
+.plan-term { width: min(440px, 100%); margin: 0; border: 1px solid var(--line-soft); }
+.plan-term button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; font-size: 15px; }
+.plan-term button.active { background: var(--blue); color: var(--blue-ink); }
+.plan-term button.active .tag { background: rgba(255, 255, 255, 0.2); color: inherit; }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+.price > div:first-child { min-height: 3em; font-weight: 600; text-wrap: balance; }
+.price strong { line-height: 1.15; }
+.price-was { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.price-was s { color: var(--muted); }
+.price-facts { display: grid; gap: 6px; margin: 4px 0; color: var(--muted); }
+.price-facts li { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.price-facts .icon { color: var(--ok-text); }
+.extra-till { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 14px; line-height: 1.35; }
+.extra-till small { display: block; font-size: 13px; white-space: nowrap; }
+.extra-till .stepper { display: flex; flex: none; }
+.extra-till .stepper button { width: 38px; height: 38px; }
+.extra-till output { min-width: 26px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
+.price-actions { display: grid; gap: 10px; margin-top: auto; padding-top: 6px; }
+
+/* Акция: одна яркая полоса на странице, остальное спокойное */
+.promo {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px 34px; padding: 26px 32px; border-radius: 24px;
+  background: #1b57d6; color: #ffffff; box-shadow: var(--glow);
+}
+.wrap > .promo { margin: 4px 0 28px; }
+.promo-percent { font-size: clamp(56px, 8vw, 92px); font-weight: 800; line-height: 1; letter-spacing: -0.05em; font-variant-numeric: tabular-nums; }
+.promo h2 { font-size: clamp(22px, 2.6vw, 30px); letter-spacing: -0.02em; }
+.promo-text { display: grid; gap: 6px; }
+.promo-until { font-weight: 700; font-size: 17px; }
+.promo-note { font-size: 14px; }
+.promo-side { display: grid; gap: 14px; justify-items: stretch; }
+.promo-btn { background: #ffffff; color: #0f3f9e; }
+.promo-btn:hover { background: #e6efff; }
+.countdown { display: grid; grid-template-columns: repeat(4, 62px); gap: 8px; }
+.countdown div { display: grid; justify-items: center; gap: 1px; padding: 9px 4px 8px; border-radius: 13px; background: rgba(6, 22, 60, 0.32); }
+.countdown b { font-size: 25px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.countdown span { font-size: 12px; }
+.promo-line { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; padding: 6px 6px 6px 15px; }
+.promo-line a { flex: 1; display: flex; align-items: center; gap: 12px; color: inherit; font-weight: 400; text-decoration: none; }
+.promo-line a:hover b { text-decoration: underline; }
+.offer-fields { margin-top: 10px; }
+
+.section h3.law-when { margin: 34px 0 14px; font-size: 21px; }
+.law-dates { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: 1.7fr 1fr 1fr 1fr; gap: 16px; }
+.law-dates li { display: grid; align-content: start; gap: 6px; padding-top: 14px; border-top: 3px solid var(--blue); }
+.law-dates b { font-size: 19px; }
+.law-dates span { color: var(--muted); line-height: 1.5; }
+.source { color: var(--link); text-decoration: underline; }
 .faq summary { cursor: pointer; font-weight: 700; }
 .faq p { margin-top: 10px; color: var(--muted); }
 .site-footer { border-top: 1px solid var(--line-soft); padding: 36px 0 100px; color: var(--muted); line-height: 1.8; }
@@ -580,6 +630,12 @@ a.stat:hover { border-color: var(--blue); }
   .till-dock .btn-pay { flex: 1; min-height: 52px; font-size: 17px; }
 
   .hero { grid-template-columns: 1fr; gap: 30px; padding: 40px 0 30px; }
+  .promo { grid-template-columns: minmax(0, 1fr); padding: 22px 20px; gap: 14px; border-radius: 20px; }
+  .promo-percent { font-size: 64px; }
+  .countdown { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .law-dates { grid-template-columns: minmax(0, 1fr); }
+  .facts { grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr); gap: 10px 16px; }
+  .price > div:first-child { min-height: 0; }
   .trust { grid-template-columns: 1fr 1fr; }
   .site-header .bar { flex-wrap: wrap; min-height: auto; padding: 11px 0; }
   .nav a[href^="/#"] { display: none; }

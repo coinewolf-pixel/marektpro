@@ -18,6 +18,7 @@ export async function POST(request: Request) {
       planId?: string;
       months?: number;
       amountAmd?: number;
+      extraTills?: number;
       method?: string;
     }>(request);
     if (body.action === "confirm") await markInvoicePaid(body.billNo ?? "", null);
@@ -28,6 +29,7 @@ export async function POST(request: Request) {
         planId: body.planId ?? "",
         months: Number(body.months),
         amountAmd: Number(body.amountAmd),
+        ...(body.extraTills === undefined ? {} : { extraTills: Number(body.extraTills) }),
         method: body.method ?? "",
       });
     } else return jsonError("unknown_action", 400);

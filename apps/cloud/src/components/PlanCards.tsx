@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { formatAmdAmount } from "@marketpro/shared";
+import { DEFAULT_OFFER, perDayAmd, promoActive, quote, type YearOffer } from "@/lib/offer";
+import { Icon } from "./Icon";
 import { useLocale } from "./LocaleProvider";
+import { SupportButton } from "./SupportButton";
 
 export interface PublicPlan {
   code: string;
@@ -11,41 +14,110 @@ export interface PublicPlan {
   priceAmd: number;
   maxBranches: number;
   maxTerminals: number;
+  extraTillAmd: number;
 }
 
-/** Тарифы как они есть в базе: цена и лимиты на сайте совпадают со счётом. */
-export function PlanCards({ plans: given, current, action }: {
-  plans?: PublicPlan[];
+/** Что выбрано на карточке: срок и кассы сверх тарифа. */
+export interface PlanChoice {
+  months: number;
+  extraTills: number;
+}
+
+const MAX_EXTRA = 20;
+
+/** Тарифы как они есть в базе. Цену считает та же формула, что и счёт, поэтому суммы всегда совпадают. */
+export function PlanCards({ plans, offer = DEFAULT_OFFER, current, currentExtra = 0, action }: {
+  plans: PublicPlan[];
+  offer?: YearOffer;
   current?: string;
-  action: (plan: PublicPlan) => ReactNode;
+  currentExtra?: number;
+  action: (plan: PublicPlan, choice: PlanChoice) => ReactNode;
 }) {
   const { t, locale } = useLocale();
-  const [loaded, setLoaded] = useState<PublicPlan[]>([]);
-  const plans = given ?? loaded;
-
-  useEffect(() => {
-    if (given) return;
-    void fetch("/api/plans")
-      .then((r) => r.json())
-      .then((data: { plans?: PublicPlan[] }) => setLoaded(data.plans ?? []))
-      .catch(() => undefined);
-  }, [given]);
+  const sale = promoActive(offer);
+  const [months, setMonths] = useState<1 | 12>(sale ? 12 : 1);
+  const [extras, setExtras] = useState<Record<string, number>>(current ? { [current]: currentExtra } : {});
+  const amd = t("common.amd");
+  const largest = Math.max(1, ...plans.map((p) => p.maxBranches));
 
   return (
-    <div className="grid-3">
-      {plans.map((plan) => (
-        <article className={plan.code === current ? "price current" : "price"} key={plan.code}>
-          <div>{locale === "hy" ? plan.nameHy : plan.nameRu}</div>
-          <strong>
-            {formatAmdAmount(plan.priceAmd)} {t("common.amd")}
-            <small> / {t("billing.month")}</small>
-          </strong>
-          <p>
-            {t("billing.upToTills")}: {plan.maxTerminals} · {t("billing.upToBranches")}: {plan.maxBranches}
-          </p>
-          {action(plan)}
+    <div className="plans">
+      <div className="segmented plan-term" role="group" aria-label={t("billing.term")}>
+        <button type="button" className={months === 1 ? "active" : ""} aria-pressed={months === 1} onClick={() => setMonths(1)}>
+          {t("billing.byMonth")}
+        </button>
+        <button type="button" className={months === 12 ? "active" : ""} aria-pressed={months === 12} onClick={() => setMonths(12)}>
+          {t("billing.byYear")} {sale ? <span className="tag ok">−{offer.promo.percent}%</span> : null}
+        </button>
+      </div>
+      {months === 12 && !sale && offer.yearMonths < 12 ? <p className="muted">{t("billing.yearFor").replace("{n}", String(offer.yearMonths))}</p> : null}
+      <div className="plan-grid">
+        {plans.map((plan) => {
+          const extraTills = plan.extraTillAmd > 0 ? (extras[plan.code] ?? 0) : 0;
+          const price = quote(plan, months, extraTills, offer);
+          const setExtra = (n: number) => setExtras({ ...extras, [plan.code]: Math.min(MAX_EXTRA, Math.max(0, n)) });
+          return (
+            <article className={plan.code === current ? "price current" : "price"} key={plan.code}>
+              <div>{locale === "hy" ? plan.nameHy : plan.nameRu}</div>
+              <strong>
+                {formatAmdAmount(price.amountAmd)} {amd}
+                <small> / {t(months === 12 ? "billing.year" : "billing.month")}</small>
+              </strong>
+              {months === 12 && price.savedAmd > 0 ? (
+                <div className="price-was">
+                  <s>
+                    {formatAmdAmount(price.fullAmd)} {amd}
+                  </s>
+                  <span className="tag ok">
+                    {t("billing.saved")} {formatAmdAmount(price.savedAmd)} {amd}
+                  </span>
+                </div>
+              ) : null}
+              <ul className="price-facts">
+                <li>
+                  <Icon name="check" size={18} /> {t("billing.tillsTotal")}: {plan.maxTerminals + extraTills}
+                </li>
+                <li>
+                  <Icon name="check" size={18} /> {t("billing.branchesTotal")}: {plan.maxBranches}
+                </li>
+                {months === 12 ? (
+                  <li>
+                    <Icon name="check" size={18} /> {formatAmdAmount(perDayAmd(price.amountAmd, 12))} {amd} {t("billing.perDay")}
+                  </li>
+                ) : null}
+              </ul>
+              {plan.extraTillAmd > 0 ? (
+                <div className="extra-till">
+                  <span>
+                    {t("billing.extraTill")}
+                    <small>
+                      +{formatAmdAmount(plan.extraTillAmd)} {amd} / {t("billing.month")}
+                    </small>
+                  </span>
+                  <span className="stepper">
+                    <button type="button" aria-label={t("billing.fewer")} disabled={extraTills === 0} onClick={() => setExtra(extraTills - 1)}>
+                      <Icon name="minus" size={18} />
+                    </button>
+                    <output>{extraTills}</output>
+                    <button type="button" aria-label={t("billing.more")} disabled={extraTills >= MAX_EXTRA} onClick={() => setExtra(extraTills + 1)}>
+                      <Icon name="plus" size={18} />
+                    </button>
+                  </span>
+                </div>
+              ) : null}
+              <div className="price-actions">{action(plan, { months, extraTills })}</div>
+            </article>
+          );
+        })}
+        <article className="price">
+          <div>{t("plan.own")}</div>
+          <strong>{t("plan.ownPrice")}</strong>
+          <p>{t("plan.ownText").replace("{n}", String(largest))}</p>
+          <div className="price-actions">
+            <SupportButton className="btn btn-ghost" label={t("plan.write")} />
+          </div>
         </article>
-      ))}
+      </div>
     </div>
   );
 }
