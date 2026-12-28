@@ -333,3 +333,11 @@ button.stat-card.active { outline: 2px solid var(--blue); }
 .delivery > button { display: flex; align-items: center; gap: 16px; width: 100%; padding: 12px 16px; border-color: transparent; background: transparent; text-align: left; font-weight: 400; }
 .delivery ul { margin: 0; padding: 4px 16px 12px; list-style: none; }
 .delivery li { display: flex; gap: 14px; padding: 7px 0; border-top: 1px solid var(--line-soft); font-variant-numeric: tabular-nums; }
+.help { display: grid; gap: 14px; }
+.help h3 { margin-top: 6px; font-size: 16px; }
+.help dl { display: grid; gap: 8px; margin: 0; }
+.help dl div { display: flex; justify-content: space-between; gap: 16px; }
+.help dt { color: var(--muted); }
+.help dd { margin: 0; font-weight: 700; user-select: text; }
+.help-tool { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: 12px; }
+.help-tool strong { font-size: 20px; font-variant-numeric: tabular-nums; user-select: text; }

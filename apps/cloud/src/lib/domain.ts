@@ -1166,6 +1166,11 @@ function staffFor(db: DatabaseShape, actor: StaffActor, userId: string): User {
   return user;
 }
 
+/** Новый пароль сотруднику даёт тот же, кто может менять его PIN. */
+export async function assertStaffManaged(actor: StaffActor, userId: string): Promise<void> {
+  staffFor(await readDb({ organization: actor.organizationId }), actor, userId);
+}
+
 export async function setStaffPin(actor: StaffActor, userId: string, pin: string) {
   if (!isValidCashierPin(pin)) throw new DomainError("invalid_pin");
   return mutateDb({ organization: actor.organizationId }, (db) => {

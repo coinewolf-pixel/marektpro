@@ -715,3 +715,9 @@ a.stat:hover { border-color: var(--blue); }
 .problem p { margin: 0; }
 .problem summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .problem pre { margin: 8px 0 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.password-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; text-align: left; }
+.password-link input { flex: 1 1 180px; min-width: 0; min-height: 40px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--well); color: var(--text); font-size: 14px; }
+.password-link p { flex-basis: 100%; margin: 0; }
+.forgot-help { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.forgot-help p { margin: 0; }

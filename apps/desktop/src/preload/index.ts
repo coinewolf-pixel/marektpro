@@ -24,6 +24,9 @@ const bridge: MarketProBridge = {
     ipcRenderer.on("update:state", handler);
     return () => ipcRenderer.removeListener("update:state", handler);
   },
+  getHelp: () => ipcRenderer.invoke("help:get"),
+  openRemoteTool: (id) => ipcRenderer.invoke("help:tool", id),
+  openHelpLink: (link) => ipcRenderer.invoke("help:link", link),
   openCloudPage: (page, cloudUrl) => ipcRenderer.invoke("app:openCloudPage", page, cloudUrl),
   listProducts: () => ipcRenderer.invoke("products:list"),
   searchProducts: (query) => ipcRenderer.invoke("products:search", query),
