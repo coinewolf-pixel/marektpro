@@ -61,14 +61,14 @@ enum OtpPurpose {
 }
 
 model Organization {
-  id           String         @id @default(uuid())
+  id           String           @id @default(uuid())
   name         String
-  tin          String         @unique
+  tin          String           @unique
   phone        String?
   email        String?
   address      String?
-  taxRegime    String         @default("turnover")
-  createdAt    DateTime       @default(now())
+  taxRegime    String           @default("turnover")
+  createdAt    DateTime         @default(now())
   stores       Store[]
   users        User[]
   subscription Subscription?
@@ -76,20 +76,20 @@ model Organization {
 }
 
 model Store {
-  id             String       @id @default(uuid())
-  code           String       @unique
-  publicId       String       @unique
+  id             String          @id @default(uuid())
+  code           String          @unique
+  publicId       String          @unique
   organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   name           String
   address        String?
-  taxRegime      String       @default("turnover")
-  defaultDep     Int          @default(1)
-  industries     String[]     @default(["grocery"])
-  allIndustries  Boolean      @default(false)
-  status         StoreStatus  @default(active)
-  syncToken      String       @unique
-  createdAt      DateTime     @default(now())
+  taxRegime      String          @default("turnover")
+  defaultDep     Int             @default(1)
+  industries     String[]        @default(["grocery"])
+  allIndustries  Boolean         @default(false)
+  status         StoreStatus     @default(active)
+  syncToken      String          @unique
+  createdAt      DateTime        @default(now())
   branches       Branch[]
   terminals      Terminal[]
   products       Product[]
@@ -99,26 +99,30 @@ model Store {
   cashOps        CashOp[]
   queues         HeldQueue[]
   stockMoves     StockMovement[]
+
+  @@index([organizationId])
 }
 
 model Branch {
-  id        String   @id @default(uuid())
-  code      String   @unique
-  publicId  String   @unique
-  storeId   String
-  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  name      String
-  address   String
-  phone     String?
-  hdmHost   String?
-  hdmPort   Int?
-  hdmCrn    String?
-  hdmUseExtPOS Boolean @default(false)
-  useExtPOS Boolean  @default(false)
-  isDefault Boolean  @default(false)
-  createdAt DateTime @default(now())
-  terminals Terminal[]
-  stock     BranchStock[]
+  id           String        @id @default(uuid())
+  code         String        @unique
+  publicId     String        @unique
+  storeId      String
+  store        Store         @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name         String
+  address      String
+  phone        String?
+  hdmHost      String?
+  hdmPort      Int?
+  hdmCrn       String?
+  hdmUseExtPOS Boolean       @default(false)
+  useExtPOS    Boolean       @default(false)
+  isDefault    Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  terminals    Terminal[]
+  stock        BranchStock[]
+
+  @@index([storeId])
 }
 
 model Terminal {
@@ -166,6 +170,8 @@ model User {
   googleId       String?      @unique
   emailVerified  Boolean      @default(false)
   createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
 }
 
 model EmailOtp {
@@ -202,6 +208,7 @@ model Product {
   branchStock  BranchStock[]
 
   @@unique([storeId, sku])
+  @@index([storeId, updatedAt])
 }
 
 model BranchStock {
@@ -216,6 +223,7 @@ model BranchStock {
   salePriceAmd  Int?
 
   @@id([branchId, productId])
+  @@index([productId])
 }
 
 model ProductBarcode {
@@ -226,6 +234,7 @@ model ProductBarcode {
   product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   @@unique([storeId, barcode])
+  @@index([productId])
 }
 
 model Shift {
@@ -245,6 +254,7 @@ model Shift {
   cashOps         CashOp[]
 
   @@index([storeId, terminalId, closedAt])
+  @@index([storeId, openedAt])
 }
 
 model Receipt {
@@ -271,6 +281,8 @@ model Receipt {
 
   @@unique([storeId, idempotencyKey])
   @@index([storeId, terminalId, createdAt])
+  @@index([storeId, createdAt])
+  @@index([shiftId])
 }
 
 model ReceiptItem {
@@ -287,6 +299,8 @@ model ReceiptItem {
   unitPriceAmd Int
   discountAmd  Int     @default(0)
   lineTotalAmd Int
+
+  @@index([receiptId])
 }
 
 model CashOp {
@@ -302,6 +316,8 @@ model CashOp {
   amountAmd      Int
   description    String?
   createdAt      DateTime @default(now())
+
+  @@index([shiftId])
 }
 
 model HeldQueue {
@@ -332,6 +348,7 @@ model StockMovement {
   counterpartBranchId String?
   createdAt           DateTime      @default(now())
 
+  @@index([storeId, createdAt])
   @@map("StockMove")
 }
 
@@ -348,6 +365,7 @@ model SyncEvent {
   receivedAt     DateTime @default(now())
 
   @@unique([storeId, terminalId, idempotencyKey])
+  @@index([storeId, terminalId, receivedAt])
 }
 
 model Subscription {
@@ -380,6 +398,7 @@ model BillingPayment {
   createdAt      DateTime      @default(now())
   paidAt         DateTime?
 
+  @@index([organizationId])
   @@map("Invoice")
 }
 

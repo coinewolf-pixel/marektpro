@@ -30,6 +30,7 @@ export async function writeSetting(key: string, value: object | null): Promise<v
   else settings.set(key, value);
 }
 
-export function resetPlatformSettingsForTests(): void {
+export async function resetPlatformSettingsForTests(): Promise<void> {
+  if (prismaEnabled()) await getPrismaClient().platformSetting.deleteMany();
   cache = null;
 }

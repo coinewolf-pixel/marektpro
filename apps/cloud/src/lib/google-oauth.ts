@@ -52,10 +52,11 @@ export async function exchangeGoogleCode(code: string): Promise<{ googleId: stri
 }
 
 export async function loginOrAttachGoogle(profile: { googleId: string; email: string; name: string }) {
-  const db = await readDb();
+  const who = { googleId: profile.googleId, email: profile.email };
+  const db = await readDb({ who });
   const existing = db.users.find((u) => u.googleId === profile.googleId || u.email === profile.email);
   if (existing) {
-    await mutateDb((store) => {
+    await mutateDb({ who }, (store) => {
       const user = store.users.find((u) => u.id === existing.id);
       if (user) {
         user.googleId = profile.googleId;
@@ -63,16 +64,17 @@ export async function loginOrAttachGoogle(profile: { googleId: string; email: st
         user.emailVerified = true;
       }
     });
-    const refreshed = (await readDb()).users.find((u) => u.id === existing.id)!;
+    const refreshed = (await readDb({ who: { userId: existing.id } })).users.find((u) => u.id === existing.id)!;
     const { passwordHash: _, pinHash: __, ...pub } = refreshed;
     return pub;
   }
   return { pending: true as const, ...profile };
 }
 
-export async function findUserByEmail(email: string) {
-  const db = await readDb();
-  const user = db.users.find((u) => u.email === email.trim().toLowerCase());
+export async function findUserByEmail(raw: string) {
+  const email = raw.trim().toLowerCase();
+  const db = await readDb({ who: { email } });
+  const user = db.users.find((u) => u.email === email);
   if (!user) return null;
   const { passwordHash: _, pinHash: __, ...pub } = user;
   return pub;

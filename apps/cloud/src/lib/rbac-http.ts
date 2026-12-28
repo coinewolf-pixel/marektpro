@@ -29,7 +29,7 @@ export function requireSession(request: Request, options: { allowSuspended?: boo
   if (!options.allowSuspended && isStoreSuspended(session.storeId)) {
     return new Response(JSON.stringify(STORE_SUSPENDED), { status: 403, headers: { "content-type": "application/json" } });
   }
-  const role = currentStaffRole(session.userId);
+  const role = currentStaffRole(session.storeId, session.userId);
   if (role === null) return jsonError("unauthorized", 401);
   return role && role !== session.role ? { ...session, role } : session;
 }

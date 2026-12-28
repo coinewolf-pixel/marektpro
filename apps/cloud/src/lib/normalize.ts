@@ -158,20 +158,23 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
   db.tariffPlans ??= [];
   seedTariffPlans(db);
 
+  // магазинов может быть тысяча: ищем по спискам один раз, а не заново для каждого
+  const orgById = new Map(db.organizations.map((o) => [o.id, o]));
+  const subByOrg = new Map(db.subscriptions.map((s) => [s.organizationId, s]));
+  const mainBranch = new Map<string, Branch>();
+  for (const branch of db.branches) {
+    fillBranch(branch);
+    const known = mainBranch.get(branch.storeId);
+    if (!known || (branch.isDefault && !known.isDefault)) mainBranch.set(branch.storeId, branch);
+  }
   for (const store of db.stores) {
     fillStore(store);
-    const org = db.organizations.find((o) => o.id === store.organizationId);
+    const org = orgById.get(store.organizationId);
     if (org && !store.taxRegime) store.taxRegime = org.taxRegime;
-  }
-  for (const branch of db.branches) fillBranch(branch);
-  for (const store of db.stores) {
-    const branch = db.branches.find((b) => b.storeId === store.id && b.isDefault) ?? db.branches.find((b) => b.storeId === store.id);
-    for (const terminal of db.terminals.filter((t) => t.storeId === store.id)) {
-      fillTerminal(terminal, branch?.id ?? "");
-    }
-    const sub = db.subscriptions.find((s) => s.organizationId === store.organizationId);
+    const sub = subByOrg.get(store.organizationId);
     if (sub) fillSubscription(sub, store.id);
   }
+  for (const terminal of db.terminals) fillTerminal(terminal, mainBranch.get(terminal.storeId)?.id ?? "");
   for (const user of db.users) fillUser(user);
   for (const item of db.masterCatalog) {
     if (!item.industry) item.industry = "grocery";

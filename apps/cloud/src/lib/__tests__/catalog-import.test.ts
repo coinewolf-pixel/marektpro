@@ -1,3 +1,4 @@
+import { catalogSeed } from "../catalog-seed-state";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { mutateDb, readDb, resetFileStoreForTestsAsync } from "../file-store";
@@ -51,6 +52,7 @@ describe("Master catalog seed and official ԱՏԳ ԱԱ codes", () => {
       // реальный товар магазина с настоящим штрихкодом не должен пострадать
       db.masterCatalog.push({ ...row, id: "real-1", barcode: "5449000000996", nameHy: "Իրական ապրանք", nameRu: "Реальный товар" });
     });
+    catalogSeed.done = false; // сайт перезапустили
     await ensureMasterCatalogSeeded();
     const db = await readDb();
     const milkRows = db.masterCatalog.filter((item) => item.nameHy === milk.nameHy);

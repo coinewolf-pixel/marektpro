@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { DomainError } from "./domain";
+import { prismaEnabled } from "./db-mode";
 import { mutateDb, readDb } from "./persistence";
+import { getPrismaClient } from "./prisma-client";
 import { evaluateSubscription, isPlanId } from "./billing";
 import { newId, nowIso } from "./ids";
 import { sessionSecret } from "./session";
@@ -104,10 +106,21 @@ export interface AdminPayment {
   paidAt: string | null;
 }
 
-export async function listAdminStores(): Promise<AdminStore[]> {
-  const db = await readDb();
+/** Сколько товаров у каждого магазина. Считает база: сами товары для списка не нужны. */
+async function countGoods(): Promise<Map<string, number>> {
+  if (prismaEnabled()) {
+    const rows = await getPrismaClient().product.groupBy({ by: ["storeId"], where: { isActive: true }, _count: true });
+    return new Map(rows.map((row) => [row.storeId, row._count]));
+  }
   const goods = new Map<string, number>();
-  for (const p of db.products) if (p.isActive) goods.set(p.storeId, (goods.get(p.storeId) ?? 0) + 1);
+  // без Postgres сайт работает только в тестах
+  for (const p of (await readDb(null)).products) if (p.isActive) goods.set(p.storeId, (goods.get(p.storeId) ?? 0) + 1);
+  return goods;
+}
+
+export async function listAdminStores(): Promise<AdminStore[]> {
+  const db = await readDb({ everyone: true });
+  const goods = await countGoods();
   return db.stores
     .map((store): AdminStore => {
       const owner = db.users.find((u) => u.storeId === store.id && u.role === "owner");
@@ -140,7 +153,7 @@ export async function listAdminStores(): Promise<AdminStore[]> {
 }
 
 export async function listAdminPayments(): Promise<AdminPayment[]> {
-  const db = await readDb();
+  const db = await readDb({ everyone: true });
   const names = new Map(db.stores.map((s) => [s.id, s.name]));
   return db.invoices
     .map(({ billNo, storeId, planId, amountAmd, method, status, createdAt, paidAt }) => ({
@@ -160,7 +173,7 @@ export async function adminUpdateStore(
     extendDays?: number;
   }
 ) {
-  return mutateDb((db) => {
+  return mutateDb({ store: storeId }, (db) => {
     const store = db.stores.find((s) => s.id === storeId);
     if (!store) throw new DomainError("not_found", 404);
     if (input.status) store.status = input.status;
@@ -190,7 +203,7 @@ export async function adminUnlinkTerminal(storeId: string, terminalId: string) {
 }
 
 export async function listTariffPlans(activeOnly = false): Promise<TariffPlan[]> {
-  const db = await readDb();
+  const db = await readDb({});
   return db.tariffPlans
     .filter((plan) => !activeOnly || plan.isActive)
     .sort((a, b) => a.sortOrder - b.sortOrder);
@@ -202,7 +215,7 @@ export async function upsertTariffPlan(
   const whole = (n: number, min: number) => Number.isInteger(n) && n >= min && n <= 100_000_000;
   if (!whole(input.maxBranches, 1) || !whole(input.maxTerminals, 1) || !whole(input.priceAmd, 0)) throw new DomainError("invalid_plan");
   if (!isPlanId(input.code) || !input.nameHy?.trim() || !input.nameRu?.trim()) throw new DomainError("invalid_plan");
-  return mutateDb((db) => {
+  return mutateDb({}, (db) => {
     const existing = input.id
       ? db.tariffPlans.find((plan) => plan.id === input.id)
       : db.tariffPlans.find((plan) => plan.code === input.code);

@@ -3,6 +3,7 @@ import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
 import { hasPermission } from "@marketpro/shared";
 import { requirePermission, scopedBranchId, stripCost } from "@/lib/rbac-http";
 import { importProblems, parseProductFile, readLineCodes } from "@/lib/product-import";
+import { withProductsStamp } from "@/lib/products-stamp";
 import type { StockBatchLine } from "@/lib/domain";
 import type { StockMoveType } from "@/lib/types";
 
@@ -10,10 +11,10 @@ export async function GET(request: Request) {
   const session = requirePermission(request, "stock");
   if (session instanceof Response) return session;
   const branchId = branchParam(request);
-  return ok({
+  return withProductsStamp(request, session.storeId, `stock:${session.role}:${branchId ?? ""}`, async () => ({
     products: (await listProducts(session.storeId, branchId)).map((p) => stripCost(session.role, p)),
     branches: await listStoreBranches(session.storeId),
-  });
+  }));
 }
 
 export async function POST(request: Request) {

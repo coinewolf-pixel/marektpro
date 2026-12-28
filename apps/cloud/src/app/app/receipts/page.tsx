@@ -26,6 +26,8 @@ export default function ReceiptsPage() {
   const [role, setRole] = useState<Role>("cashier");
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [branchId, setBranchId] = useState("all");
   const [terminalId, setTerminalId] = useState("all");
   const canReturn = hasPermission(role, "pos_return");
@@ -35,18 +37,45 @@ export default function ReceiptsPage() {
     setTerminalId(readStoredTill());
   }, []);
 
-  async function load() {
+  async function page(before?: string) {
+    const query = tillQuery(branchId, terminalId);
+    const url = `/api/receipts${query}${before ? `${query ? "&" : "?"}before=${encodeURIComponent(before)}` : ""}`;
+    return (await fetch(url).then((r) => r.json())) as { receipts: Receipt[]; more: boolean };
+  }
+
+  /** Новые чеки встают сверху, а уже открытые старые страницы остаются на месте. */
+  async function load(fresh = false) {
     const me = (await fetch("/api/auth/me").then((r) => r.json())) as { user: { role: Role } };
     setRole(me.user.role);
-    const data = (await fetch(`/api/receipts${tillQuery(branchId, terminalId)}`).then((r) => r.json())) as { receipts: Receipt[] };
-    setReceipts(data.receipts);
+    const data = await page();
+    setReceipts((shown) => {
+      if (fresh || shown.length <= data.receipts.length) return data.receipts;
+      const latest = new Set(data.receipts.map((r) => r.id));
+      return [...data.receipts, ...shown.filter((r) => !latest.has(r.id))];
+    });
+    if (fresh || receipts.length <= data.receipts.length) setMore(data.more);
     setLoaded(true);
   }
 
+  async function loadMore() {
+    const last = receipts[receipts.length - 1];
+    if (!last) return;
+    setLoadingMore(true);
+    try {
+      const data = await page(last.createdAt);
+      const known = new Set(receipts.map((r) => r.id));
+      const older = data.receipts.filter((r) => !known.has(r.id));
+      setReceipts((shown) => [...shown, ...older]);
+      setMore(data.more && older.length > 0);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   useEffect(() => {
-    void load();
+    void load(true);
   }, [branchId, terminalId]);
-  useAutoRefresh(load);
+  useAutoRefresh(() => load());
 
   const money = (n: number) => `${formatAmdAmount(n)} ${t("common.amd")}`;
 
@@ -99,6 +128,13 @@ export default function ReceiptsPage() {
             </tbody>
           </table>
         </div>
+      ) : null}
+      {more ? (
+        <p>
+          <button type="button" className="btn btn-ghost" disabled={loadingMore} onClick={() => void loadMore()}>
+            {t("receipts.more")}
+          </button>
+        </p>
       ) : null}
     </div>
   );

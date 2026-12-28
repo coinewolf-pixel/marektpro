@@ -370,3 +370,9 @@ export function emptyDatabase(): DatabaseShape {
     tariffPlans: [],
   };
 }
+
+/** Чего хватает, чтобы решить, пускать ли человека: состояние магазинов и роли сотрудников. */
+export interface AccessRows {
+  stores: Array<Pick<Store, "id" | "status">>;
+  users: Array<Pick<User, "id" | "storeId" | "role">>;
+}

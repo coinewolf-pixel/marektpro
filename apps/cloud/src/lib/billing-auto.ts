@@ -107,7 +107,7 @@ export async function runBillingCycle(now = Date.now()): Promise<CycleResult> {
   if (!auto.enabled || running) return result;
   running = true;
   try {
-    const db = await readDb();
+    const db = await readDb({ everyone: true });
     const notices = { ...((await readSetting<Record<string, Notice>>(NOTICES_KEY)) ?? {}) };
     const contacts = await siteContacts();
     const idram = (await idramConfig()).enabled;

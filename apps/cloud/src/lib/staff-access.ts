@@ -1,17 +1,19 @@
 import type { Role } from "@marketpro/shared";
-import type { User } from "./types";
+import type { AccessRows } from "./types";
 
 /**
- * Кто сейчас работает в магазинах и с какой ролью. Обновляется при каждом чтении базы, как и список приостановленных.
+ * Кто сейчас работает в магазинах и с какой ролью. Обновляется при каждом чтении магазина, как и список приостановленных.
  * В самой сессии роль записана на момент входа: без этой сверки уволенный сотрудник работал бы до конца её срока.
  */
-let roles: Map<string, Role> | null = null;
+const byStore = new Map<string, Map<string, Role>>();
 
-export function rememberStaffRoles(users: User[]): void {
-  roles = new Map(users.map((user) => [user.id, user.role]));
+export function rememberStaffRoles(stores: AccessRows["stores"], users: AccessRows["users"]): void {
+  for (const store of stores) byStore.set(store.id, new Map());
+  for (const user of users) byStore.get(user.storeId)?.set(user.id, user.role);
 }
 
-/** `undefined`: базу ещё не читали; `null`: такого сотрудника больше нет. */
-export function currentStaffRole(userId: string): Role | null | undefined {
+/** `undefined`: магазин ещё не читали; `null`: такого сотрудника больше нет. */
+export function currentStaffRole(storeId: string, userId: string): Role | null | undefined {
+  const roles = byStore.get(storeId);
   return roles ? (roles.get(userId) ?? null) : undefined;
 }

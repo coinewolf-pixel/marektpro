@@ -2,14 +2,16 @@ import { DomainError } from "./domain-error";
 import type { Store } from "./types";
 
 /**
- * Приостановленные магазины. Список обновляется при каждом чтении базы, поэтому проверка сессии
+ * Приостановленные магазины. Список обновляется при каждом чтении магазина, поэтому проверка сессии
  * не делает отдельного запроса.
  */
 const suspended = new Set<string>();
 
-export function rememberStoreStatuses(stores: Store[]): void {
-  suspended.clear();
-  for (const store of stores) if (store.status === "suspended") suspended.add(store.id);
+export function rememberStoreStatuses(stores: Array<Pick<Store, "id" | "status">>): void {
+  for (const store of stores) {
+    if (store.status === "suspended") suspended.add(store.id);
+    else suspended.delete(store.id);
+  }
 }
 
 export function isStoreSuspended(storeId: string): boolean {

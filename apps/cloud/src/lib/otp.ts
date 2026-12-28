@@ -51,7 +51,7 @@ export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promi
   rateLimitClear(`otp-verify:${email}:${purpose}`);
   let skipMail = false;
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-  await mutateDb((db) => {
+  await mutateDb({ who: { email }, otp: { email } }, (db) => {
     if (purpose === "login" && !db.users.some((user) => user.email === email)) {
       throw new DomainError("email_not_registered", 404);
     }
@@ -99,7 +99,7 @@ export async function verifyEmailOtp(emailRaw: string, codeRaw: string, purpose:
   rateLimitPeek(failKey, OTP_VERIFY_MAX_FAILS);
   try {
     if (!isSixDigitOtp(code)) throw new DomainError("otp_invalid", 401);
-    await mutateDb((db) => {
+    await mutateDb({ who: { email }, otp: { email } }, (db) => {
       const now = Date.now();
       const expected = hashCode(email, code);
       const match = db.emailOtps
@@ -121,7 +121,7 @@ export async function verifyEmailOtp(emailRaw: string, codeRaw: string, purpose:
     if (error instanceof DomainError && error.message === "otp_invalid") {
       const fails = rateLimitFail(failKey, OTP_TTL_MS);
       if (fails >= OTP_VERIFY_MAX_FAILS) {
-        await mutateDb((db) => {
+        await mutateDb({ who: { email }, otp: { email } }, (db) => {
           const consumedAt = nowIso();
           for (const row of db.emailOtps) {
             if (row.email === email && row.purpose === purpose && !row.consumedAt) row.consumedAt = consumedAt;

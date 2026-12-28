@@ -30,3 +30,40 @@ jobs:
 
       - name: Run unit tests
         run: npm test
+
+  # те же тесты сайта на настоящей базе: память прощает то, чего не прощает Postgres
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: mp
+          POSTGRES_PASSWORD: mp
+          POSTGRES_DB: mptest
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U mp" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://mp:mp@localhost:5432/mptest
+      MARKETPRO_TEST_PRISMA: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npm --workspace @marketpro/cloud run prisma:generate
+
+      - name: Apply migrations
+        run: npm --workspace @marketpro/cloud exec -- prisma migrate deploy
+
+      - name: Run site tests on Postgres
+        run: npx vitest run apps/cloud

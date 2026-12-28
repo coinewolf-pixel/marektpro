@@ -53,7 +53,7 @@ const admin = (body?: unknown) =>
 beforeEach(async () => {
   process.chdir(path.join(__dirname, "../../../../.."));
   await resetFileStoreForTestsAsync(emptyDatabase());
-  resetPlatformSettingsForTests();
+  await resetPlatformSettingsForTests();
   mails.length = 0;
   calls.length = 0;
   mailFails = false;
