@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
 import type { DesktopLoginResult, UserRecord } from "../shared/types";
+import { HelpButton } from "./HelpPanel";
 import { dt } from "./i18n";
 import { ThemeToggle } from "./ThemeToggle";
 import { deviceErrorText } from "./useDeviceAction";
@@ -88,7 +89,7 @@ export function ActivateScreen({
             <h1>{dt(locale, "auth.title")}</h1>
             <p className="muted">{dt(locale, "auth.subtitle")}</p>
           </div>
-          <div className="prefs"><ThemeToggle locale={locale} /><LanguageToggle locale={locale} onChange={onLocale} /></div>
+          <div className="prefs"><HelpButton locale={locale} onClosed={() => emailRef.current?.focus()} /><ThemeToggle locale={locale} /><LanguageToggle locale={locale} onChange={onLocale} /></div>
         </div>
         {!choice ? (
           <form
@@ -275,7 +276,7 @@ export function PinScreen({
             <h1>{mode === "set" ? dt(locale, "pin.setTitle") : dt(locale, "pin.title")}</h1>
             <p className="muted">{mode === "set" ? dt(locale, "pin.setSubtitle") : dt(locale, "pin.subtitle")}</p>
           </div>
-          <div className="prefs"><ThemeToggle locale={locale} /><LanguageToggle locale={locale} onChange={onLocale} /></div>
+          <div className="prefs"><HelpButton locale={locale} onClosed={() => pinRef.current?.focus()} /><ThemeToggle locale={locale} /><LanguageToggle locale={locale} onChange={onLocale} /></div>
         </div>
         {mode === "unlock" && (
           <label>
@@ -334,6 +335,7 @@ export function PinScreen({
           ))}
         </div>
         {error && <div className="error">{error}</div>}
+        {mode === "unlock" && error && <p className="muted">{dt(locale, "pin.forgot")}</p>}
         <button className="primary" type="button" onClick={() => void submit()}>
           {dt(locale, "user.login")}
         </button>

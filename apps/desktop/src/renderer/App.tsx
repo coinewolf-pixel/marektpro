@@ -46,6 +46,7 @@ import { dt, unitLabel, type DesktopI18nKey } from "./i18n";
 import { CartRow } from "./CartRow";
 import { Icon, type IconName } from "./Icon";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type ProductForm } from "./ProductDrawer";
+import { HelpButton } from "./HelpPanel";
 import { LowStock, stockLeft, type StockAlerts } from "./LowStock";
 import { ReceiveView } from "./ReceiveView";
 import { ThemeToggle } from "./ThemeToggle";
@@ -575,6 +576,7 @@ export function App() {
             {sync?.online ? dt(locale, "status.online") : dt(locale, "status.offline")}
             {pending > 0 ? ` · ${dt(locale, "status.pending")} ${pending}` : ""}
           </button>
+          <HelpButton locale={locale} onClosed={() => scanRef.current?.focus()} />
           <ThemeToggle locale={locale} />
           <LanguageToggle locale={locale} onChange={setLocale} />
           <button className="icon-btn" title={dt(locale, "user.logout")} aria-label={dt(locale, "user.logout")} onClick={() => void api.logout().then(() => applySession())}>

@@ -1,5 +1,5 @@
 import type { AppUpdater } from "./updater.js";
-import { ipcMain, shell } from "electron";
+import { app, ipcMain, shell } from "electron";
 import { assertPermission, formatAmdAmount, hasPermission, t, type Permission, type Role } from "@marketpro/shared";
 import type { ProblemArea } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
@@ -8,11 +8,12 @@ import { listWindowsPrinters, printLabels } from "../devices/label-printer.js";
 import { customReportPeriod, shiftReportPeriod } from "./report-period.js";
 import { TEST_RECEIPT_AMD, executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnTestReceipt } from "./checkout.js";
 import { recheckPending, resolvePending } from "./fiscal.js";
-import { CloudAuthClient } from "./cloud-auth.js";
+import { CloudAuthClient, DEFAULT_CLOUD_URL } from "./cloud-auth.js";
+import { HELP_LINKS, remoteTools, startTool, supportContacts } from "./remote-help.js";
 import { cloudPageUrl } from "../shared/cloud-url.js";
 import { cartTotalAmd } from "../shared/money.js";
 import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
-import type { CartLine, CheckoutInput, CheckoutResult, DesktopSettings, ReturnInput, StockReceiveInput, UserRecord } from "../shared/types.js";
+import type { CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, RemoteTool, ReturnInput, StockReceiveInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
 let pendingLoginUserId: string | null = null;
@@ -187,6 +188,27 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
   ipcMain.handle("update:get", () => updater.getState());
   ipcMain.handle("update:check", () => updater.check());
   ipcMain.handle("update:install", () => updater.install());
+
+  // помощь нужна и тому, кто не может войти, поэтому без проверки роли
+  ipcMain.handle("help:get", async (): Promise<HelpInfo> => {
+    const settings = db.getSettings();
+    const [contacts, tools] = await Promise.all([supportContacts(db, settings.cloudUrl || DEFAULT_CLOUD_URL), remoteTools()]);
+    return {
+      contacts,
+      tools,
+      windows: process.platform === "win32",
+      version: app.getVersion(),
+      store: settings.storePublicId || "",
+      ip: runtime.getLocalNetworkInfo().interfaces.map((item) => item.address).join(", "),
+    };
+  });
+
+  ipcMain.handle("help:tool", async (_event, id: RemoteTool["id"]) => startTool(id));
+
+  ipcMain.handle("help:link", async (_event, link: keyof typeof HELP_LINKS) => {
+    if (!Object.hasOwn(HELP_LINKS, link)) throw new Error("Unknown help link");
+    await shell.openExternal(HELP_LINKS[link]);
+  });
 
   ipcMain.handle("app:openCloudPage", async (_event, page: string, cloudUrl?: string) => {
     await shell.openExternal(cloudPageUrl(page, cloudUrl));

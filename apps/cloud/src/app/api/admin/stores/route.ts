@@ -1,5 +1,6 @@
-import { adminFromRequest, adminUnlinkTerminal, adminUpdateStore, listAdminStores, listTariffPlans } from "@/lib/admin";
+import { adminFromRequest, adminOwnerId, adminUnlinkTerminal, adminUpdateStore, listAdminStores, listTariffPlans } from "@/lib/admin";
 import { handleDomain, ok, readJson } from "@/lib/api";
+import { passwordLink } from "@/lib/password-reset";
 import { yearOffer } from "@/lib/offer-store";
 import { DomainError } from "@/lib/domain-error";
 import { jsonError } from "@/lib/rbac-http";
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
   if (!adminFromRequest(request)) return jsonError("forbidden", 403);
   try {
     const body = await readJson<{
-      action?: "suspend" | "activate" | "limits" | "unlink";
+      action?: "suspend" | "activate" | "limits" | "unlink" | "passwordLink";
       storeId?: string;
       terminalId?: string;
       maxBranches?: number | null;
@@ -33,6 +34,8 @@ export async function POST(request: Request) {
       await adminUpdateStore(storeId, { maxBranches: limit(body.maxBranches), maxTerminals: limit(body.maxTerminals) });
     } else if (body.action === "unlink") {
       await adminUnlinkTerminal(storeId, body.terminalId ?? "");
+    } else if (body.action === "passwordLink") {
+      return ok(await passwordLink(await adminOwnerId(storeId)));
     } else {
       return jsonError("unknown_action", 400);
     }

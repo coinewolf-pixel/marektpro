@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import type { Role } from "@marketpro/shared";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
+import { PasswordLink, type PasswordLinkData } from "@/components/PasswordLink";
 import { useLocale } from "@/components/LocaleProvider";
 import type { CloudI18nKey } from "@/lib/i18n";
 
@@ -45,6 +46,7 @@ export default function StaffPage() {
   const [tills, setTills] = useState<Array<{ id: string; name: string; branchId: string }>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [link, setLink] = useState<{ name: string; data: PasswordLinkData } | null>(null);
   const [notice, setNotice] = useState("");
 
   async function load() {
@@ -90,6 +92,13 @@ export default function StaffPage() {
     }
   }
 
+  async function newLink(person: Staff) {
+    const res = await fetch("/api/staff", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ userId: person.id, passwordLink: true }) }).catch(() => null);
+    setNotice("");
+    setError(res?.ok ? "" : t(res ? "common.error" : "error.network"));
+    setLink(res?.ok ? { name: person.name, data: (await res.json()) as PasswordLinkData } : null);
+  }
+
   async function onAdd(event: FormEvent) {
     event.preventDefault();
     if (await send("POST", form, t("staff.added"))) setForm(EMPTY);
@@ -109,6 +118,14 @@ export default function StaffPage() {
       <h1>{t("app.staff")}</h1>
       {error ? <p className="banner error">{error}</p> : null}
       {notice ? <p className="banner">{notice}</p> : null}
+      {link ? (
+        <div className="card">
+          <b>
+            {t("password.link")}: {link.name}
+          </b>
+          <PasswordLink link={link.data} />
+        </div>
+      ) : null}
 
       <div className="table-wrap">
         <table className="table stack">
@@ -176,6 +193,11 @@ export default function StaffPage() {
                   ) : null}
                 </td>
                 <td className="actions">
+                  {canChange(s) ? (
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void newLink(s)}>
+                      {t("password.reset")}
+                    </button>
+                  ) : null}
                   {canChange(s) ? (
                     <ConfirmButton
                       label={t("staff.remove")}

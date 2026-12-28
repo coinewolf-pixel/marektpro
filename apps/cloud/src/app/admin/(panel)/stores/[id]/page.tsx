@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
+import { PasswordLink, type PasswordLinkData } from "@/components/PasswordLink";
 import { useLocale } from "@/components/LocaleProvider";
 import { GoodsUpload } from "@/components/admin/GoodsUpload";
 import { PaymentDrawer } from "@/components/admin/PaymentDrawer";
@@ -19,6 +20,7 @@ export default function AdminStorePage() {
   const { stores, payments, plans, offer, error, setError, reload, api } = useAdminData();
   const [paying, setPaying] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState<PasswordLinkData | null>(null);
   const [limits, setLimits] = useState<{ tills: string; branches: string } | null>(null);
 
   if (!stores) return <p className={error ? "error" : "muted"}>{error || t("common.loading")}</p>;
@@ -135,6 +137,22 @@ export default function AdminStorePage() {
             <dt>{t("app.products")}</dt>
             <dd>{store.productCount}</dd>
           </dl>
+          {store.owner ? (
+            link ? (
+              <PasswordLink link={link} />
+            ) : (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={busy}
+                onClick={() =>
+                  void api<PasswordLinkData>("/api/admin/stores", { action: "passwordLink", storeId: store.id }).then(setLink, (err: Error) => setError(err.message))
+                }
+              >
+                {t("password.link")}
+              </button>
+            )
+          ) : null}
         </section>
       </div>
 

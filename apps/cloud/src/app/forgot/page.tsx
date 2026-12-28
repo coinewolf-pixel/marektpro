@@ -1,9 +1,10 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { AuthCard } from "@/components/AuthCard";
 import { useLocale } from "@/components/LocaleProvider";
+import { SupportButton } from "@/components/SupportButton";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -11,6 +12,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function errorKey(code: string | undefined): CloudI18nKey {
   if (code === "invalid_email") return "auth.invalidEmail";
   if (code === "otp_invalid") return "auth.otpInvalid";
+  if (code === "link_invalid") return "password.linkInvalid";
   if (code === "weak_password") return "auth.weakPassword";
   if (code === "rate_limited") return "auth.rateLimited";
   return "common.error";
@@ -21,10 +23,16 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
+  /** Ключ из ссылки, которую прислала поддержка или владелец: письмо и код тогда не нужны. */
+  const [key, setKey] = useState("");
   const [sent, setSent] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setKey(new URLSearchParams(window.location.hash.slice(1)).get("key") ?? "");
+  }, []);
 
   async function sendCode(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
@@ -59,7 +67,7 @@ export default function ForgotPasswordPage() {
       const res = await fetch("/api/auth/password/reset", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), code, password }),
+        body: JSON.stringify(key ? { key, password } : { email: email.trim(), code, password }),
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -72,6 +80,20 @@ export default function ForgotPasswordPage() {
     }
   }
 
+  const passwordField = (
+    <label className="field">
+      {t("auth.newPassword")}
+      <input
+        type="password"
+        autoComplete="new-password"
+        minLength={6}
+        value={password}
+        onChange={(e: { target: HTMLInputElement }) => setPassword(e.target.value)}
+        required
+      />
+    </label>
+  );
+
   return (
     <AuthCard title={t("auth.forgotTitle")}>
 
@@ -82,6 +104,15 @@ export default function ForgotPasswordPage() {
             {t("auth.backToLogin")}
           </Link>
         </>
+      ) : key ? (
+        <form onSubmit={(event) => void resetPassword(event)}>
+          <p className="muted">{t("password.choose")}</p>
+          {passwordField}
+          {error ? <p className="error">{error}</p> : null}
+          <button className="btn btn-primary" type="submit" disabled={busy}>
+            {t("auth.resetSubmit")}
+          </button>
+        </form>
       ) : !sent ? (
         <form onSubmit={(event) => void sendCode(event)}>
           <p className="muted">{t("auth.forgotHint")}</p>
@@ -114,17 +145,7 @@ export default function ForgotPasswordPage() {
               required
             />
           </label>
-          <label className="field">
-            {t("auth.newPassword")}
-            <input
-              type="password"
-              autoComplete="new-password"
-              minLength={6}
-              value={password}
-              onChange={(e: { target: HTMLInputElement }) => setPassword(e.target.value)}
-              required
-            />
-          </label>
+          {passwordField}
           {error ? <p className="error">{error}</p> : null}
           <button className="btn btn-primary" type="submit" disabled={busy}>
             {t("auth.resetSubmit")}
@@ -135,6 +156,12 @@ export default function ForgotPasswordPage() {
         </form>
       )}
 
+      {!done && !key ? (
+        <div className="forgot-help">
+          <p className="muted small">{t("password.noMail")}</p>
+          <SupportButton label={t("app.support")} className="btn btn-ghost btn-sm" />
+        </div>
+      ) : null}
       <p>
         <Link href="/login">{t("auth.backToLogin")}</Link>
       </p>

@@ -318,3 +318,26 @@ export interface ClassifierHit {
   nameHy: string;
   nameRu: string;
 }
+
+export interface SupportContacts {
+  phone: string;
+  whatsapp: string;
+  telegram: string;
+  email: string;
+}
+
+/** Установленная программа удалённой помощи; номер известен не у каждой. */
+export interface RemoteTool {
+  id: "anydesk" | "teamviewer" | "rustdesk";
+  name: string;
+  number: string;
+}
+
+export interface HelpInfo {
+  contacts: SupportContacts;
+  tools: RemoteTool[];
+  windows: boolean;
+  version: string;
+  store: string;
+  ip: string;
+}

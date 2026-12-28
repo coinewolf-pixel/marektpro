@@ -157,6 +157,12 @@ export async function listAdminStores(): Promise<AdminStore[]> {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+export async function adminOwnerId(storeId: string): Promise<string> {
+  const owner = (await readDb({ store: storeId })).users.find((u) => u.storeId === storeId && u.role === "owner");
+  if (!owner) throw new DomainError("not_found", 404);
+  return owner.id;
+}
+
 export async function listAdminPayments(): Promise<AdminPayment[]> {
   const db = await readDb({ everyone: true });
   const names = new Map(db.stores.map((s) => [s.id, s.name]));

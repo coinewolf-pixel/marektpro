@@ -1,4 +1,5 @@
-import { addStaff, listStaff, removeStaff, setStaffPin, setStaffRole } from "@/lib/domain";
+import { addStaff, assertStaffManaged, listStaff, removeStaff, setStaffPin, setStaffRole } from "@/lib/domain";
+import { passwordLink } from "@/lib/password-reset";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { jsonError, requireStaffManager } from "@/lib/rbac-http";
 import type { Role } from "@marketpro/shared";
@@ -35,7 +36,11 @@ export async function PATCH(request: Request) {
   const session = requireStaffManager(request);
   if (session instanceof Response) return session;
   try {
-    const body = await readJson<{ userId?: string; pin?: string; role?: Role }>(request);
+    const body = await readJson<{ userId?: string; pin?: string; role?: Role; passwordLink?: boolean }>(request);
+    if (body.userId && body.passwordLink) {
+      await assertStaffManaged(session, body.userId);
+      return ok(await passwordLink(body.userId));
+    }
     if (!body.userId || (!body.pin && !body.role)) return jsonError("invalid_pin", 400);
     const user = body.role ? await setStaffRole(session, body.userId, body.role) : await setStaffPin(session, body.userId, body.pin!);
     return ok({ user });
