@@ -1,12 +1,14 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { DomainError, getStore, listStoreBranches, listStoreTerminals } from "./domain";
+import { DomainError } from "./domain";
 import { mutateDb, readDb } from "./persistence";
-import { evaluateSubscription } from "./billing";
+import { evaluateSubscription, isPlanId } from "./billing";
 import { newId, nowIso } from "./ids";
 import { sessionSecret } from "./session";
-import type { TariffPlan } from "./types";
+import { limitsForStore } from "./normalize";
+import type { InvoiceStatus, SubscriptionStatus, TariffPlan } from "./types";
 
 export const ADMIN_COOKIE = "mp_admin";
+const SESSION_SECONDS = 12 * 3600;
 
 function adminSecret(): string {
   return sessionSecret();
@@ -34,7 +36,7 @@ export function verifySuperAdminPassword(email: string, password: string): boole
 }
 
 export function signAdminSession(email: string): string {
-  const body = Buffer.from(JSON.stringify({ email, exp: Date.now() + 12 * 3600000 })).toString("base64url");
+  const body = Buffer.from(JSON.stringify({ email, exp: Date.now() + SESSION_SECONDS * 1000 })).toString("base64url");
   const sig = createHmac("sha256", adminSecret()).update(body).digest("base64url");
   return `${body}.${sig}`;
 }
@@ -56,44 +58,95 @@ export function readAdminSession(token: string | undefined | null): { email: str
   }
 }
 
+/** Пустой token стирает cookie. */
+export function adminCookieHeader(token: string): string {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  return `${ADMIN_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? SESSION_SECONDS : 0}${secure}`;
+}
+
 export function adminFromRequest(request: Request): { email: string } | null {
   const cookie = request.headers.get("cookie") ?? "";
   const match = cookie.match(new RegExp(`(?:^|; )${ADMIN_COOKIE}=([^;]+)`));
   return readAdminSession(match?.[1] ? decodeURIComponent(match[1]) : null);
 }
 
-export async function listAdminStores() {
-  const db = await readDb();
-  return Promise.all(
-    db.stores.map(async (store) => {
-      const org = db.organizations.find((o) => o.id === store.organizationId);
-      const sub = db.subscriptions.find((s) => s.organizationId === store.organizationId);
-      return {
-        store,
-        organization: org ?? null,
-        subscription: sub ? evaluateSubscription(sub) : null,
-        branches: await listStoreBranches(store.id),
-        terminals: await listStoreTerminals(store.id),
-        productCount: db.products.filter((p) => p.storeId === store.id && p.isActive).length,
-        receiptCount: db.receipts.filter((r) => r.storeId === store.id).length,
-      };
-    })
-  );
+/** То, что владелец платформы видит о магазине. Продажи, чеки, цены и ключи сюда не попадают. */
+export interface AdminStore {
+  id: string;
+  publicId: string;
+  name: string;
+  status: "active" | "suspended";
+  createdAt: string;
+  owner: { name: string; email: string | null; phone: string | null } | null;
+  subscription: {
+    planId: string;
+    status: SubscriptionStatus;
+    endsAt: string;
+    maxTerminals: number;
+    maxBranches: number;
+    /** Лимиты заданы вручную, а не тарифом. */
+    customLimits: boolean;
+  };
+  branches: Array<{ id: string; name: string; address: string }>;
+  terminals: Array<{ id: string; publicId: string; name: string; branchId: string; bound: boolean; lastSeenAt: string | null }>;
+  productCount: number;
 }
 
-export async function inspectStore(storeId: string) {
+export interface AdminPayment {
+  billNo: string;
+  storeId: string;
+  storeName: string;
+  planId: string;
+  amountAmd: number;
+  method: string;
+  status: InvoiceStatus;
+  createdAt: string;
+  paidAt: string | null;
+}
+
+export async function listAdminStores(): Promise<AdminStore[]> {
   const db = await readDb();
-  const store = await getStore(storeId);
-  if (!store) throw new DomainError("not_found", 404);
-  return {
-    store,
-    branches: db.branches.filter((b) => b.storeId === storeId),
-    terminals: db.terminals.filter((t) => t.storeId === storeId),
-    products: db.products.filter((p) => p.storeId === storeId).slice(0, 50),
-    receipts: db.receipts.filter((r) => r.storeId === storeId).slice(-30).reverse(),
-    syncEvents: db.syncEvents.filter((e) => e.storeId === storeId).slice(-30).reverse(),
-    subscription: db.subscriptions.find((s) => s.organizationId === store.organizationId) ?? null,
-  };
+  const goods = new Map<string, number>();
+  for (const p of db.products) if (p.isActive) goods.set(p.storeId, (goods.get(p.storeId) ?? 0) + 1);
+  return db.stores
+    .map((store): AdminStore => {
+      const owner = db.users.find((u) => u.storeId === store.id && u.role === "owner");
+      const saved = db.subscriptions.find((s) => s.organizationId === store.organizationId);
+      const sub = saved ? evaluateSubscription(saved) : null;
+      const limits = limitsForStore(db, store.id);
+      return {
+        id: store.id,
+        publicId: store.publicId,
+        name: store.name,
+        status: store.status,
+        createdAt: store.createdAt,
+        owner: owner ? { name: owner.name, email: owner.email, phone: owner.phone } : null,
+        subscription: {
+          planId: limits.planId,
+          status: sub?.status ?? "expired",
+          endsAt: sub?.currentPeriodEnd ?? store.createdAt,
+          maxTerminals: limits.maxTerminals,
+          maxBranches: limits.maxBranches,
+          customLimits: sub?.maxTerminals != null || sub?.maxBranches != null,
+        },
+        branches: db.branches.filter((b) => b.storeId === store.id).map(({ id, name, address }) => ({ id, name, address })),
+        terminals: db.terminals
+          .filter((t) => t.storeId === store.id)
+          .map((t) => ({ id: t.id, publicId: t.publicId, name: t.name, branchId: t.branchId, bound: Boolean(t.deviceId), lastSeenAt: t.lastSeenAt })),
+        productCount: goods.get(store.id) ?? 0,
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function listAdminPayments(): Promise<AdminPayment[]> {
+  const db = await readDb();
+  const names = new Map(db.stores.map((s) => [s.id, s.name]));
+  return db.invoices
+    .map(({ billNo, storeId, planId, amountAmd, method, status, createdAt, paidAt }) => ({
+      billNo, storeId, storeName: names.get(storeId) ?? "—", planId, amountAmd, method, status, createdAt, paidAt,
+    }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export async function adminUpdateStore(
@@ -146,14 +199,16 @@ export async function listTariffPlans(activeOnly = false): Promise<TariffPlan[]>
 export async function upsertTariffPlan(
   input: Partial<TariffPlan> & { code: string; nameHy: string; nameRu: string; priceAmd: number; maxBranches: number; maxTerminals: number }
 ): Promise<TariffPlan> {
-  if (input.maxBranches < 1 || input.maxTerminals < 1) throw new DomainError("invalid_plan");
+  const whole = (n: number, min: number) => Number.isInteger(n) && n >= min && n <= 100_000_000;
+  if (!whole(input.maxBranches, 1) || !whole(input.maxTerminals, 1) || !whole(input.priceAmd, 0)) throw new DomainError("invalid_plan");
+  if (!isPlanId(input.code) || !input.nameHy?.trim() || !input.nameRu?.trim()) throw new DomainError("invalid_plan");
   return mutateDb((db) => {
     const existing = input.id
       ? db.tariffPlans.find((plan) => plan.id === input.id)
       : db.tariffPlans.find((plan) => plan.code === input.code);
     const stamp = nowIso();
     if (existing) {
-      existing.code = input.code;
+      // код тарифа записан в подписках магазинов, поэтому у существующего он не меняется
       existing.nameHy = input.nameHy;
       existing.nameRu = input.nameRu;
       existing.priceAmd = input.priceAmd;

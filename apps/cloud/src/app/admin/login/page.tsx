@@ -19,7 +19,7 @@ export default function AdminLoginPage() {
       body: JSON.stringify({ email, password }),
     });
     if (!res.ok) {
-      setError(t("error.forbidden"));
+      setError(t(res.status === 429 ? "admin.loginWait" : "admin.loginWrong"));
       return;
     }
     router.push("/admin");
@@ -28,18 +28,18 @@ export default function AdminLoginPage() {
   return (
     <div className="auth-shell">
       <form className="auth-card" onSubmit={(e: FormEvent) => void onSubmit(e)}>
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 16 }}>
+        <div className="page-head">
           <strong>MarketPro Admin</strong>
           <LanguageSwitcher />
         </div>
-        <h1 style={{ fontSize: 28 }}>{t("admin.loginTitle")}</h1>
+        <h1>{t("admin.loginTitle")}</h1>
         <label className="field">
           {t("auth.email")}
-          <input value={email} onChange={(e: { target: HTMLInputElement }) => setEmail(e.target.value)} required />
+          <input type="email" autoComplete="username" value={email} onChange={(e: { target: HTMLInputElement }) => setEmail(e.target.value)} required />
         </label>
         <label className="field">
           {t("auth.password")}
-          <input type="password" value={password} onChange={(e: { target: HTMLInputElement }) => setPassword(e.target.value)} required />
+          <input type="password" autoComplete="current-password" value={password} onChange={(e: { target: HTMLInputElement }) => setPassword(e.target.value)} required />
         </label>
         {error ? <p className="error">{error}</p> : null}
         <button className="btn btn-primary" type="submit">

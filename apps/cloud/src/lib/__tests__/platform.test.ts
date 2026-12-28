@@ -1,7 +1,13 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as idramCallback } from "../../app/api/billing/idram/callback/route";
-import { adminUpdateStore } from "../admin";
+import { GET as adminStores, POST as adminStoreAct } from "../../app/api/admin/stores/route";
+import { POST as adminImport } from "../../app/api/admin/stores/import/route";
+import { GET as adminPayments, POST as adminPay } from "../../app/api/admin/payments/route";
+import { GET as adminCatalog } from "../../app/api/admin/catalog/route";
+import { ADMIN_COOKIE, adminUpdateStore, signAdminSession } from "../admin";
+import { parseCatalogUpload, catalogTemplateCsv } from "../catalog-import";
+import { productTemplateCsv } from "../product-import";
 import {
   createInvoice, deleteProduct, getStore, getStoreByToken, getSubscription, importProducts, ingestSyncEvents, listProducts, markInvoicePaid,
   pullCatalog, recordPayment, registerStore, upsertProduct,
@@ -142,5 +148,77 @@ describe("loading goods for one shop", () => {
     await deleteProduct(storeId, (await listProducts(storeId, "all"))[0]!.id);
     await importProducts(storeId, table([["Молоко", "0401", "520", "4850000000013", ""]]));
     expect(await listProducts(storeId, "all")).toMatchObject([{ salePriceAmd: 520 }]);
+  });
+});
+
+describe("platform owner panel", () => {
+  beforeEach(() => {
+    vi.stubEnv("SUPER_ADMIN_EMAILS", "boss@marketpro.am");
+  });
+  const url = "http://x/api/admin";
+  const as = (cookie: string, init: RequestInit = {}) => new Request(url, { ...init, headers: { cookie } });
+  const boss = () => `${ADMIN_COOKIE}=${encodeURIComponent(signAdminSession("boss@marketpro.am"))}`;
+  const post = (body: unknown) => as(boss(), { method: "POST", body: JSON.stringify(body) });
+
+  it("is closed for everyone else, including shop owners", async () => {
+    const { user, organizationId, storeId } = await shop();
+    const owner = `mp_session=${signSession({ userId: user.id, organizationId, storeId, role: "owner", name: "O", exp: Date.now() + 60000 })}`;
+    const stranger = `${ADMIN_COOKIE}=${encodeURIComponent(signAdminSession("someone@else.am"))}`;
+    for (const cookie of ["", owner, stranger, `${ADMIN_COOKIE}=forged.sig`]) {
+      for (const route of [adminStores, adminPayments, adminCatalog]) expect((await route(as(cookie))).status).toBe(403);
+      for (const route of [adminStoreAct, adminPay, adminImport]) {
+        expect((await route(as(cookie, { method: "POST", body: JSON.stringify({ storeId, action: "suspend" }) }))).status).toBe(403);
+      }
+    }
+    expect((await getStore(storeId))?.status).toBe("active");
+  });
+
+  it("shows shops and their payments without sales, prices or keys", async () => {
+    const { storeId, organizationId } = await shop();
+    await upsertProduct(storeId, { sku: "SECRET-SKU", nameHy: "Գաղտնի ապրանք", nameRu: "x", adgCode: "0401", salePriceAmd: 98765 });
+    await createInvoice(organizationId, "pro", "bank");
+    const store = (await getStore(storeId))!;
+    const shops = await (await adminStores(as(boss()))).text();
+    expect(JSON.parse(shops).stores[0]).toMatchObject({ id: storeId, productCount: 1, subscription: { planId: "start", status: "trial" } });
+    for (const secret of [store.syncToken, "SECRET-SKU", "98765", "passwordHash", "bindToken", "receipt", "totalAmd"]) expect(shops).not.toContain(secret);
+    expect((await (await adminPayments(as(boss()))).json()).payments).toMatchObject([{ storeId, planId: "pro", amountAmd: 7000, status: "pending" }]);
+  });
+
+  it("confirms a bank transfer once and cannot cancel it afterwards", async () => {
+    const { organizationId } = await shop();
+    const { billNo } = await createInvoice(organizationId, "pro", "bank");
+    expect((await adminPay(post({ action: "confirm", billNo }))).status).toBe(200);
+    expect((await getSubscription(organizationId))).toMatchObject({ planId: "pro", status: "active" });
+    expect((await adminPay(post({ action: "cancel", billNo }))).status).toBe(409);
+  });
+
+  it("sets and clears limits by hand and pauses a shop", async () => {
+    const { storeId } = await shop();
+    const limits = async () => (await (await adminStores(as(boss()))).json()).stores[0].subscription;
+    await adminStoreAct(post({ action: "limits", storeId, maxTerminals: 7, maxBranches: 2 }));
+    expect(await limits()).toMatchObject({ maxTerminals: 7, maxBranches: 2, customLimits: true });
+    await adminStoreAct(post({ action: "limits", storeId, maxTerminals: null, maxBranches: null }));
+    expect(await limits()).toMatchObject({ maxTerminals: 1, maxBranches: 1, customLimits: false });
+    expect((await adminStoreAct(post({ action: "limits", storeId, maxTerminals: 0 }))).status).toBe(400);
+    await adminStoreAct(post({ action: "suspend", storeId }));
+    expect((await getStore(storeId))?.status).toBe("suspended");
+  });
+
+  it("loads goods into the chosen shop only", async () => {
+    const first = await shop();
+    const second = await shop();
+    const body = new FormData();
+    body.set("storeId", second.storeId);
+    body.set("file", new File([productTemplateCsv()], "goods.csv"));
+    expect(await (await adminImport(as(boss(), { method: "POST", body }))).json()).toMatchObject({ created: 1, updated: 0, errorCount: 0 });
+    expect(await listProducts(first.storeId, "all")).toHaveLength(0);
+    expect(await listProducts(second.storeId, "all")).toMatchObject([{ nameHy: "Կաթ 1 լ", salePriceAmd: 620, stockQty: 10 }]);
+  });
+
+  it("reads the common base from an ordinary shop file: its own column names, lost zeros, one language", () => {
+    const file = (text: string) => parseCatalogUpload("base.csv", Buffer.from(text));
+    expect(file("Наименование;Код ԱՏԳ ԱԱ;Штрихкод\nМолоко;401;4850000000013\n").rows).toMatchObject([{ nameHy: "Молоко", nameRu: "Молоко", atgCode: "0401", barcode: "4850000000013" }]);
+    expect(file("Наименование;Цена\nМолоко;500\n").errors).toMatchObject([{ message: "missing_required_columns" }]);
+    expect(parseCatalogUpload("t.csv", Buffer.from(catalogTemplateCsv()))).toMatchObject({ errors: [], rows: [{ barcode: "", nameRu: "Молоко 1 л" }] });
   });
 });

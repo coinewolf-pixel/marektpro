@@ -1,36 +1,41 @@
-import { adminFromRequest, adminUnlinkTerminal, adminUpdateStore, inspectStore, listAdminStores } from "@/lib/admin";
+import { adminFromRequest, adminUnlinkTerminal, adminUpdateStore, listAdminStores, listTariffPlans } from "@/lib/admin";
 import { handleDomain, ok, readJson } from "@/lib/api";
-
-function deny() {
-  return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
-}
+import { DomainError } from "@/lib/domain-error";
+import { jsonError } from "@/lib/rbac-http";
 
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return deny();
-  const storeId = new URL(request.url).searchParams.get("storeId");
-  if (storeId) return ok(await inspectStore(storeId));
-  return ok({ stores: await listAdminStores() });
+  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  return ok({ stores: await listAdminStores(), plans: await listTariffPlans() });
+}
+
+/** null возвращает лимит тарифа. */
+function limit(value: number | null | undefined): number | null {
+  if (value == null) return null;
+  if (!Number.isInteger(value) || value < 1 || value > 1000) throw new DomainError("invalid_limit");
+  return value;
 }
 
 export async function POST(request: Request) {
-  if (!adminFromRequest(request)) return deny();
+  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
   try {
     const body = await readJson<{
-      action?: string;
+      action?: "suspend" | "activate" | "limits" | "unlink";
       storeId?: string;
       terminalId?: string;
-      status?: "active" | "suspended";
-      planId?: string;
-      seatLimit?: number;
       maxBranches?: number | null;
       maxTerminals?: number | null;
-      extendDays?: number;
     }>(request);
-    if (!body.storeId) return deny();
-    if (body.action === "unlink" && body.terminalId) {
-      return ok({ terminal: await adminUnlinkTerminal(body.storeId, body.terminalId) });
+    const storeId = body.storeId ?? "";
+    if (body.action === "suspend" || body.action === "activate") {
+      await adminUpdateStore(storeId, { status: body.action === "suspend" ? "suspended" : "active" });
+    } else if (body.action === "limits") {
+      await adminUpdateStore(storeId, { maxBranches: limit(body.maxBranches), maxTerminals: limit(body.maxTerminals) });
+    } else if (body.action === "unlink") {
+      await adminUnlinkTerminal(storeId, body.terminalId ?? "");
+    } else {
+      return jsonError("unknown_action", 400);
     }
-    return ok(await adminUpdateStore(body.storeId, body));
+    return ok({ ok: true });
   } catch (error) {
     return handleDomain(error);
   }
