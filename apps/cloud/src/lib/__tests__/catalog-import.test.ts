@@ -14,7 +14,7 @@ import { MASTER_CATALOG_SEED } from "../master-catalog-seed";
 import { atgHeadingCount, isOfficialAtgGoodsCode } from "../classifiers";
 import { listProducts, registerStore, upsertProduct, ingestSyncEvents, getStore } from "../domain";
 import { isRetailIndustry } from "@marketpro/shared";
-import { catalogResponseHasPrivateFields, contributeAnonymousCatalogFromProduct, toPublicCatalogItem } from "../master-catalog";
+import { catalogResponseHasPrivateFields, contributeAnonymousCatalogInDb, toPublicCatalogItem } from "../master-catalog";
 import { computeEan13CheckDigit } from "@marketpro/shared";
 
 describe("Master catalog seed and official ԱՏԳ ԱԱ codes", () => {
@@ -244,13 +244,13 @@ describe("Anonymous price-free crowd enrichment and industry isolation", () => {
       salePriceAmd: 400,
       barcodes: [],
     });
-    await contributeAnonymousCatalogFromProduct(registered.storeId, {
+    await mutateDb((db) => contributeAnonymousCatalogInDb(db, registered.storeId, {
       nameHy: "Կանաչի խանութ",
       nameRu: "Зелень магазина",
       adgCode: "0709",
       unit: "կգ",
       barcodes: [],
-    });
+    }));
     expect((await listMasterCatalog()).some((item) => item.nameHy === "Կանաչի խանութ")).toBe(false);
     expect((await listMasterCatalog()).length).toBe(before);
   });

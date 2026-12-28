@@ -5,6 +5,7 @@ import { PublicFooter, PublicHeader } from "@/components/PublicChrome";
 import { useLocale } from "@/components/LocaleProvider";
 import { LEGAL, telegramUrl } from "@/lib/legal-config";
 import { PaymentLogos } from "@/components/PaymentLogos";
+import { PlanCards } from "@/components/PlanCards";
 import { TelegramButton } from "@/components/TelegramButton";
 
 function ContactsBlock() {
@@ -142,31 +143,14 @@ export default function LandingPage() {
         <section className="section" id="pricing">
           <h2>{t("pricing.title")}</h2>
           <p className="lead">{t("pricing.subtitle")}</p>
-          <div className="grid-3" style={{ marginTop: 20 }}>
-            <article className="price">
-              <div>{t("pricing.start")}</div>
-              <strong>{t("pricing.startPrice")}</strong>
-              <p>{t("pricing.startDesc")}</p>
-              <Link className="btn btn-primary" href="/register">
-                {t("pricing.cta")}
-              </Link>
-            </article>
-            <article className="price">
-              <div>{t("pricing.pro")}</div>
-              <strong>{t("pricing.proPrice")}</strong>
-              <p>{t("pricing.proDesc")}</p>
-              <Link className="btn btn-navy" href="/register">
-                {t("pricing.cta")}
-              </Link>
-            </article>
-            <article className="price">
-              <div>{t("pricing.network")}</div>
-              <strong>{t("pricing.networkPrice")}</strong>
-              <p>{t("pricing.networkDesc")}</p>
-              <Link className="btn btn-ghost" href="/register">
-                {t("pricing.cta")}
-              </Link>
-            </article>
+          <div style={{ marginTop: 20 }}>
+            <PlanCards
+              action={() => (
+                <Link className="btn btn-primary" href="/register">
+                  {t("pricing.cta")}
+                </Link>
+              )}
+            />
           </div>
         </section>
 

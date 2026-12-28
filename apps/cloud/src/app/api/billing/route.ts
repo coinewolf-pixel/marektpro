@@ -7,7 +7,7 @@ import { LEGAL } from "@/lib/legal-config";
 import { listTariffPlans } from "@/lib/admin";
 
 export async function GET(request: Request) {
-  const session = requireOwner(request);
+  const session = requireOwner(request, { allowSuspended: true });
   if (session instanceof Response) return session;
   const bundle = await getSettingsBundle(session.storeId);
   return ok({
@@ -16,13 +16,13 @@ export async function GET(request: Request) {
     plans: await listTariffPlans(true),
     terminals: bundle.terminals,
     store: bundle.store,
-    idram: { url: IDRAM_PAYMENT_URL, recAccount: idramConfig().recAccount },
+    idram: { url: IDRAM_PAYMENT_URL, enabled: idramConfig().enabled },
     legal: LEGAL,
   });
 }
 
 export async function POST(request: Request) {
-  const session = requireOwner(request);
+  const session = requireOwner(request, { allowSuspended: true });
   if (session instanceof Response) return session;
   try {
     const body = await readJson<{ planId?: string; method?: string; locale?: string; action?: string; terminalId?: string }>(
@@ -34,8 +34,10 @@ export async function POST(request: Request) {
     if (!body.planId || !isPlanId(body.planId)) {
       return new Response(JSON.stringify({ error: "invalid_plan" }), { status: 400 });
     }
-    const invoice = await createInvoice(session.organizationId, body.planId, body.method ?? "idram");
     const cfg = idramConfig();
+    const method = body.method === "bank" ? "bank" : "idram";
+    if (method === "idram" && !cfg.enabled) return new Response(JSON.stringify({ error: "idram_disabled" }), { status: 409 });
+    const invoice = await createInvoice(session.organizationId, body.planId, method);
     return ok({
       invoice,
       checkout: {

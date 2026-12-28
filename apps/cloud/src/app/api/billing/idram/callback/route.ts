@@ -22,6 +22,7 @@ function plain(body: string, status = 200) {
 export async function POST(request: Request) {
   const fields = await parseFields(request);
   const cfg = idramConfig();
+  if (!cfg.enabled) return plain("NO", 400);
   const billNo = fields.EDP_BILL_NO ?? "";
   const invoice = await getInvoiceByBillNo(billNo);
   if (!invoice) return plain("NO", 400);

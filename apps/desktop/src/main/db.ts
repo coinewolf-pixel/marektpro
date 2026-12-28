@@ -270,6 +270,7 @@ export class MarketProDb {
     this.setMeta("stockSnapshot", "1");
     this.setMeta("stockSynced", "");
     this.setMeta("catalogCursor", "");
+    this.setMeta("masterCatalogVersion", "");
     const terminal = payload.terminal;
     const branch = payload.branch;
     return this.saveSettings({

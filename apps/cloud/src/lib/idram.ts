@@ -71,9 +71,9 @@ export function amountsMatch(received: string, expectedAmd: number): boolean {
   return Math.abs(value - expectedAmd) < 0.001;
 }
 
-export function idramConfig() {
-  return {
-    recAccount: process.env.IDRAM_REC_ACCOUNT || "100000000",
-    secretKey: process.env.EDP_SECRET_KEY || process.env.IDRAM_SECRET_KEY || "marketpro-idram-dev-secret",
-  };
+/** Без своих ключей Idram выключен: с известным всем ключом любой мог бы «оплатить» подписку поддельным ответом. */
+export function idramConfig(): { enabled: boolean; recAccount: string; secretKey: string } {
+  const recAccount = (process.env.IDRAM_REC_ACCOUNT || "").trim();
+  const secretKey = (process.env.EDP_SECRET_KEY || process.env.IDRAM_SECRET_KEY || "").trim();
+  return { enabled: Boolean(recAccount && secretKey), recAccount, secretKey };
 }

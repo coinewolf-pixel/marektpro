@@ -28,6 +28,12 @@ export function ensureChainShape(db: DatabaseShape): DatabaseShape {
   normalizeDatabase(db);
   db.branches ??= [];
   db.branchStock ??= [];
+  const productsByStore = new Map<string, Product[]>();
+  for (const product of db.products) {
+    const list = productsByStore.get(product.storeId);
+    if (list) list.push(product);
+    else productsByStore.set(product.storeId, [product]);
+  }
   for (const store of db.stores) {
     if (!store.publicId) store.publicId = newPublicId("ST");
     let branch = db.branches.find((b) => b.storeId === store.id && b.isDefault) ?? db.branches.find((b) => b.storeId === store.id);
@@ -61,9 +67,10 @@ export function ensureChainShape(db: DatabaseShape): DatabaseShape {
       if (terminal.boundAt === undefined) terminal.boundAt = null;
       if (terminal.lastSeenAt === undefined) terminal.lastSeenAt = null;
     }
-    for (const product of db.products.filter((p) => p.storeId === store.id)) {
-      for (const br of db.branches.filter((b) => b.storeId === store.id)) {
-        if (!db.branchStock.some((row) => row.branchId === br.id && row.productId === product.id)) {
+    const storeBranches = db.branches.filter((b) => b.storeId === store.id);
+    for (const product of productsByStore.get(store.id) ?? []) {
+      for (const br of storeBranches) {
+        if (!productStock(db, product.id).some((row) => row.branchId === br.id)) {
           const qty = br.isDefault ? product.stockQty : 0;
           db.branchStock.push({
             branchId: br.id,
@@ -131,8 +138,26 @@ export function operationalBranchId(db: DatabaseShape, storeId: string, raw?: st
   return fallback.id;
 }
 
+/** Остатки по товару. Строки только добавляются, поэтому указатель догоняет список, а не строится заново. */
+const stockIndexes = new WeakMap<BranchStock[], { size: number; byProduct: Map<string, BranchStock[]> }>();
+
+export function productStock(db: DatabaseShape, productId: string): BranchStock[] {
+  let index = stockIndexes.get(db.branchStock);
+  if (!index || index.size > db.branchStock.length) {
+    index = { size: 0, byProduct: new Map() };
+    stockIndexes.set(db.branchStock, index);
+  }
+  for (; index.size < db.branchStock.length; index.size++) {
+    const row = db.branchStock[index.size]!;
+    const rows = index.byProduct.get(row.productId);
+    if (rows) rows.push(row);
+    else index.byProduct.set(row.productId, [row]);
+  }
+  return index.byProduct.get(productId) ?? [];
+}
+
 export function stockRow(db: DatabaseShape, branchId: string, productId: string): BranchStock {
-  let row = db.branchStock.find((s) => s.branchId === branchId && s.productId === productId);
+  let row = productStock(db, productId).find((s) => s.branchId === branchId);
   if (!row) {
     row = { branchId, productId, stockQty: 0, quantity: 0, minStockQty: 0, salePriceAmd: null, priceOverride: null };
     db.branchStock.push(row);
@@ -142,7 +167,7 @@ export function stockRow(db: DatabaseShape, branchId: string, productId: string)
 
 export function overlayProduct(db: DatabaseShape, product: Product, branchFilter: BranchFilter): Product {
   if (branchFilter === "all") {
-    const rows = db.branchStock.filter((s) => s.productId === product.id);
+    const rows = productStock(db, product.id);
     const stockQty = rows.reduce((sum, row) => sum + row.stockQty, 0);
     const minStockQty = rows.reduce((sum, row) => sum + row.minStockQty, 0);
     return { ...product, stockQty, minStockQty };
@@ -158,7 +183,7 @@ export function overlayProduct(db: DatabaseShape, product: Product, branchFilter
 
 export function seedBranchStockForProduct(db: DatabaseShape, storeId: string, product: Product, initialBranchId?: string): void {
   for (const branch of db.branches.filter((b) => b.storeId === storeId)) {
-    if (db.branchStock.some((s) => s.branchId === branch.id && s.productId === product.id)) continue;
+    if (productStock(db, product.id).some((s) => s.branchId === branch.id)) continue;
     const qty = initialBranchId ? (branch.id === initialBranchId ? product.stockQty : 0) : branch.isDefault ? product.stockQty : 0;
     db.branchStock.push({
       branchId: branch.id,
@@ -174,7 +199,7 @@ export function seedBranchStockForProduct(db: DatabaseShape, storeId: string, pr
 
 export function seedStockForNewBranch(db: DatabaseShape, storeId: string, branchId: string): void {
   for (const product of db.products.filter((p) => p.storeId === storeId && p.isActive)) {
-    if (db.branchStock.some((s) => s.branchId === branchId && s.productId === product.id)) continue;
+    if (productStock(db, product.id).some((s) => s.branchId === branchId)) continue;
     db.branchStock.push({
       branchId,
       productId: product.id,
@@ -189,8 +214,9 @@ export function seedStockForNewBranch(db: DatabaseShape, storeId: string, branch
 
 export function syncCatalogStockMirror(db: DatabaseShape, product: Product): void {
   const storeBranches = new Set(db.branches.filter((b) => b.storeId === product.storeId).map((b) => b.id));
-  product.stockQty = db.branchStock.filter((s) => s.productId === product.id && storeBranches.has(s.branchId)).reduce((sum, s) => sum + s.stockQty, 0);
-  for (const row of db.branchStock.filter((s) => s.productId === product.id)) {
+  const rows = productStock(db, product.id);
+  product.stockQty = rows.filter((s) => storeBranches.has(s.branchId)).reduce((sum, s) => sum + s.stockQty, 0);
+  for (const row of rows) {
     row.quantity = row.stockQty;
   }
 }

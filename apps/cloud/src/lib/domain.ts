@@ -5,7 +5,9 @@ import {
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
 import { CLOUD_FEATURE_STOCK, defaultStoreIndustries, matchProductByBarcode, normalizeIndustries, roundQty, suggestQuickTile, type OutboxEvent, type Role } from "@marketpro/shared";
-import { evaluateSubscription, planPrice } from "./billing";
+import { addDays, evaluateSubscription } from "./billing";
+import { DomainError } from "./domain-error";
+import { assertStoreActive } from "./store-status";
 import {
   assertBranchCapacity,
   bindDeviceToSeat,
@@ -26,12 +28,13 @@ import {
   assertTerminalCapacity,
 } from "./chain";
 import { isOfficialClassifierCode } from "./classifiers";
-import { contributeAnonymousCatalogFromProduct, contributeAnonymousCatalogInDb, listMasterCatalog } from "./master-catalog";
+import { contributeAnonymousCatalogInDb, ensureMasterCatalogSeeded, masterCatalogVersion } from "./master-catalog";
 import { mutateDb, readDb } from "./persistence";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
 import { hashPassword, verifyPassword } from "./password";
 import { hashPin, isValidCashierPin } from "./pin";
+import type { ImportRow } from "./product-import";
 import type {
   Branch,
   BranchFilter,
@@ -51,17 +54,7 @@ import type {
   User,
 } from "./types";
 
-export class DomainError extends Error {
-  status: number;
-  messageHy?: string;
-  messageRu?: string;
-  constructor(message: string, status = 400, messageHy?: string, messageRu?: string) {
-    super(message);
-    this.status = status;
-    this.messageHy = messageHy;
-    this.messageRu = messageRu;
-  }
-}
+export { DomainError };
 
 function fromChain(error: unknown): never {
   if (error instanceof ChainError) {
@@ -233,14 +226,16 @@ export async function getStore(storeId: string): Promise<Store | undefined> {
 }
 
 export async function getStoreByToken(token: string): Promise<Store | undefined> {
-  return await (await readDb()).stores.find((s) => s.syncToken === token);
+  const store = (await readDb()).stores.find((s) => s.syncToken === token);
+  if (store) assertStoreActive(store);
+  return store;
 }
 
 /** Проверка кассы (.exe): токен магазина + касса, привязанная именно к этому устройству. */
 export async function terminalForDevice(token: string, terminalId: string, deviceId: string): Promise<Terminal | null> {
   const db = await readDb();
   const store = db.stores.find((s) => s.syncToken === token);
-  if (!store || !terminalId || !deviceId) return null;
+  if (!store || store.status === "suspended" || !terminalId || !deviceId) return null;
   return db.terminals.find((t) => t.storeId === store.id && t.id === terminalId && t.deviceId === deviceId) ?? null;
 }
 
@@ -292,14 +287,24 @@ function claimBarcodes(db: DatabaseShape, storeId: string, ownerId: string | nul
   return codes;
 }
 
-export async function upsertProduct(
-  storeId: string,
-  input: Partial<Product> & { sku: string; nameHy: string; nameRu: string; adgCode: string; industry?: string; category?: string },
-  branchId?: string | null
-) {
+type ProductInput = Partial<Product> & {
+  sku: string;
+  nameHy: string;
+  nameRu: string;
+  adgCode: string;
+  industry?: string;
+  category?: string;
+};
+
+export async function upsertProduct(storeId: string, input: ProductInput, branchId?: string | null) {
+  await ensureMasterCatalogSeeded();
+  return mutateDb((db) => upsertProductInDb(db, storeId, input, branchId));
+}
+
+function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInput, branchId?: string | null): Product {
   if (!isOfficialClassifierCode(input.adgCode)) throw new DomainError("invalid_classifier");
   if (!Number.isInteger(input.dep ?? 1) || (input.dep ?? 1) <= 0) throw new DomainError("invalid_dep");
-  const product = await mutateDb((db) => {
+  const save = (): Product => {
     const existing = input.id
       ? db.products.find((p) => p.id === input.id && p.storeId === storeId)
       : db.products.find((p) => p.storeId === storeId && p.sku === input.sku);
@@ -353,8 +358,9 @@ export async function upsertProduct(
     seedBranchStockForProduct(db, storeId, product, targetBranch);
     syncCatalogStockMirror(db, product);
     return overlayProduct(db, product, targetBranch);
-  });
-  await contributeAnonymousCatalogFromProduct(storeId, {
+  };
+  const product = save();
+  contributeAnonymousCatalogInDb(db, storeId, {
     nameHy: product.nameHy,
     nameRu: product.nameRu,
     adgCode: product.adgCode,
@@ -1167,14 +1173,20 @@ export async function getSubscription(organizationId: string): Promise<Subscript
 export async function createInvoice(organizationId: string, planId: PlanId, method: string) {
   return mutateDb((db) => {
     const plan = db.tariffPlans.find((p) => p.code === planId && p.isActive);
+    if (!plan) throw new DomainError("invalid_plan");
+    const same = db.invoices.find(
+      (i) =>
+        i.organizationId === organizationId && i.status === "pending" && i.planId === planId && i.method === method && i.amountAmd === plan.priceAmd
+    );
+    if (same) return same;
     const storeId = db.stores.find((s) => s.organizationId === organizationId)?.id ?? "";
     const invoice: Invoice = {
       id: newId(),
       organizationId,
       storeId,
-      billNo: `MP${Date.now()}`,
+      billNo: newBillNo(db),
       planId,
-      amountAmd: plan?.priceAmd ?? planPrice(planId),
+      amountAmd: plan.priceAmd,
       status: "pending",
       method,
       idramTransId: null,
@@ -1182,15 +1194,75 @@ export async function createInvoice(organizationId: string, planId: PlanId, meth
       paidAt: null,
     };
     db.invoices.push(invoice);
-    const sub = db.subscriptions.find((s) => s.organizationId === organizationId);
-    if (sub) {
-      sub.planId = planId;
-      if (plan) {
-        sub.seatLimit = plan.maxTerminals;
-        sub.maxBranches = null;
-        sub.maxTerminals = null;
-      }
-    }
+    return invoice;
+  });
+}
+
+function newBillNo(db: DatabaseShape): string {
+  let stamp = Date.now();
+  while (db.invoices.some((i) => i.billNo === `MP${stamp}`)) stamp += 1;
+  return `MP${stamp}`;
+}
+
+/** Оплачено: тариф и лимиты включаются только теперь, а оставшиеся дни прошлого периода сохраняются. */
+function activateSubscription(db: DatabaseShape, organizationId: string, planId: string, days: number): void {
+  const sub = db.subscriptions.find((s) => s.organizationId === organizationId);
+  if (!sub) return;
+  if (sub.planId !== planId) {
+    sub.planId = planId;
+    sub.seatLimit = db.tariffPlans.find((p) => p.code === planId)?.maxTerminals ?? sub.seatLimit;
+    sub.maxBranches = null;
+    sub.maxTerminals = null;
+  }
+  const end = Date.parse(sub.currentPeriodEnd);
+  sub.currentPeriodEnd = addDays(new Date(Math.max(Date.now(), Number.isFinite(end) ? end : 0)).toISOString(), days);
+  sub.status = "active";
+  sub.graceEndsAt = null;
+  // приостановленный магазин после оплаты снова открыт
+  for (const store of db.stores) if (store.organizationId === organizationId) store.status = "active";
+}
+
+export const PERIOD_DAYS = 30;
+export const MANUAL_PAYMENT_METHODS = ["cash", "bank", "card", "idram", "free"] as const;
+export type ManualPaymentMethod = (typeof MANUAL_PAYMENT_METHODS)[number];
+
+/** Владелец платформы принял деньги сам (наличные, перевод) или продлил бесплатно: запись остаётся в платежах. */
+export async function recordPayment(input: { storeId: string; planId: string; months: number; amountAmd: number; method: string }) {
+  const { months, amountAmd, method } = input;
+  if (!Number.isInteger(months) || months < 1 || months > 24) throw new DomainError("invalid_months");
+  if (!Number.isInteger(amountAmd) || amountAmd < 0 || amountAmd > 100_000_000) throw new DomainError("invalid_amount");
+  if (!(MANUAL_PAYMENT_METHODS as readonly string[]).includes(method)) throw new DomainError("invalid_method");
+  if ((method === "free") !== (amountAmd === 0)) throw new DomainError("invalid_amount");
+  return mutateDb((db) => {
+    const store = db.stores.find((s) => s.id === input.storeId);
+    if (!store) throw new DomainError("not_found", 404);
+    if (!db.tariffPlans.some((p) => p.code === input.planId)) throw new DomainError("invalid_plan");
+    const stamp = nowIso();
+    const invoice: Invoice = {
+      id: newId(),
+      organizationId: store.organizationId,
+      storeId: store.id,
+      billNo: newBillNo(db),
+      planId: input.planId,
+      amountAmd,
+      status: "paid",
+      method,
+      idramTransId: null,
+      createdAt: stamp,
+      paidAt: stamp,
+    };
+    db.invoices.push(invoice);
+    activateSubscription(db, store.organizationId, input.planId, months * PERIOD_DAYS);
+    return invoice;
+  });
+}
+
+export async function cancelInvoice(billNo: string) {
+  return mutateDb((db) => {
+    const invoice = db.invoices.find((i) => i.billNo === billNo);
+    if (!invoice) throw new DomainError("invoice_missing", 404);
+    if (invoice.status !== "pending") throw new DomainError("invoice_closed", 409);
+    invoice.status = "cancelled";
     return invoice;
   });
 }
@@ -1199,7 +1271,7 @@ export async function getInvoiceByBillNo(billNo: string) {
   return await (await readDb()).invoices.find((i) => i.billNo === billNo);
 }
 
-export async function markInvoicePaid(billNo: string, transId: string) {
+export async function markInvoicePaid(billNo: string, transId: string | null) {
   return mutateDb((db) => {
     const invoice = db.invoices.find((i) => i.billNo === billNo);
     if (!invoice) throw new DomainError("invoice_missing", 404);
@@ -1207,13 +1279,7 @@ export async function markInvoicePaid(billNo: string, transId: string) {
     invoice.status = "paid";
     invoice.idramTransId = transId;
     invoice.paidAt = nowIso();
-    const sub = db.subscriptions.find((s) => s.organizationId === invoice.organizationId);
-    if (sub) {
-      sub.planId = invoice.planId;
-      sub.status = "active";
-      sub.currentPeriodEnd = new Date(Date.now() + 30 * 86400000).toISOString();
-      sub.graceEndsAt = null;
-    }
+    activateSubscription(db, invoice.organizationId, invoice.planId, PERIOD_DAYS);
     return invoice;
   });
 }
@@ -1227,7 +1293,10 @@ export async function ingestSyncEvents(
   events: OutboxEvent[],
   meta?: { deviceId?: string; branchId?: string }
 ) {
+  await ensureMasterCatalogSeeded();
   return mutateDb((db) => {
+    const owner = db.stores.find((s) => s.id === storeId);
+    if (owner) assertStoreActive(owner);
     let terminal: Terminal | undefined;
     if (meta?.deviceId) {
       try {
@@ -1528,12 +1597,19 @@ function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: 
 export const CLOUD_FEATURES: string[] = [CLOUD_FEATURE_STOCK];
 const PULL_OVERLAP_MS = 2 * 60_000;
 
-export async function pullCatalog(storeId: string, since?: string, meta?: { deviceId?: string; branchId?: string; terminalId?: string }) {
+export async function pullCatalog(
+  storeId: string,
+  since?: string,
+  meta?: { deviceId?: string; branchId?: string; terminalId?: string; catalogVersion?: string }
+) {
   // время до чтения базы, а выборка с запасом: правка, которая сохранялась в этот момент, не потеряется
   const serverTime = nowIso();
+  await ensureMasterCatalogSeeded();
   const sinceMs = since ? Date.parse(since) : NaN;
   const from = Number.isFinite(sinceMs) ? new Date(sinceMs - PULL_OVERLAP_MS).toISOString() : "";
   const db = await readDb();
+  const owner = db.stores.find((s) => s.id === storeId);
+  if (owner) assertStoreActive(owner);
   let terminal: Terminal | undefined;
   if (meta?.deviceId) {
     try {
@@ -1546,7 +1622,10 @@ export async function pullCatalog(storeId: string, since?: string, meta?: { devi
   const products = db.products
     .filter((p) => p.storeId === storeId && p.updatedAt >= from)
     .map((p) => overlayProduct(db, p, branchId ?? "all"));
-  const store = await getStore(storeId);
+  const store = owner;
+  const catalogVersion = masterCatalogVersion(db);
+  // общая база отдаётся только когда изменилась: это тысячи строк, а касса спрашивает каждые 15 секунд
+  const catalog = meta?.catalogVersion === catalogVersion ? [] : db.masterCatalog;
   const branch = branchId ? getBranch(db, storeId, branchId) : defaultBranch(db, storeId);
   const resolvedTerminal = terminal ?? (branch ? db.terminals.find((t) => t.branchId === branch.id) : await getTerminal(storeId));
   return {
@@ -1556,7 +1635,8 @@ export async function pullCatalog(storeId: string, since?: string, meta?: { devi
     terminal: resolvedTerminal ? { ...resolvedTerminal, useExtPOS: resolvedTerminal.useExtPOS } : null,
     products,
     staff: db.users.filter((u) => u.storeId === storeId).map(desktopStaff),
-    masterCatalog: (await listMasterCatalog()).map((item) => ({
+    catalogVersion,
+    masterCatalog: catalog.map((item) => ({
       id: item.id,
       barcode: item.barcode,
       nameHy: item.nameHy,
@@ -1583,30 +1663,64 @@ export async function desktopBootstrap(storeId: string, deviceId?: string) {
   };
 }
 
+/**
+ * Загрузка товаров файлом: либо весь файл, либо ничего. Товар узнаём по артикулу, затем по штрихкоду,
+ * а если в строке нет ни того ни другого, то по названию.
+ */
 export async function importProducts(
   storeId: string,
-  rows: Array<{ sku: string; nameHy: string; nameRu: string; adgCode: string; price: number; barcode?: string; unit?: string; qty?: number; costPrice?: number | null }>,
+  rows: ImportRow[],
   branchId?: string | null
-) {
-  const created = [];
-  for (const row of rows) {
-    const product = await upsertProduct(
-      storeId,
-      {
-        sku: row.sku,
-        nameHy: row.nameHy,
-        nameRu: row.nameRu || row.nameHy,
-        adgCode: row.adgCode,
-        salePriceAmd: row.price,
-        unit: row.unit ?? "հատ",
-        barcodes: row.barcode ? [row.barcode] : [],
-        stockQty: row.qty ?? 0,
-        ...(row.costPrice != null ? { costPriceAmd: row.costPrice } : {}),
-        dep: (await getStore(storeId))?.defaultDep ?? 1,
-      },
-      branchId
-    );
-    created.push(product);
-  }
-  return created;
+): Promise<{ created: number; updated: number; products: Product[] }> {
+  await ensureMasterCatalogSeeded();
+  return mutateDb((db) => {
+    const store = db.stores.find((s) => s.id === storeId);
+    if (!store) throw new DomainError("not_found", 404);
+    const bySku = new Map<string, Product>();
+    const byBarcode = new Map<string, Product>();
+    const byName = new Map<string, Product>();
+    const nameKey = (name: string) => name.trim().toLowerCase();
+    const remember = (p: Product) => {
+      bySku.set(p.sku, p);
+      if (!p.isActive) return;
+      for (const code of p.barcodes) byBarcode.set(code, p);
+      byName.set(nameKey(p.nameHy), p);
+    };
+    for (const p of db.products) if (p.storeId === storeId) remember(p);
+    let created = 0;
+    let nextSku = 1;
+    const products = rows.map((row) => {
+      const known =
+        (row.sku ? bySku.get(row.sku) : undefined) ??
+        (row.barcode ? byBarcode.get(row.barcode) : undefined) ??
+        (!row.sku && !row.barcode ? byName.get(nameKey(row.nameHy)) : undefined);
+      if (!known) created += 1;
+      let sku = row.sku || known?.sku || row.barcode || "";
+      while (!sku) {
+        const candidate = `IMP-${nextSku++}`;
+        if (!bySku.has(candidate)) sku = candidate;
+      }
+      const saved = upsertProductInDb(
+        db,
+        storeId,
+        {
+          ...(known ? { id: known.id } : {}),
+          sku,
+          nameHy: row.nameHy,
+          nameRu: row.nameRu || row.nameHy,
+          adgCode: row.adgCode,
+          salePriceAmd: row.price,
+          ...(row.unit || !known ? { unit: row.unit ?? "հատ" } : {}),
+          ...(row.barcode ? { barcodes: [...new Set([...(known?.barcodes ?? []), row.barcode])] } : {}),
+          stockQty: row.qty ?? 0,
+          ...(row.costPrice != null ? { costPriceAmd: row.costPrice } : {}),
+          dep: known?.dep ?? store.defaultDep ?? 1,
+        },
+        branchId
+      );
+      remember(db.products.find((p) => p.id === saved.id)!);
+      return saved;
+    });
+    return { created, updated: products.length - created, products };
+  });
 }

@@ -1,31 +1,35 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { formatAmdAmount } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { PaymentLogos } from "@/components/PaymentLogos";
+import { PlanCards, type PublicPlan } from "@/components/PlanCards";
 import { TelegramButton } from "@/components/TelegramButton";
+import { formatDate } from "@/lib/format";
 import { LEGAL } from "@/lib/legal-config";
+import type { CloudI18nKey } from "@/lib/i18n";
 
 interface BillingState {
-  subscription: { planId: string; status: string; currentPeriodEnd: string; trialEndsAt: string } | null;
-  invoices: Array<{ billNo: string; amountAmd: number; status: string; planId: string }>;
-  terminals?: Array<{ id: string; publicId: string; deviceId: string | null }>;
+  subscription: { planId: string; status: string; currentPeriodEnd: string; maxTerminals: number | null } | null;
+  invoices: Array<{ billNo: string; amountAmd: number; status: string; planId: string; createdAt: string }>;
+  plans: PublicPlan[];
+  terminals?: Array<{ id: string; publicId: string; name: string; deviceId: string | null }>;
   store?: { publicId: string } | null;
+  idram: { enabled: boolean };
 }
 
 export default function BillingPage() {
   const { t, locale } = useLocale();
   const [data, setData] = useState<BillingState | null>(null);
   const [error, setError] = useState("");
-  const [checkout, setCheckout] = useState<{ action: string; fields: Record<string, string> } | null>(null);
+  const [busy, setBusy] = useState(false);
   const [invoice, setInvoice] = useState<{ billNo: string; amountAmd: number } | null>(null);
 
   async function load() {
     const res = await fetch("/api/billing");
-    if (!res.ok) {
-      setError(t("error.forbidden"));
-      return;
-    }
+    if (!res.ok) return setError(t("error.forbidden"));
     setData(await res.json());
   }
 
@@ -33,19 +37,43 @@ export default function BillingPage() {
     void load();
   }, []);
 
-  async function pay(planId: string, method: string) {
-    const res = await fetch("/api/billing", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ planId, method, locale }),
-    });
-    const body = (await res.json()) as {
-      invoice: { billNo: string; amountAmd: number };
-      checkout: { action: string; fields: Record<string, string> };
-    };
-    setInvoice(method === "bank" ? body.invoice : null);
-    setCheckout(method === "idram" ? body.checkout : null);
-    await load();
+  async function pay(planId: string, method: "idram" | "bank") {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/billing", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ planId, method, locale }),
+      });
+      if (!res.ok) return setError(t("common.error"));
+      const body = (await res.json()) as {
+        invoice: { billNo: string; amountAmd: number };
+        checkout: { action: string; fields: Record<string, string> };
+      };
+      if (method === "bank") {
+        setInvoice(body.invoice);
+        return void load();
+      }
+      // Idram принимает оплату на своей странице
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = body.checkout.action;
+      for (const [name, value] of Object.entries(body.checkout.fields)) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        form.append(input);
+      }
+      document.body.append(form);
+      form.submit();
+    } catch {
+      setError(t("error.network"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function unlink(terminalId: string) {
@@ -57,139 +85,143 @@ export default function BillingPage() {
     await load();
   }
 
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return <p>{t("common.loading")}</p>;
+  if (!data) return <p className={error ? "error" : "muted"}>{error || t("common.loading")}</p>;
 
   const status = data.subscription?.status ?? "expired";
-  const statusLabel =
-    status === "trial" ? t("billing.trial") : status === "active" ? t("billing.active") : status === "grace" ? t("billing.grace") : t("billing.expired");
-  const company = locale === "hy" ? LEGAL.companyNameHy : LEGAL.companyNameRu;
-  const address = locale === "hy" ? LEGAL.addressHy : LEGAL.addressRu;
-  const bank = locale === "hy" ? LEGAL.bankNameHy : LEGAL.bankNameRu;
-  const plan = (data.subscription?.planId ?? "start") as keyof typeof LEGAL.plans;
-  const seatLimit = LEGAL.plans[plan]?.tills ?? 1;
-  const activeSeats = (data.terminals ?? []).filter((row) => row.deviceId).length;
+  const plan = data.plans.find((p) => p.code === data.subscription?.planId);
+  const planName = (code: string) => {
+    const found = data.plans.find((p) => p.code === code);
+    return found ? (locale === "hy" ? found.nameHy : found.nameRu) : code;
+  };
+  const seats = data.subscription?.maxTerminals ?? plan?.maxTerminals ?? 1;
+  const bound = (data.terminals ?? []).filter((row) => row.deviceId);
 
   return (
     <div className="page">
-      <h1>{t("app.billing")}</h1>
-      <div className={`banner ${status === "expired" || status === "grace" ? "warn" : ""}`}>
-        {statusLabel} · {data.subscription?.planId === "pro" ? t("billing.planPro") : data.subscription?.planId === "network" ? t("billing.planNetwork") : t("billing.planStart")} · {t("billing.until")}{" "}
-        {(data.subscription?.currentPeriodEnd ?? data.subscription?.trialEndsAt ?? "").slice(0, 10)}
+      <div className="page-head">
+        <h1>{t("app.billing")}</h1>
+        {data.store?.publicId ? <span className="id-chip">{data.store.publicId}</span> : null}
       </div>
-      {data.store?.publicId ? (
-        <p>
-          {t("ids.store")}: <span className="id-chip">{data.store.publicId}</span>
-        </p>
+      <div className={status === "expired" || status === "grace" ? "banner warn" : "banner"}>
+        <b>{planName(data.subscription?.planId ?? "start")}</b> · {t(`billing.${status}` as CloudI18nKey)} · {t("billing.until")}{" "}
+        {formatDate(data.subscription?.currentPeriodEnd ?? "")} · {t("billing.seats")}: {bound.length} / {seats}
+      </div>
+      {error ? <p className="error">{error}</p> : null}
+
+      <PlanCards
+        plans={data.plans}
+        current={data.subscription?.planId}
+        action={(p) => (
+          <>
+            {data.idram.enabled ? (
+              <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void pay(p.code, "idram")}>
+                {t("billing.payIdram")}
+              </button>
+            ) : null}
+            <button
+              className={data.idram.enabled ? "btn btn-ghost" : "btn btn-primary"}
+              type="button"
+              disabled={busy}
+              onClick={() => void pay(p.code, "bank")}
+            >
+              {t("billing.invoice")}
+            </button>
+          </>
+        )}
+      />
+      {data.idram.enabled ? <PaymentLogos /> : null}
+
+      {invoice ? (
+        <div className="card">
+          <h3>
+            {t("billing.invoice")} № {invoice.billNo}
+          </h3>
+          <dl className="facts">
+            <dt>{t("hero.total")}</dt>
+            <dd>
+              <b>
+                {formatAmdAmount(invoice.amountAmd)} {t("common.amd")}
+              </b>
+            </dd>
+            <dt>{t("billing.receiver")}</dt>
+            <dd>
+              {locale === "hy" ? LEGAL.companyNameHy : LEGAL.companyNameRu}, {t("contacts.tin")} {LEGAL.tin}
+            </dd>
+            <dt>{t("billing.account")}</dt>
+            <dd>
+              {LEGAL.bankAccount}, {locale === "hy" ? LEGAL.bankNameHy : LEGAL.bankNameRu}
+            </dd>
+          </dl>
+          <p className="muted">{t("billing.invoiceHint")}</p>
+        </div>
       ) : null}
-      <p>
-        {t("billing.seats")}: {activeSeats} / {seatLimit}
-      </p>
-      <PaymentLogos />
+
+      {data.invoices.length > 0 ? (
+        <div className="card">
+          <h3>{t("billing.history")}</h3>
+          <table className="table stack">
+            <thead>
+              <tr>
+                <th>№</th>
+                <th>{t("billing.date")}</th>
+                <th>{t("billing.plan")}</th>
+                <th className="num">{t("hero.total")}</th>
+                <th>{t("billing.state")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...data.invoices].reverse().map((inv) => (
+                <tr key={inv.billNo}>
+                  <td>{inv.billNo}</td>
+                  <td data-label={t("billing.date")}>{formatDate(inv.createdAt)}</td>
+                  <td data-label={t("billing.plan")}>{planName(inv.planId)}</td>
+                  <td data-label={t("hero.total")} className="num">
+                    {formatAmdAmount(inv.amountAmd)} {t("common.amd")}
+                  </td>
+                  <td data-label={t("billing.state")}>
+                    <span className={inv.status === "paid" ? "tag ok" : inv.status === "pending" ? "tag warn" : "tag"}>
+                      {t(`billing.invoice.${inv.status}` as CloudI18nKey)}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {bound.length > 0 ? (
+        <div className="card">
+          <h3>{t("settings.terminals")}</h3>
+          <table className="table">
+            <tbody>
+              {bound.map((terminal) => (
+                <tr key={terminal.id}>
+                  <td>
+                    <b>{terminal.name}</b> <span className="id-chip">{terminal.publicId}</span>
+                  </td>
+                  <td className="actions">
+                    <ConfirmButton
+                      className="btn btn-ghost btn-sm"
+                      label={t("license.unlink")}
+                      sure={t("license.unlinkSure")}
+                      onConfirm={() => void unlink(terminal.id)}
+                    >
+                      {t("license.unlink")}
+                    </ConfirmButton>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
       <div className="card billing-help">
         <h3>{t("billing.helpTitle")}</h3>
         <p>{t("billing.helpBody")}</p>
-        <p>
-          {LEGAL.supportEmail} · {LEGAL.telegram}
-        </p>
         <TelegramButton label={t("contacts.writeTelegram")} />
       </div>
-      <div className="grid-3">
-        {(["start", "pro", "network"] as const).map((planId) => (
-          <article className="price" key={planId}>
-            <div>{planId === "start" ? t("pricing.start") : planId === "pro" ? t("pricing.pro") : t("pricing.network")}</div>
-            <strong>
-              {LEGAL.plans[planId].priceAmd.toLocaleString("hy-AM")} {t("common.amd")}
-            </strong>
-            <p>
-              {LEGAL.plans[planId].tills} · {t("license.seats")}
-            </p>
-            <button className="btn btn-primary" type="button" onClick={() => void pay(planId, "idram")}>
-              {t("billing.payIdram")}
-            </button>
-            <button className="btn btn-ghost" type="button" onClick={() => void pay(planId, "bank")}>
-              {t("billing.invoice")}
-            </button>
-          </article>
-        ))}
-      </div>
-      {checkout ? (
-        <form className="card" method="POST" action={checkout.action} style={{ marginTop: 16 }}>
-          {Object.entries(checkout.fields).map(([name, value]) => (
-            <input key={name} type="hidden" name={name} value={value} />
-          ))}
-          <button className="btn btn-navy" type="submit">
-            {t("billing.payIdram")}
-          </button>
-        </form>
-      ) : null}
-      {invoice ? (
-        <div className="card">
-          <h3>{t("billing.invoice")}</h3>
-          <p>
-            {company} · {t("contacts.tin")} {LEGAL.tin}
-          </p>
-          <p>{address}</p>
-          <p>
-            {LEGAL.phone} · {LEGAL.email}
-          </p>
-          <p>
-            {invoice.billNo} · {invoice.amountAmd} {t("common.amd")}
-          </p>
-          <p>
-            {LEGAL.bankAccount} · {bank}
-          </p>
-        </div>
-      ) : null}
-      <div className="card">
-        <h3>{t("settings.terminals")}</h3>
-        <table className="table">
-          <thead>
-            <tr>
-              <th>{t("ids.terminal")}</th>
-              <th>{t("ids.device")}</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {(data.terminals ?? []).map((terminal) => (
-              <tr key={terminal.id}>
-                <td>
-                  <span className="id-chip">{terminal.publicId}</span>
-                </td>
-                <td>{terminal.deviceId ?? t("license.unbound")}</td>
-                <td>
-                  {terminal.deviceId ? (
-                    <button className="btn btn-ghost" type="button" onClick={() => void unlink(terminal.id)}>
-                      {t("license.unlink")}
-                    </button>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <table className="table">
-        <thead>
-          <tr>
-            <th>№</th>
-            <th>{t("billing.switch")}</th>
-            <th>{t("hero.total")}</th>
-            <th>{t("billing.active")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.invoices.map((inv) => (
-            <tr key={inv.billNo}>
-              <td>{inv.billNo}</td>
-              <td>{inv.planId === "start" ? t("pricing.start") : inv.planId === "pro" ? t("pricing.pro") : t("pricing.network")}</td>
-              <td>{inv.amountAmd.toLocaleString("hy-AM")}</td>
-              <td>{inv.status === "paid" ? t("billing.paidStatus") : t("billing.pending")}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }

@@ -33,6 +33,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [role, setRole] = useState<Role | null>(null);
   const [name, setName] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [suspended, setSuspended] = useState(false);
 
   useEffect(() => {
     void fetch("/api/auth/me").then(async (res) => {
@@ -40,7 +41,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         router.replace("/login");
         return;
       }
-      const data = (await res.json()) as { user: { role: Role; name: string } };
+      const data = (await res.json()) as { user: { role: Role; name: string }; suspended?: boolean };
+      setSuspended(Boolean(data.suspended));
       setRole(data.user.role);
       setName(data.user.name);
     });
@@ -95,7 +97,25 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Icon name="logout" />
           </button>
         </header>
-        <main className="app-main">{children}</main>
+        <main className="app-main">
+          {suspended && pathname !== "/app/billing" ? (
+            <div className="card empty">
+              <Icon name="alert" size={34} />
+              <h2>{t("app.suspended")}</h2>
+              <p>{t("app.suspendedText")}</p>
+              {role === "owner" ? (
+                <Link className="btn btn-primary" href="/app/billing">
+                  {t("app.billing")}
+                </Link>
+              ) : null}
+              <a className="btn btn-ghost" href={telegramUrl()} target="_blank" rel="noopener noreferrer">
+                {t("app.support")}
+              </a>
+            </div>
+          ) : (
+            children
+          )}
+        </main>
       </div>
       {menuOpen ? (
         <div className="sheet-back" onClick={() => setMenuOpen(false)}>

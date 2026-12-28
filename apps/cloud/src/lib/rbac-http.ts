@@ -1,3 +1,4 @@
+import { STORE_SUSPENDED, isStoreSuspended } from "./store-status";
 import { hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { readSession, SESSION_COOKIE, type SessionPayload } from "./session";
 
@@ -20,9 +21,13 @@ export function sessionFromRequest(request: Request): SessionPayload | null {
   return readSession(token);
 }
 
-export function requireSession(request: Request): SessionPayload | Response {
+/** `allowSuspended`: приостановленному магазину остаются вход и оплата, всё остальное закрыто. */
+export function requireSession(request: Request, options: { allowSuspended?: boolean } = {}): SessionPayload | Response {
   const session = sessionFromRequest(request);
   if (!session) return jsonError("unauthorized", 401);
+  if (!options.allowSuspended && isStoreSuspended(session.storeId)) {
+    return new Response(JSON.stringify(STORE_SUSPENDED), { status: 403, headers: { "content-type": "application/json" } });
+  }
   return session;
 }
 
@@ -36,8 +41,8 @@ export function requirePermission(
   return session;
 }
 
-export function requireOwner(request: Request): SessionPayload | Response {
-  const session = requireSession(request);
+export function requireOwner(request: Request, options: { allowSuspended?: boolean } = {}): SessionPayload | Response {
+  const session = requireSession(request, options);
   if (session instanceof Response) return session;
   if (session.role !== "owner") return jsonError("forbidden", 403);
   return session;

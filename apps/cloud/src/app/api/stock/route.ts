@@ -31,8 +31,8 @@ export async function POST(request: Request) {
       const { rows, errors } = parseProductFile(file.name, buf);
       // файл с ошибками не импортируется наполовину: сначала владелец исправляет строки по списку
       if (errors.length > 0) return ok({ imported: 0, errors: errors.slice(0, 50), errorCount: errors.length });
-      const products = await importProducts(session.storeId, rows, String(form.get("branchId") || "") || null);
-      return ok({ imported: products.length, errors: [], errorCount: 0 });
+      const { created, updated } = await importProducts(session.storeId, rows, String(form.get("branchId") || "") || null);
+      return ok({ imported: created + updated, created, updated, errors: [], errorCount: 0 });
     }
     const body = await readJson<{
       batchId?: string;

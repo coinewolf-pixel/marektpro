@@ -421,7 +421,10 @@ export function App() {
 
   return (
     <div className="app">
-      <UpdateBanner locale={locale} />
+      <div className="banners">
+        <UpdateBanner locale={locale} />
+        {sync?.notice && <div className="update-banner warn">{sync.notice} {dt(locale, "status.salesGoOn")}</div>}
+      </div>
       <header className="topbar">
         <div className="brand">
           {dt(locale, "app.title")}

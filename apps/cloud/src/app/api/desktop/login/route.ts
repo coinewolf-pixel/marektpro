@@ -3,6 +3,7 @@ import { handleDomain, ok, readJson } from "@/lib/api";
 import { isValidEmail } from "@/lib/email";
 import { clientIp, rateLimit, rateLimitClear } from "@/lib/rate-limit";
 import { signSession } from "@/lib/session";
+import { assertStoreActive } from "@/lib/store-status";
 
 export async function POST(request: Request) {
   try {
@@ -25,6 +26,7 @@ export async function POST(request: Request) {
         headers: { "content-type": "application/json" },
       });
     }
+    assertStoreActive(store);
     const token = signSession({
       userId: user.id,
       organizationId: user.organizationId,

@@ -2,6 +2,7 @@ import { unzipSync, strFromU8 } from "fflate";
 import { isOfficialClassifierCode } from "./classifiers";
 
 export interface ImportRow {
+  /** Пусто, если в файле нет колонки артикула. */
   sku: string;
   nameHy: string;
   nameRu: string;
@@ -217,7 +218,7 @@ export function mapTable(table: Table): ParsedImport {
       continue;
     }
     rows.push({
-      sku: pick(col.sku) || barcode || `IMP-${line}`,
+      sku: pick(col.sku),
       nameHy,
       nameRu,
       adgCode,

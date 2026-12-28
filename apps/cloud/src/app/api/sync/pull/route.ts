@@ -21,7 +21,8 @@ export async function GET(request: Request) {
     const since = url.searchParams.get("since") ?? undefined;
     const deviceId = url.searchParams.get("deviceId") ?? undefined;
     const branchId = url.searchParams.get("branchId") ?? undefined;
-    return ok(await pullCatalog(storeId, since, { deviceId, branchId }));
+    const catalogVersion = url.searchParams.get("catalogVersion") ?? undefined;
+    return ok(await pullCatalog(storeId, since, { deviceId, branchId, catalogVersion }));
   } catch (error) {
     return handleDomain(error);
   }

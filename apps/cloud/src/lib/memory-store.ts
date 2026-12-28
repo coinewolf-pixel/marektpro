@@ -11,7 +11,8 @@ export function readMemoryDb(): DatabaseShape {
 
 export async function mutateMemoryDb<T>(fn: (db: DatabaseShape) => T): Promise<T> {
   const run = writeChain.then(() => {
-    const db = ensureChainShape(normalizeDatabase(memory));
+    // как в настоящей базе: ошибка посреди изменения не оставляет половину записанной
+    const db = ensureChainShape(normalizeDatabase(structuredClone(memory)));
     const result = fn(db);
     memory = db;
     return result;

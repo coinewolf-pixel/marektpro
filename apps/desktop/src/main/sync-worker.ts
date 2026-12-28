@@ -13,6 +13,7 @@ export interface SyncPullResponse {
   staff?: BootstrapStaff[];
   serverTime?: string;
   features?: string[];
+  catalogVersion?: string;
   store?: { id?: string; publicId?: string; industries?: string[]; allIndustries?: boolean };
   branch?: { id?: string; publicId?: string };
   terminal?: { id?: string; publicId?: string; bindToken?: string };
@@ -43,6 +44,8 @@ export class SyncWorker {
   private lastError: string | null = null;
   /** Облако умеет принимать складские события; старое их молча теряло бы, поэтому до обновления они ждут. */
   private cloudStock = false;
+  /** Причина отказа словами сайта (магазин приостановлен, лимит касс): её нужно показать, а не прятать за «офлайн». */
+  private notice: string | null = null;
   private nextAttemptAt = 0;
   private readonly fetchImpl: typeof fetch;
   private readonly intervalMs: number;
@@ -77,6 +80,7 @@ export class SyncWorker {
       pendingOutboxCount: this.options.db.pendingOutboxCount(),
       lastSyncAt: settings.lastSyncAt,
       lastError: this.lastError,
+      notice: this.notice,
       syncing: this.running,
     };
   }
@@ -145,8 +149,10 @@ export class SyncWorker {
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { messageHy?: string; messageRu?: string; error?: string };
       const locale = settings.locale === "ru" ? "ru" : "hy";
-      throw new Error((locale === "ru" ? body.messageRu : body.messageHy) || body.error || `sync bind HTTP ${res.status}`);
+      this.notice = (locale === "ru" ? body.messageRu : body.messageHy) || null;
+      throw new Error(this.notice || body.error || `sync bind HTTP ${res.status}`);
     }
+    this.notice = null;
     const body = (await res.json()) as {
       store?: { id?: string; publicId?: string };
       terminal?: { id?: string; publicId?: string; bindToken?: string; branchId?: string };
@@ -173,7 +179,8 @@ export class SyncWorker {
         const body = (await res.json().catch(() => null)) as SyncPullResponse | null;
         this.cloudStock = Boolean(body?.features?.includes(CLOUD_FEATURE_STOCK));
       }
-      return res.ok || res.status === 404 || res.status === 405;
+      // 403: сайт на связи, но магазин приостановлен; причину покажет следующий запрос
+      return res.ok || res.status === 403 || res.status === 404 || res.status === 405;
     } catch {
       try {
         const res = await this.fetchImpl(trimSlash(settings.cloudUrl), {
@@ -256,6 +263,7 @@ export class SyncWorker {
     if (since) params.set("since", since);
     if (settings.deviceId) params.set("deviceId", settings.deviceId);
     if (settings.branchId) params.set("branchId", settings.branchId);
+    params.set("catalogVersion", db.getMeta("masterCatalogVersion"));
     const query = params.toString() ? `?${params.toString()}` : "";
     const res = await this.fetchImpl(`${trimSlash(settings.cloudUrl)}/api/sync/pull${query}`, {
       method: "GET",
@@ -274,6 +282,7 @@ export class SyncWorker {
     if (stock) db.setMeta("stockSynced", "1");
     if (Array.isArray(body.masterCatalog) && body.masterCatalog.length > 0) {
       this.options.db.replaceMasterCatalog(body.masterCatalog);
+      db.setMeta("masterCatalogVersion", body.catalogVersion ?? "");
     }
     if (Array.isArray(body.staff) && body.staff.length > 0) {
       this.options.db.replaceStaff(body.staff);

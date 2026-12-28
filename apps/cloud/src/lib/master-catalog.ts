@@ -15,7 +15,9 @@ import {
   type CatalogImportRow,
 } from "./catalog-import";
 import { MASTER_CATALOG_SEED } from "./master-catalog-seed";
+import { prismaEnabled } from "./db-mode";
 import { newId, nowIso } from "./ids";
+import { getPrismaClient } from "./prisma-client";
 import { mutateDb, readDb } from "./persistence";
 import type { StoreIndustryProfile } from "@marketpro/shared";
 import type { DatabaseShape, MasterCatalogItem, Product, PublicMasterCatalogItem, Store } from "./types";
@@ -98,7 +100,23 @@ function isLegacySeedRow(item: { barcode?: string | null; nameHy: string; nameRu
   return LEGACY_SEED_BARCODE.test(item.barcode?.trim() ?? "") && SEED_NAME_KEYS.has(seedNameKey(item));
 }
 
+/** Меняется при любом добавлении, правке или удалении в общей базе. */
+export function masterCatalogVersion(db: DatabaseShape): string {
+  let latest = "";
+  for (const item of db.masterCatalog) if (item.updatedAt > latest) latest = item.updatedAt;
+  return `${db.masterCatalog.length}:${latest}`;
+}
+
+/** Начальное наполнение делается один раз: удалённое владельцем больше не возвращается. */
+let seeded = false;
+
 export async function ensureMasterCatalogSeeded(): Promise<void> {
+  if (seeded && prismaEnabled() && (await getPrismaClient().masterCatalogItem.count()) > 0) return;
+  await seedMasterCatalog();
+  seeded = true;
+}
+
+async function seedMasterCatalog(): Promise<void> {
   const db = await readDb();
   const hasLegacy = db.masterCatalog.some(isLegacySeedRow);
   if (hasLegacy) {
@@ -108,7 +126,7 @@ export async function ensureMasterCatalogSeeded(): Promise<void> {
       const kept: typeof store.masterCatalog = [];
       for (const item of store.masterCatalog) {
         if (isLegacySeedRow(item)) {
-          const cleaned = { ...item, barcode: "" };
+          const cleaned = { ...item, barcode: "", updatedAt: nowIso() };
           const key = catalogKey(cleaned);
           if (seen.has(key)) continue;
           seen.add(key);
@@ -120,23 +138,12 @@ export async function ensureMasterCatalogSeeded(): Promise<void> {
       store.masterCatalog = kept;
     });
   }
-  const refreshed = hasLegacy ? await readDb() : db;
-  const existing = new Set(refreshed.masterCatalog.map((item) => catalogKey(item)));
-  const missing = MASTER_CATALOG_SEED.filter((row) => isOfficialAtgGoodsCode(row.atgCode) && !existing.has(catalogKey(row)));
-  const needsIndustry = db.masterCatalog.some((item) => !item.industry);
-  if (missing.length === 0 && !needsIndustry && db.masterCatalog.length >= MASTER_CATALOG_SEED.length) return;
+  if (db.masterCatalog.length > 0) return;
   await mutateDb((store) => {
+    if (store.masterCatalog.length > 0) return;
     const stamp = nowIso();
-    const keys = new Set(store.masterCatalog.map((item) => catalogKey(item)));
-    for (const item of store.masterCatalog) {
-      if (!item.industry) item.industry = resolveIndustry(item);
-    }
     for (const row of MASTER_CATALOG_SEED) {
-      if (!isOfficialAtgGoodsCode(row.atgCode)) continue;
-      const key = catalogKey(row);
-      if (keys.has(key)) continue;
-      store.masterCatalog.push({ ...row, id: newId(), updatedAt: stamp });
-      keys.add(key);
+      if (isOfficialAtgGoodsCode(row.atgCode)) store.masterCatalog.push({ ...row, id: newId(), updatedAt: stamp });
     }
   });
 }
@@ -288,14 +295,6 @@ function contributeIntoDb(
     added += 1;
   }
   return added;
-}
-
-export async function contributeAnonymousCatalogFromProduct(
-  storeId: string,
-  product: Pick<Product, "nameHy" | "nameRu" | "adgCode" | "unit" | "barcodes"> & { industry?: string; category?: string }
-): Promise<number> {
-  await ensureMasterCatalogSeeded();
-  return mutateDb((db) => contributeIntoDb(db, db.stores.find((s) => s.id === storeId), product));
 }
 
 export function contributeAnonymousCatalogInDb(
