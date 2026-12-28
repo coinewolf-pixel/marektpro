@@ -31,6 +31,7 @@ export const ICON_PATHS = {
   moon: "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z",
   menu: "M4 6h16M4 12h16M4 18h16",
   telegram: "M21 4L3 11.2l5.5 2L19 6.5l-8 8.2v5l3-3.4 4 3L21 4z",
+  camera: "M4 8h3.5L9 5.5h6L16.5 8H20v11H4V8zM12 10a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z",
   pause: "M8 5v14M16 5v14",
 } as const;
 

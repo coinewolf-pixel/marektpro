@@ -9,6 +9,9 @@
       "@marketpro/hdm-protocol": [
         "../../packages/hdm-protocol/src/index.ts"
       ],
+      "@marketpro/camera": [
+        "../../packages/camera/src/index.ts"
+      ],
       "@marketpro/shared": [
         "../../packages/shared/src/index.ts"
       ]

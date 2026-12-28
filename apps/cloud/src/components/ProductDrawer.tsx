@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { generateInternalBarcode, suggestQuickTile } from "@marketpro/shared";
 import { AtgField } from "@/components/AtgField";
 import { useLocale } from "@/components/LocaleProvider";
+import { CameraButton, CameraScan } from "@/components/CameraScan";
 import { Icon } from "@/components/Icon";
 
 export interface CabinetProduct {
@@ -79,6 +80,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
 }) {
   const { t, locale } = useLocale();
   const [form, setForm] = useState(initial);
+  const [camera, setCamera] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [catalogHits, setCatalogHits] = useState<CatalogHit[]>([]);
@@ -99,6 +101,18 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
     const data = (await fetch(url).then((r) => r.json())) as { items?: CatalogHit[]; item?: CatalogHit | null };
     if (seq !== catalogSearchSeq.current) return;
     setCatalogHits(data.items ?? (data.item ? [data.item] : []));
+  }
+
+  function setBarcodes(value: string) {
+    const barcodes = splitCodes(value);
+    setForm({ ...form, barcodes: value, isQuickTile: form.id ? form.isQuickTile : suggestQuickTile(barcodes) });
+    void searchCatalog(barcodes[0] ?? value);
+  }
+
+  /** У товара может быть несколько кодов: следующий скан добавляется к прежним. */
+  function addBarcode(code: string) {
+    setCamera(false);
+    setBarcodes([...new Set([...splitCodes(form.barcodes), code])].join(", "));
   }
 
   function applyCatalog(item: CatalogHit) {
@@ -251,21 +265,13 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                 />
               </label>
             ) : null}
+            {camera ? <CameraScan onScan={addBarcode} onClose={() => setCamera(false)} /> : null}
             <label className="field">
               {t("products.barcodes")}
-              <input
-                value={form.barcodes}
-                onChange={(e: { target: HTMLInputElement }) => {
-                  const value = e.target.value;
-                  const barcodes = value.split(/[,\s]+/).filter(Boolean);
-                  setForm({
-                    ...form,
-                    barcodes: value,
-                    isQuickTile: form.id ? form.isQuickTile : suggestQuickTile(barcodes),
-                  });
-                  void searchCatalog(barcodes[0] ?? value);
-                }}
-              />
+              <span className="with-camera">
+                <input value={form.barcodes} onChange={(e: { target: HTMLInputElement }) => setBarcodes(e.target.value)} />
+                <CameraButton active={camera} onClick={() => setCamera(!camera)} />
+              </span>
               {!form.barcodes.trim() && !form.weightPlu.trim() ? (
                 <button
                   type="button"

@@ -4,6 +4,7 @@ import { UiProvider } from "@/components/UiProvider";
 import { getLocale } from "@/lib/locale";
 import { siteContacts } from "@/lib/site-contacts";
 import { getUiPrefs } from "@/lib/ui-prefs";
+import "@marketpro/camera/src/camera.css";
 import "./globals.css";
 
 export const metadata = {

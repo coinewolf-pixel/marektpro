@@ -22,6 +22,7 @@ import {
 import { useLocale } from "@/components/LocaleProvider";
 import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
 import { unitLabel } from "@/lib/units";
+import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon, type IconName } from "@/components/Icon";
 import { branchQuery, readStoredBranch } from "@/components/BranchFilter";
 import { useAutoRefresh } from "@/components/useAutoRefresh";
@@ -100,6 +101,9 @@ export default function PosPage() {
   const [method, setMethod] = useState<Method>("cash");
   const [tenderInput, setTenderInput] = useState("");
   const [notice, setNotice] = useState("");
+  const [camera, setCamera] = useState(false);
+  /** Ответ на скан камерой: что добавлено в чек. */
+  const [lastScan, setLastScan] = useState("");
   const [sale, setSale] = useState<Sale | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -180,6 +184,7 @@ export default function PosPage() {
 
   function onScan(value = query.trim()) {
     if (!value) return;
+    setLastScan("");
     const match = matchProductByBarcode(value, products);
     const typed = value === query.trim();
     const product =
@@ -192,6 +197,7 @@ export default function PosPage() {
       return;
     }
     add(product, match?.qty ?? 1);
+    setLastScan(`${name(product)} · ${money(product.salePriceAmd)}`);
     setQuery("");
   }
 
@@ -209,7 +215,7 @@ export default function PosPage() {
     setQueues((prev) => ({ ...prev, [slot]: lines }));
     setLines(queues[next] ?? []);
     setSlot(next);
-    searchRef.current?.focus();
+    if (!isTouch()) searchRef.current?.focus();
   }
 
   function hold() {
@@ -400,6 +406,7 @@ export default function PosPage() {
     <div className="till">
       <section className="till-main">
         {offline || (till && !till.shiftOpen) ? <div className="only-mobile till-top">{status}</div> : null}
+        {camera ? <CameraScan message={notice || lastScan} paused={busy} onScan={onScan} onClose={() => setCamera(false)} /> : null}
         <div className="till-bar">
           <label className="search-box">
             <Icon name="search" />
@@ -423,6 +430,7 @@ export default function PosPage() {
                 <Icon name="close" size={18} />
               </button>
             ) : null}
+            <CameraButton active={camera} onClick={() => setCamera(!camera)} />
           </label>
           <div className="till-slots" role="group" aria-label={t("pos.queue")}>
             {Array.from({ length: 9 }, (_, i) => i + 1).map((n) => (
@@ -438,7 +446,7 @@ export default function PosPage() {
             ))}
           </div>
         </div>
-        {notice ? <p className="banner">{notice}</p> : null}
+        {notice && !camera ? <p className="banner">{notice}</p> : null}
 
         <div className="till-cart">
           {cart.length === 0 ? (

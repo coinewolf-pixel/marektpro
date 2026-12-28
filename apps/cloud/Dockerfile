@@ -7,6 +7,7 @@ COPY apps/cloud/package.json apps/cloud/package.json
 COPY apps/desktop/package.json apps/desktop/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/hdm-protocol/package.json packages/hdm-protocol/package.json
+COPY packages/camera/package.json packages/camera/package.json
 COPY apps/cloud/prisma apps/cloud/prisma
 RUN npm ci
 

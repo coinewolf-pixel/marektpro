@@ -136,6 +136,11 @@ export function matchProductByBarcode<T extends MultiBarcodeProduct>(
     }
   }
 
+  // Американский UPC-A: одни сканеры и камеры дают 12 цифр, другие 13 с нулём впереди
+  const twin = /^0\d{12}$/.test(clean) ? clean.slice(1) : /^\d{12}$/.test(clean) ? `0${clean}` : "";
+  const same = twin && products.find((product) => product.barcodes.includes(twin));
+  if (same) return { product: same, qty: 1, isWeight: false };
+
   // 2. Weight barcode match by PLU
   const parsed = parseWeightBarcode(clean);
   if (parsed) {
