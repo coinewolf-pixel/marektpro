@@ -1,4 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { DomainError } from "./domain-error";
+import { readSetting, writeSetting } from "./platform-settings";
+import { seal, unseal } from "./secret-box";
 
 export const IDRAM_PAYMENT_URL = "https://banking.idram.am/Payment/GetPayment";
 
@@ -71,9 +74,62 @@ export function amountsMatch(received: string, expectedAmd: number): boolean {
   return Math.abs(value - expectedAmd) < 0.001;
 }
 
-/** Без своих ключей Idram выключен: с известным всем ключом любой мог бы «оплатить» подписку поддельным ответом. */
-export function idramConfig(): { enabled: boolean; recAccount: string; secretKey: string } {
+const KEY = "idram";
+const SECRET = "idram";
+
+interface StoredIdram {
+  recAccount: string;
+  /** Зашифрован, наружу не отдаётся. */
+  secret: string;
+}
+
+export interface IdramConfig {
+  enabled: boolean;
+  recAccount: string;
+  secretKey: string;
+  source: "admin" | "server" | null;
+}
+
+/**
+ * Ключи из /admin/settings, а если их там нет, из файла сервера.
+ * Без своих ключей Idram выключен: с известным всем ключом любой мог бы «оплатить» подписку поддельным ответом.
+ */
+export async function idramConfig(): Promise<IdramConfig> {
+  const stored = await readSetting<StoredIdram>(KEY);
+  const secret = stored ? unseal(SECRET, stored.secret) : null;
+  if (stored && secret) return { enabled: true, recAccount: stored.recAccount, secretKey: secret, source: "admin" };
   const recAccount = (process.env.IDRAM_REC_ACCOUNT || "").trim();
   const secretKey = (process.env.EDP_SECRET_KEY || process.env.IDRAM_SECRET_KEY || "").trim();
-  return { enabled: Boolean(recAccount && secretKey), recAccount, secretKey };
+  const enabled = Boolean(recAccount && secretKey);
+  return { enabled, recAccount, secretKey, source: enabled ? "server" : null };
+}
+
+/** Адреса, которые нужно передать Idram при подключении магазина. */
+export function idramUrls(siteUrl: string) {
+  const base = siteUrl.replace(/\/+$/, "");
+  return {
+    result: `${base}/api/billing/idram/callback`,
+    success: `${base}/api/billing/idram/return?ok=1`,
+    fail: `${base}/api/billing/idram/return?ok=0`,
+  };
+}
+
+/** Состояние для админки: без секретного ключа. */
+export async function idramStatus(siteUrl: string) {
+  const { enabled, recAccount, source } = await idramConfig();
+  return { enabled, recAccount, source, urls: idramUrls(siteUrl) };
+}
+
+export type IdramStatus = Awaited<ReturnType<typeof idramStatus>>;
+
+export async function saveIdram(input: { recAccount?: unknown; secretKey?: unknown }): Promise<void> {
+  const recAccount = String(input.recAccount ?? "").replace(/\s+/g, "");
+  const secretKey = String(input.secretKey ?? "").trim();
+  if (!/^\d{6,15}$/.test(recAccount)) throw new DomainError("idram_account");
+  if (secretKey.length < 6 || secretKey.length > 200) throw new DomainError("idram_secret");
+  await writeSetting(KEY, { recAccount, secret: seal(SECRET, secretKey) } satisfies StoredIdram);
+}
+
+export async function removeIdram(): Promise<void> {
+  await writeSetting(KEY, null);
 }

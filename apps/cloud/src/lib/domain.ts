@@ -1222,36 +1222,72 @@ export async function getSettingsBundle(storeId: string) {
   };
 }
 
+/** За пять дней до конца срока и пока он не оплачен: что показать владельцу на каждой странице кабинета. */
+export async function billingReminder(organizationId: string): Promise<{ status: string; endsAt: string; billNo: string | null } | null> {
+  const db = await readDb();
+  const saved = db.subscriptions.find((s) => s.organizationId === organizationId);
+  if (!saved) return null;
+  const { status, trialEndsAt, currentPeriodEnd } = evaluateSubscription(saved);
+  const endsAt = saved.status === "trial" ? trialEndsAt : currentPeriodEnd;
+  if (Date.parse(endsAt) - Date.now() > 5 * 86_400_000) return null;
+  const open = db.invoices.find((i) => i.organizationId === organizationId && i.status === "pending");
+  return { status, endsAt, billNo: open?.billNo ?? null };
+}
+
 export async function getSubscription(organizationId: string): Promise<Subscription | null> {
   const sub = (await readDb()).subscriptions.find((s) => s.organizationId === organizationId);
   return sub ? evaluateSubscription(sub) : null;
 }
 
+/**
+ * Открытый счёт на тариф. У магазина один счёт на одну и ту же сумму, как бы он ни платил:
+ * выбрал перевод, а потом Idram, и номер остаётся прежним.
+ */
+function openInvoice(db: DatabaseShape, organizationId: string, planId: string, method: string): { invoice: Invoice; created: boolean } {
+  const plan = db.tariffPlans.find((p) => p.code === planId && p.isActive);
+  if (!plan) throw new DomainError("invalid_plan");
+  const open = db.invoices.filter((i) => i.organizationId === organizationId && i.status === "pending" && i.planId === planId);
+  const same = open.find((i) => i.amountAmd === plan.priceAmd);
+  // цену тарифа изменили: счёт по старой цене больше не действует
+  for (const old of open) if (old !== same) old.status = "cancelled";
+  if (same) {
+    same.method = method;
+    return { invoice: same, created: false };
+  }
+  const invoice: Invoice = {
+    id: newId(),
+    organizationId,
+    storeId: db.stores.find((s) => s.organizationId === organizationId)?.id ?? "",
+    billNo: newBillNo(db),
+    planId,
+    amountAmd: plan.priceAmd,
+    status: "pending",
+    method,
+    idramTransId: null,
+    createdAt: nowIso(),
+    paidAt: null,
+  };
+  db.invoices.push(invoice);
+  return { invoice, created: true };
+}
+
 export async function createInvoice(organizationId: string, planId: PlanId, method: string) {
-  return mutateDb((db) => {
-    const plan = db.tariffPlans.find((p) => p.code === planId && p.isActive);
-    if (!plan) throw new DomainError("invalid_plan");
-    const same = db.invoices.find(
-      (i) =>
-        i.organizationId === organizationId && i.status === "pending" && i.planId === planId && i.method === method && i.amountAmd === plan.priceAmd
-    );
-    if (same) return same;
-    const storeId = db.stores.find((s) => s.organizationId === organizationId)?.id ?? "";
-    const invoice: Invoice = {
-      id: newId(),
-      organizationId,
-      storeId,
-      billNo: newBillNo(db),
-      planId,
-      amountAmd: plan.priceAmd,
-      status: "pending",
-      method,
-      idramTransId: null,
-      createdAt: nowIso(),
-      paidAt: null,
-    };
-    db.invoices.push(invoice);
-    return invoice;
+  return mutateDb((db) => openInvoice(db, organizationId, planId, method).invoice);
+}
+
+/** Счёт к концу срока. Уже открытый по действующей цене возвращается как есть, и в базу ничего не пишется. */
+export async function ensureInvoice(organizationId: string, planId: PlanId): Promise<{ invoice: Invoice; created: boolean }> {
+  const db = await readDb();
+  const price = db.tariffPlans.find((p) => p.code === planId && p.isActive)?.priceAmd;
+  const open = db.invoices.find((i) => i.organizationId === organizationId && i.status === "pending" && i.planId === planId && i.amountAmd === price);
+  if (open) return { invoice: open, created: false };
+  return mutateDb((fresh) => openInvoice(fresh, organizationId, planId, "bank"));
+}
+
+export async function setStoreStatus(storeId: string, status: Store["status"]): Promise<void> {
+  await mutateDb((db) => {
+    const store = db.stores.find((s) => s.id === storeId);
+    if (store) store.status = status;
   });
 }
 
@@ -1275,6 +1311,8 @@ function activateSubscription(db: DatabaseShape, organizationId: string, planId:
   sub.currentPeriodEnd = addDays(new Date(Math.max(Date.now(), Number.isFinite(end) ? end : 0)).toISOString(), days);
   sub.status = "active";
   sub.graceEndsAt = null;
+  // остальные открытые счета за тот же срок больше не нужны
+  for (const other of db.invoices) if (other.organizationId === organizationId && other.status === "pending") other.status = "cancelled";
   // приостановленный магазин после оплаты снова открыт
   for (const store of db.stores) if (store.organizationId === organizationId) store.status = "active";
 }

@@ -1,15 +1,25 @@
 import { adminFromRequest } from "@/lib/admin";
 import { handleDomain, ok, readJson } from "@/lib/api";
+import { billingAuto, runBillingCycle, saveBillingAuto } from "@/lib/billing-auto";
 import { appUrl } from "@/lib/google-oauth";
 import { isLocale } from "@/lib/i18n";
+import { idramStatus, removeIdram, saveIdram } from "@/lib/idram";
+import { mailConfigured } from "@/lib/mailer";
 import { jsonError } from "@/lib/rbac-http";
 import { saveContacts, storedContacts } from "@/lib/site-contacts";
 import { botStatus, connectBot, disconnectBot, notifyOwner, sendTest, updateBot, type BotEvent } from "@/lib/telegram-bot";
 
-/** Контакты сайта и Telegram-бот: только владелец платформы. */
+/** Контакты сайта, Telegram-бот, автосчета и ключи Idram: только владелец платформы. */
+const everything = async () => ({
+  contacts: await storedContacts(),
+  bot: await botStatus(),
+  billing: { ...(await billingAuto()), mail: mailConfigured() },
+  idram: await idramStatus(appUrl()),
+});
+
 export async function GET(request: Request) {
   if (!adminFromRequest(request)) return jsonError("forbidden", 403);
-  return ok({ contacts: await storedContacts(), bot: await botStatus() });
+  return ok(await everything());
 }
 
 export async function POST(request: Request) {
@@ -23,6 +33,9 @@ export async function POST(request: Request) {
       locale?: string;
       support?: boolean;
       events?: Partial<Record<BotEvent, boolean>>;
+      billing?: { enabled?: boolean; suspend?: boolean };
+      recAccount?: string;
+      secretKey?: string;
     }>(request);
     if (body.action === "contacts") {
       const { requisitesChanged } = await saveContacts(body.contacts ?? {});
@@ -31,8 +44,15 @@ export async function POST(request: Request) {
     else if (body.action === "bot.disconnect") await disconnectBot();
     else if (body.action === "bot.update") await updateBot(body);
     else if (body.action === "bot.test") await sendTest();
+    else if (body.action === "billing") {
+      const { enabled } = await saveBillingAuto(body.billing ?? {});
+      if (enabled) void runBillingCycle().catch((error: Error) => console.error("billing cycle failed", error.message));
+    } else if (body.action === "idram.save") {
+      await saveIdram(body);
+      await notifyOwner((t) => `⚠️ ${t("bot.idramChanged")}\n${admin.email}`);
+    } else if (body.action === "idram.remove") await removeIdram();
     else return jsonError("bad_request", 400);
-    return ok({ contacts: await storedContacts(), bot: await botStatus() });
+    return ok(await everything());
   } catch (error) {
     return handleDomain(error);
   }

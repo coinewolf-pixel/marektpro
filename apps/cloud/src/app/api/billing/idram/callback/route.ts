@@ -1,6 +1,6 @@
 import { formatAmdAmount } from "@marketpro/shared";
 import { notifyOwner } from "@/lib/telegram-bot";
-import { getInvoiceByBillNo, markInvoicePaid } from "@/lib/domain";
+import { getInvoiceByBillNo, getStore, markInvoicePaid } from "@/lib/domain";
 import { amountsMatch, idramConfig, verifyIdramChecksum, type IdramCallbackFields } from "@/lib/idram";
 
 async function parseFields(request: Request): Promise<IdramCallbackFields> {
@@ -23,7 +23,7 @@ function plain(body: string, status = 200) {
 
 export async function POST(request: Request) {
   const fields = await parseFields(request);
-  const cfg = idramConfig();
+  const cfg = await idramConfig();
   if (!cfg.enabled) return plain("NO", 400);
   const billNo = fields.EDP_BILL_NO ?? "";
   const invoice = await getInvoiceByBillNo(billNo);
@@ -32,13 +32,14 @@ export async function POST(request: Request) {
   if (!fields.EDP_AMOUNT || !amountsMatch(fields.EDP_AMOUNT, invoice.amountAmd)) return plain("NO", 400);
 
   if (fields.EDP_PRECHECK === "YES") {
-    if (invoice.status === "paid") return plain("NO", 400);
-    return plain("OK");
+    // отменённый или уже оплаченный счёт повторно не принимаем: деньги бы ушли впустую
+    return invoice.status === "pending" ? plain("OK") : plain("NO", 400);
   }
 
   if (!verifyIdramChecksum(fields, cfg.secretKey, cfg.recAccount)) return plain("NO", 400);
   const first = invoice.status !== "paid";
   await markInvoicePaid(invoice.billNo, fields.EDP_TRANS_ID ?? "");
-  if (first) void notifyOwner((t) => `✅ ${t("bot.paid")}\n№ ${invoice.billNo} · ${formatAmdAmount(invoice.amountAmd)} ֏`, "invoice");
+  const store = await getStore(invoice.storeId);
+  if (first) void notifyOwner((t) => `✅ ${t("bot.paid")}\n${store?.name ?? ""}\n№ ${invoice.billNo} · ${formatAmdAmount(invoice.amountAmd)} ֏`, "invoice");
   return plain("OK");
 }
