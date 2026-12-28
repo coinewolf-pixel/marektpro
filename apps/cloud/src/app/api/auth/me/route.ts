@@ -13,6 +13,6 @@ export async function GET(request: Request) {
     session,
     suspended: isStoreSuspended(session.storeId),
     // об оплате узнаёт только тот, кто платит
-    ...(user.role === "owner" ? await ownerNotices(session.organizationId) : { billing: null, promo: null }),
+    ...(user.role === "owner" ? await ownerNotices(session.organizationId) : { billing: null, promo: null, raise: null }),
   });
 }

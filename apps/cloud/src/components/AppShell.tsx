@@ -56,6 +56,7 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
   const [name, setName] = useState(initialName);
   const [suspended, setSuspended] = useState(false);
   const [billing, setBilling] = useState<{ status: string; endsAt: string; billNo: string | null } | null>(null);
+  const [raise, setRaise] = useState<{ at: string; oldAmd: number; newAmd: number } | null>(null);
   const [promo, setPromo] = useState<{ percent: number; until: string; amountAmd: number; fullAmd: number } | null>(null);
 
   useEffect(() => {
@@ -64,9 +65,10 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
         router.replace("/login");
         return;
       }
-      const data = (await res.json()) as { user: { role: Role; name: string }; suspended?: boolean; billing?: typeof billing; promo?: typeof promo };
+      const data = (await res.json()) as { user: { role: Role; name: string }; suspended?: boolean; billing?: typeof billing; promo?: typeof promo; raise?: typeof raise };
       setSuspended(Boolean(data.suspended));
       setBilling(data.billing ?? null);
+      setRaise(data.raise ?? null);
       setPromo(data.promo && readStored(PROMO_KEY) !== data.promo.until ? data.promo : null);
       setRole(data.user.role);
       setName(data.user.name);
@@ -121,6 +123,14 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
                 {t(Date.parse(billing.endsAt) > Date.now() ? "remind.soon" : "remind.over")} <b>{formatDate(billing.endsAt)}</b>
               </span>
               <b>{t("remind.pay")}</b>
+            </Link>
+          ) : null}
+          {raise && pathname !== "/app/pos" ? (
+            <Link className="banner warn remind" href="/app/billing">
+              <span>
+                {t("price.notice").replace("{date}", formatDay(raise.at, locale)).replace("{new}", formatAmdAmount(raise.newAmd)).replace("{old}", formatAmdAmount(raise.oldAmd))}
+              </span>
+              {pathname === "/app/billing" ? null : <b>{t("price.payNow")}</b>}
             </Link>
           ) : null}
           {promo && pathname !== "/app/billing" && pathname !== "/app/pos" ? (

@@ -1,5 +1,5 @@
 import { formatAmdAmount } from "@marketpro/shared";
-import { evaluateSubscription, termLabel } from "./billing";
+import { evaluateSubscription, periodEnd, termLabel } from "./billing";
 import { companyBank, companyName, type SiteContacts } from "./contacts";
 import { ensureInvoice, setStoreStatus } from "./domain";
 import { formatDay } from "./format";
@@ -11,11 +11,12 @@ import { mailConfigured, sendMail } from "./mailer";
 import { readDb } from "./persistence";
 import { readSetting, writeSetting } from "./platform-settings";
 import { promoEnd, quote } from "./offer";
+import { sendPriceNotices } from "./price-notices";
 import { yearOffer } from "./offer-store";
 import { siteContacts } from "./site-contacts";
 import { notifyInvoice } from "./telegram-invoices";
 import { notifyOwner } from "./telegram-bot";
-import type { Invoice, Subscription } from "./types";
+import type { Invoice } from "./types";
 
 /**
  * Счета без участия человека: за несколько дней до конца срока магазин получает счёт в кабинете и на почту,
@@ -47,11 +48,6 @@ export async function saveBillingAuto(patch: Partial<Record<keyof BillingAuto, u
   if (typeof patch.suspend === "boolean") next.suspend = patch.suspend;
   await writeSetting(AUTO_KEY, next);
   return next;
-}
-
-/** Конец оплаченного срока или пробного периода. */
-export function periodEnd(sub: Subscription): number {
-  return Date.parse(sub.status === "trial" ? sub.trialEndsAt : sub.currentPeriodEnd);
 }
 
 /** Письмо зависит от того, сколько осталось: счёт заранее, последний день, льготные дни, доступ закрыт. */
@@ -191,7 +187,10 @@ export function startBillingSchedule(): void {
   const scope = globalThis as { __mpBilling?: boolean };
   if (scope.__mpBilling) return;
   scope.__mpBilling = true;
-  const tick = () => void runBillingCycle().catch((error: Error) => console.error("billing cycle failed", error.message));
+  const tick = () => {
+    void runBillingCycle().catch((error: Error) => console.error("billing cycle failed", error.message));
+    void sendPriceNotices().catch((error: Error) => console.error("price notices failed", error.message));
+  };
   setTimeout(tick, 60_000).unref();
   setInterval(tick, HOUR).unref();
 }

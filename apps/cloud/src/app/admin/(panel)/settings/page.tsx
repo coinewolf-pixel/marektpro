@@ -34,6 +34,22 @@ export default function AdminSettingsPage() {
       <h1>{t("admin.settings")}</h1>
       <BotCard bot={data.bot} onChange={changed} />
       <BillingCard data={data} onChange={changed} />
+      <section className="card">
+        <h2>{t("ny.title")}</h2>
+        <p className="muted card-hint">{t("ny.hint")}</p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={data.newYear}
+            onChange={(e: { target: HTMLInputElement }) =>
+              void api<PlatformSettings>("/api/admin/settings", { action: "newYear", newYear: e.target.checked })
+                .then(changed)
+                .catch((err: Error) => setError(err.message))
+            }
+          />
+          {t("ny.on")}
+        </label>
+      </section>
       <ContactsForm
         title={t("admin.contactsTitle")}
         hint={t("admin.contactsHint")}

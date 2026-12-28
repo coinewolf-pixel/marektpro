@@ -2,12 +2,15 @@
 
 import { useState, type FormEvent } from "react";
 import { formatAmdAmount } from "@marketpro/shared";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
 import { OfferCard } from "@/components/admin/OfferCard";
 import { useAdminData, type AdminPlan } from "@/components/admin/useAdminData";
 import { useLocale } from "@/components/LocaleProvider";
+import { formatDay } from "@/lib/format";
+import { NOTICE_DAYS, raiseDate } from "@/lib/price-change";
 
-const NEW_PLAN = { id: "", code: "", nameHy: "", nameRu: "", priceAmd: 0, maxBranches: 1, maxTerminals: 1, extraTillAmd: 0, isActive: true, sortOrder: 0 } satisfies AdminPlan;
+const NEW_PLAN = { id: "", code: "", nameHy: "", nameRu: "", priceAmd: 0, maxBranches: 1, maxTerminals: 1, extraTillAmd: 0, nextPriceAmd: null, nextExtraTillAmd: null, nextPriceAt: null, isActive: true, sortOrder: 0 } satisfies AdminPlan;
 
 export default function AdminPlansPage() {
   const { t, locale } = useLocale();
@@ -24,7 +27,7 @@ export default function AdminPlansPage() {
     setBusy(true);
     setSaveError("");
     try {
-      const { id, sortOrder, ...rest } = form;
+      const { id, sortOrder, nextPriceAmd: _price, nextExtraTillAmd: _till, nextPriceAt: _at, ...rest } = form;
       await api("/api/admin/plans", { ...rest, ...(id ? { id, sortOrder } : {}) });
       await reload();
       setForm(null);
@@ -34,6 +37,10 @@ export default function AdminPlansPage() {
       setBusy(false);
     }
   }
+
+  const saved = form ? plans.find((p) => p.id === form.id) : undefined;
+  // подорожание владелец видит до сохранения: действовать оно начнёт не сразу
+  const raising = Boolean(form && saved && (form.priceAmd > saved.priceAmd || (saved.extraTillAmd > 0 && form.extraTillAmd > saved.extraTillAmd)));
 
   const number = (key: "priceAmd" | "maxTerminals" | "maxBranches" | "extraTillAmd", label: string, min: number) => (
     <label className="field">
@@ -78,6 +85,19 @@ export default function AdminPlansPage() {
               ) : null}
               {t("admin.planStores")}: {stores.filter((s) => s.subscription.planId === plan.code).length}
             </p>
+            {plan.nextPriceAt ? (
+              <div className="banner warn price-pending">
+                <span>
+                  {t("price.from").replace("{date}", formatDay(plan.nextPriceAt, locale))}{" "}
+                  {plan.nextPriceAmd ? `${formatAmdAmount(plan.nextPriceAmd)} ${t("common.amd")} / ${t("billing.month")}` : null}
+                  {plan.nextPriceAmd && plan.nextExtraTillAmd ? ", " : null}
+                  {plan.nextExtraTillAmd ? `${t("billing.extraTill").toLowerCase()} +${formatAmdAmount(plan.nextExtraTillAmd)} ${t("common.amd")}` : null}
+                </span>
+                <ConfirmButton className="btn btn-ghost btn-sm" label={t("admin.raiseCancel")} sure={t("admin.raiseSure")} onConfirm={() => void api("/api/admin/plans", { code: plan.code, cancelRaise: true }).then(reload)}>
+                  {t("admin.raiseCancel")}
+                </ConfirmButton>
+              </div>
+            ) : null}
             <button type="button" className="btn btn-ghost" onClick={() => setForm(plan)}>
               {t("products.edit")}
             </button>
@@ -119,6 +139,7 @@ export default function AdminPlansPage() {
                   {t("admin.planOnSite")}
                 </label>
               </div>
+              {raising ? <p className="banner warn">{t("admin.raise").replace("{date}", formatDay(raiseDate(), locale)).replace("{n}", String(NOTICE_DAYS))}</p> : null}
             </div>
             <footer>
               {saveError ? <p className="error">{saveError}</p> : null}

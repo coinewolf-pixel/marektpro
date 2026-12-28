@@ -5,6 +5,7 @@ import { appUrl } from "@/lib/google-oauth";
 import { isLocale } from "@/lib/i18n";
 import { idramStatus, removeIdram, saveIdram } from "@/lib/idram";
 import { mailConfigured } from "@/lib/mailer";
+import { newYearEnabled, saveNewYear } from "@/lib/new-year-store";
 import { jsonError } from "@/lib/rbac-http";
 import { saveContacts, storedContacts } from "@/lib/site-contacts";
 import { botStatus, connectBot, disconnectBot, notifyOwner, sendTest, updateBot, type BotEvent } from "@/lib/telegram-bot";
@@ -15,6 +16,7 @@ const everything = async () => ({
   bot: await botStatus(),
   billing: { ...(await billingAuto()), mail: mailConfigured() },
   idram: await idramStatus(appUrl()),
+  newYear: await newYearEnabled(),
 });
 
 export async function GET(request: Request) {
@@ -33,6 +35,7 @@ export async function POST(request: Request) {
       locale?: string;
       support?: boolean;
       events?: Partial<Record<BotEvent, boolean>>;
+      newYear?: boolean;
       billing?: { enabled?: boolean; suspend?: boolean };
       recAccount?: string;
       secretKey?: string;
@@ -51,6 +54,7 @@ export async function POST(request: Request) {
       await saveIdram(body);
       await notifyOwner((t) => `⚠️ ${t("bot.idramChanged")}\n${admin.email}`);
     } else if (body.action === "idram.remove") await removeIdram();
+    else if (body.action === "newYear") await saveNewYear(Boolean(body.newYear));
     else return jsonError("bad_request", 400);
     return ok(await everything());
   } catch (error) {

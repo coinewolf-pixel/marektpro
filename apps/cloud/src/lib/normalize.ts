@@ -1,5 +1,6 @@
 import { LEGAL, planBranchLimit, planSeatLimit } from "./legal-config";
 import { newId, newPublicId, newSyncToken, nowIso } from "./ids";
+import { applyDueRaise } from "./price-change";
 import type {
   Branch,
   BranchStock,
@@ -11,7 +12,7 @@ import type {
   User,
 } from "./types";
 
-export const DEFAULT_TARIFF_PLANS: Array<Omit<TariffPlan, "id" | "createdAt" | "updatedAt">> = [
+export const DEFAULT_TARIFF_PLANS: Array<Omit<TariffPlan, "id" | "createdAt" | "updatedAt" | "nextPriceAmd" | "nextExtraTillAmd" | "nextPriceAt">> = [
   {
     code: "start",
     nameHy: "1 խանութ, 1 դրամարկղ",
@@ -57,6 +58,9 @@ export function seedTariffPlans(db: DatabaseShape): void {
     if (db.tariffPlans.some((row) => row.code === plan.code)) continue;
     db.tariffPlans.push({
       ...plan,
+      nextPriceAmd: null,
+      nextExtraTillAmd: null,
+      nextPriceAt: null,
       id: newId(),
       createdAt: stamp,
       updatedAt: stamp,
@@ -161,6 +165,7 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
   db.masterCatalog ??= [];
   db.tariffPlans ??= [];
   seedTariffPlans(db);
+  for (const plan of db.tariffPlans) applyDueRaise(plan);
 
   // магазинов может быть тысяча: ищем по спискам один раз, а не заново для каждого
   const orgById = new Map(db.organizations.map((o) => [o.id, o]));

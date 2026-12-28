@@ -327,6 +327,10 @@ export interface TariffPlan {
   maxTerminals: number;
   /** Каждая касса сверх тарифа, драмов в месяц; 0: добавить нельзя. */
   extraTillAmd: number;
+  /** Объявленное повышение и день, с которого оно действует. */
+  nextPriceAmd: number | null;
+  nextExtraTillAmd: number | null;
+  nextPriceAt: string | null;
   isActive: boolean;
   sortOrder: number;
   featuresJson: Record<string, unknown>;
