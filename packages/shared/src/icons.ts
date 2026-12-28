@@ -27,6 +27,10 @@ export const ICON_PATHS = {
   logout: "M10 4H5v16h5M14 8l4 4-4 4M18 12H9",
   backspace: "M9 5h11v14H9L3 12 9 5zM12 9.5l5 5M17 9.5l-5 5",
   scales: "M12 4v16M8 20h8M5 7h14M5 7l-2.5 6h5L5 7zM19 7l-2.5 6h5L19 7z",
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3L7 7M17 17l1.7 1.7M5.3 18.7L7 17M17 7l1.7-1.7",
+  moon: "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  telegram: "M21 4L3 11.2l5.5 2L19 6.5l-8 8.2v5l3-3.4 4 3L21 4z",
   pause: "M8 5v14M16 5v14",
 } as const;
 

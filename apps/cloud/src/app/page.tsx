@@ -3,50 +3,54 @@
 import Link from "next/link";
 import { PublicFooter, PublicHeader } from "@/components/PublicChrome";
 import { useLocale } from "@/components/LocaleProvider";
-import { LEGAL, telegramUrl } from "@/lib/legal-config";
+import { useUi } from "@/components/UiProvider";
+import { companyAddress, companyName, telHref, whatsappHref } from "@/lib/contacts";
 import { PaymentLogos } from "@/components/PaymentLogos";
 import { PlanCards } from "@/components/PlanCards";
-import { TelegramButton } from "@/components/TelegramButton";
+import { SupportButton } from "@/components/SupportButton";
 
 function ContactsBlock() {
   const { t, locale } = useLocale();
-  const company = locale === "hy" ? LEGAL.companyNameHy : LEGAL.companyNameRu;
-  const address = locale === "hy" ? LEGAL.addressHy : LEGAL.addressRu;
+  const { contacts } = useUi();
   return (
-    <div className="grid-2" style={{ marginTop: 20 }}>
+    <div className="grid-2">
       <article className="card">
-        <p>
-          <strong>{t("contacts.company")}:</strong> {company}
-        </p>
-        <p>
-          <strong>{t("contacts.tin")}:</strong> {LEGAL.tin}
-        </p>
-        <p>
-          <strong>{t("contacts.address")}:</strong> {address}
-        </p>
-        <p>
-          <strong>{t("contacts.phone")}:</strong> <a href={`tel:${LEGAL.phone.replace(/\s/g, "")}`}>{LEGAL.phone}</a>
-        </p>
-        <p>
-          <strong>{t("contacts.email")}:</strong> <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a> ·{" "}
-          <a href={`mailto:${LEGAL.supportEmail}`}>{LEGAL.supportEmail}</a>
-        </p>
-        <p>
-          <strong>{t("contacts.whatsapp")}:</strong>{" "}
-          <a href={`https://wa.me/${LEGAL.whatsapp.replace(/[^\d]/g, "")}`}>{LEGAL.whatsapp}</a>
-        </p>
-        <p>
-          <strong>{t("contacts.telegram")}:</strong>{" "}
-          <a href={telegramUrl()} target="_blank" rel="noopener noreferrer">
-            {LEGAL.telegram}
-          </a>
-        </p>
-        <p className="contacts-telegram">
-          <TelegramButton label={t("contacts.writeTelegram")} />
-        </p>
+        <dl className="facts">
+          <dt>{t("contacts.company")}</dt>
+          <dd>{companyName(contacts, locale)}</dd>
+          <dt>{t("contacts.tin")}</dt>
+          <dd>{contacts.tin}</dd>
+          <dt>{t("contacts.address")}</dt>
+          <dd>{companyAddress(contacts, locale)}</dd>
+          {contacts.phone ? (
+            <>
+              <dt>{t("contacts.phone")}</dt>
+              <dd>
+                <a href={telHref(contacts.phone)}>{contacts.phone}</a>
+              </dd>
+            </>
+          ) : null}
+          {contacts.whatsapp ? (
+            <>
+              <dt>{t("contacts.whatsapp")}</dt>
+              <dd>
+                <a href={whatsappHref(contacts.whatsapp)}>{contacts.whatsapp}</a>
+              </dd>
+            </>
+          ) : null}
+          <dt>{t("contacts.email")}</dt>
+          <dd>
+            {[...new Set([contacts.supportEmail, contacts.email].filter(Boolean))].map((email) => (
+              <div key={email}>
+                <a href={`mailto:${email}`}>{email}</a>
+              </div>
+            ))}
+          </dd>
+        </dl>
+        <SupportButton label={t("contacts.writeTelegram")} />
       </article>
       <article className="card">
-        <p>{t("footer.payments")}</p>
+        <h3>{t("footer.payments")}</h3>
         <PaymentLogos />
       </article>
     </div>
@@ -74,14 +78,8 @@ export default function LandingPage() {
             </div>
           </div>
           <div className="pos-mock">
-            <div className="muted">
-              {t("hero.live")}
-            </div>
+            <div className="muted">{t("hero.live")}</div>
             <div className="screen">
-              <div className="pos-row">
-                <span>{t("hero.scan")}</span>
-                <span>4850001000013</span>
-              </div>
               <div className="pos-row">
                 <span>{t("hero.item1")}</span>
                 <span>890 ֏</span>
@@ -98,7 +96,7 @@ export default function LandingPage() {
                 <strong>{t("hero.total")}</strong>
                 <strong>1 990 ֏</strong>
               </div>
-              <div style={{ marginTop: 12 }}>{t("hero.pay")}</div>
+              <div>{t("hero.pay")}</div>
             </div>
           </div>
         </section>
@@ -113,7 +111,7 @@ export default function LandingPage() {
         <section className="section" id="law">
           <h2>{t("law.title")}</h2>
           <p className="lead">{t("law.subtitle")}</p>
-          <div className="grid-3" style={{ marginTop: 20 }}>
+          <div className="grid-3">
             <article className="card">
               <h3>{t("law.itemized")}</h3>
               <p>{t("law.itemizedDesc")}</p>
@@ -143,7 +141,7 @@ export default function LandingPage() {
         <section className="section" id="pricing">
           <h2>{t("pricing.title")}</h2>
           <p className="lead">{t("pricing.subtitle")}</p>
-          <div style={{ marginTop: 20 }}>
+          <div>
             <PlanCards
               action={() => (
                 <Link className="btn btn-primary" href="/register">

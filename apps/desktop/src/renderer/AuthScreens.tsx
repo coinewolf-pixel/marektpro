@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
 import type { DesktopLoginResult, UserRecord } from "../shared/types";
 import { dt } from "./i18n";
+import { ThemeToggle } from "./ThemeToggle";
+import { deviceErrorText } from "./useDeviceAction";
 
 const PIN_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"] as const;
 
@@ -59,7 +61,7 @@ export function ActivateScreen({
       }
       await onActivated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : dt(locale, "error.login"));
+      setError(deviceErrorText(locale, err instanceof Error ? err.message : ""));
     } finally {
       setBusy(false);
     }
@@ -72,7 +74,7 @@ export function ActivateScreen({
       await api.bindChoice({ branchId, terminalId });
       await onActivated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : dt(locale, "error.login"));
+      setError(deviceErrorText(locale, err instanceof Error ? err.message : ""));
     } finally {
       setBusy(false);
     }
@@ -86,7 +88,7 @@ export function ActivateScreen({
             <h1>{dt(locale, "auth.title")}</h1>
             <p className="muted">{dt(locale, "auth.subtitle")}</p>
           </div>
-          <LanguageToggle locale={locale} onChange={onLocale} />
+          <div className="prefs"><ThemeToggle locale={locale} /><LanguageToggle locale={locale} onChange={onLocale} /></div>
         </div>
         {!choice ? (
           <form
@@ -273,7 +275,7 @@ export function PinScreen({
             <h1>{mode === "set" ? dt(locale, "pin.setTitle") : dt(locale, "pin.title")}</h1>
             <p className="muted">{mode === "set" ? dt(locale, "pin.setSubtitle") : dt(locale, "pin.subtitle")}</p>
           </div>
-          <LanguageToggle locale={locale} onChange={onLocale} />
+          <div className="prefs"><ThemeToggle locale={locale} /><LanguageToggle locale={locale} onChange={onLocale} /></div>
         </div>
         {mode === "unlock" && (
           <label>

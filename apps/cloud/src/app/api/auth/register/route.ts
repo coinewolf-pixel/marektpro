@@ -1,4 +1,5 @@
 import { registerStore } from "@/lib/domain";
+import { notifyOwner } from "@/lib/telegram-bot";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { isValidEmail, normalizeOtpCode } from "@/lib/email";
 import { readGooglePending } from "@/lib/google-oauth";
@@ -43,6 +44,7 @@ export async function POST(request: Request) {
       googleId: google?.googleId ?? null,
       emailVerified: true,
     });
+    void notifyOwner((t) => [`🏪 ${t("bot.newStore")}`, body.storeName, result.user.name, result.user.phone, result.user.email].filter(Boolean).join("\n"), "newStore");
     const token = signSession({
       userId: result.user.id,
       organizationId: result.organizationId,

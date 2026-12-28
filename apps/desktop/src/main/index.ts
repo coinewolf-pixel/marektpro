@@ -21,7 +21,7 @@ function createWindow(): void {
     fullscreen: true,
     autoHideMenuBar: true,
     title: DESKTOP_APP_NAME,
-    backgroundColor: "#0f1720",
+    backgroundColor: "#081122",
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.js"),
       contextIsolation: true,

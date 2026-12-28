@@ -3,7 +3,8 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LanguageSwitcher, useLocale } from "@/components/LocaleProvider";
+import { AuthCard } from "@/components/AuthCard";
+import { useLocale } from "@/components/LocaleProvider";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -87,91 +88,84 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="auth-shell">
-      <div className="auth-card">
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 16 }}>
-          <strong>MarketPro</strong>
-          <LanguageSwitcher />
-        </div>
-        <h1 style={{ fontSize: 28 }}>{t("auth.loginTitle")}</h1>
+    <AuthCard title={t("auth.loginTitle")}>
 
-        <form onSubmit={(event) => void onPasswordSubmit(event)}>
-          <h2 style={{ fontSize: 18, marginTop: 8 }}>{t("auth.passwordLogin")}</h2>
-          <label className="field">
-            {t("auth.email")}
-            <input
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(e: { target: HTMLInputElement }) => setEmail(e.target.value)}
-              required
-            />
-          </label>
-          <label className="field">
-            {t("auth.password")}
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e: { target: HTMLInputElement }) => setPassword(e.target.value)}
-              required
-            />
-          </label>
-          {passwordError ? <p className="error">{passwordError}</p> : null}
-          <button className="btn btn-primary" type="submit">
-            {t("auth.submitLogin")}
-          </button>
-          <p style={{ marginTop: 8 }}>
-            <Link href="/forgot">{t("auth.forgotLink")}</Link>
-          </p>
-        </form>
-
-        <a className="btn btn-ghost" href="/api/auth/google" style={{ marginTop: 8 }}>
-          {t("auth.google")}
-        </a>
-
-        <form onSubmit={(event) => void verifyOtp(event)} style={{ marginTop: 24 }}>
-          <h2 style={{ fontSize: 18 }}>{t("auth.otpLogin")}</h2>
-          <p className="muted">{t("auth.otpLoginHint")}</p>
-          <label className="field">
-            {t("auth.email")}
-            <input
-              type="email"
-              autoComplete="email"
-              value={otpEmail}
-              onChange={(e: { target: HTMLInputElement }) => setOtpEmail(e.target.value)}
-              required
-            />
-          </label>
-          <button className="btn btn-ghost" type="button" onClick={() => void sendOtp()}>
-            {otpSent ? t("auth.resendCode") : t("auth.sendOtp")}
-          </button>
-          {otpSent ? (
-            <>
-              <label className="field">
-                {t("auth.otp")}
-                <input
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={12}
-                  value={otp}
-                  onChange={(e: { target: HTMLInputElement }) => setOtp(e.target.value)}
-                  required
-                />
-              </label>
-              <button className="btn btn-navy" type="submit">
-                {t("auth.verifyOtp")}
-              </button>
-            </>
-          ) : null}
-          {otpInfo ? <p className="muted">{otpInfo}</p> : null}
-          {otpError ? <p className="error">{otpError}</p> : null}
-        </form>
-
+      <form onSubmit={(event) => void onPasswordSubmit(event)}>
+        <h2>{t("auth.passwordLogin")}</h2>
+        <label className="field">
+          {t("auth.email")}
+          <input
+            type="email"
+            autoComplete="username"
+            value={email}
+            onChange={(e: { target: HTMLInputElement }) => setEmail(e.target.value)}
+            required
+          />
+        </label>
+        <label className="field">
+          {t("auth.password")}
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e: { target: HTMLInputElement }) => setPassword(e.target.value)}
+            required
+          />
+        </label>
+        {passwordError ? <p className="error">{passwordError}</p> : null}
+        <button className="btn btn-primary" type="submit">
+          {t("auth.submitLogin")}
+        </button>
         <p>
-          {t("auth.noAccount")} <Link href="/register">{t("nav.register")}</Link>
+          <Link href="/forgot">{t("auth.forgotLink")}</Link>
         </p>
-      </div>
-    </div>
+      </form>
+
+      <a className="btn btn-ghost" href="/api/auth/google">
+        {t("auth.google")}
+      </a>
+
+      <form onSubmit={(event) => void verifyOtp(event)}>
+        <h2>{t("auth.otpLogin")}</h2>
+        <p className="muted">{t("auth.otpLoginHint")}</p>
+        <label className="field">
+          {t("auth.email")}
+          <input
+            type="email"
+            autoComplete="email"
+            value={otpEmail}
+            onChange={(e: { target: HTMLInputElement }) => setOtpEmail(e.target.value)}
+            required
+          />
+        </label>
+        <button className="btn btn-ghost" type="button" onClick={() => void sendOtp()}>
+          {otpSent ? t("auth.resendCode") : t("auth.sendOtp")}
+        </button>
+        {otpSent ? (
+          <>
+            <label className="field">
+              {t("auth.otp")}
+              <input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={12}
+                value={otp}
+                onChange={(e: { target: HTMLInputElement }) => setOtp(e.target.value)}
+                required
+              />
+            </label>
+            <button className="btn btn-navy" type="submit">
+              {t("auth.verifyOtp")}
+            </button>
+          </>
+        ) : null}
+        {otpInfo ? <p className="muted">{otpInfo}</p> : null}
+        {otpError ? <p className="error">{otpError}</p> : null}
+      </form>
+
+      <p>
+        {t("auth.noAccount")} <Link href="/register">{t("nav.register")}</Link>
+      </p>
+    </AuthCard>
   );
 }

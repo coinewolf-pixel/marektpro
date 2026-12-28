@@ -17,6 +17,8 @@ export function localizeCheckoutError(message: string, copy: {
   cashRejected: string;
   mixedSplit: string;
   shiftClosed: string;
+  /** Остальные сообщения главного процесса словами для кассира. */
+  describe?: (message: string) => string;
 }): string {
   if (message.includes("SHIFT_CLOSED")) return copy.shiftClosed;
   if (message.includes("MIXED_SPLIT")) return copy.mixedSplit;
@@ -25,5 +27,5 @@ export function localizeCheckoutError(message: string, copy: {
   // ՀԴՄ отклоняет наличную сумму (188), хотя суммы верны: понятный текст вместо технического журнала
   if (/response code 188\b/.test(message) && !/cash=0 /.test(message)) return `${copy.failedPrefix} ${copy.cashRejected}`.trim();
   const cleaned = message.replace(/^Error invoking remote method '[^']+':\s*/i, "").replace(/^Error:\s*/i, "");
-  return `${copy.failedPrefix} ${cleaned}`.trim();
+  return `${copy.failedPrefix} ${copy.describe?.(cleaned) ?? cleaned}`.trim();
 }

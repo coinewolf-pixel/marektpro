@@ -52,7 +52,7 @@ function publicProduct<T extends { costPriceAmd: number | null }>(role: Role, pr
 /** Пароль и PIN аппарата нужны на экране только тому, кто его настраивает. */
 function visibleSettings(settings: DesktopSettings): DesktopSettings {
   if (currentUser && hasPermission(currentUser.role, "shift_admin")) return settings;
-  return { ...settings, hdmPassword: "", hdmPin: "", apiToken: "", terminalToken: "" };
+  return { ...settings, hdmPassword: "", hdmPin: "", apiToken: "", sessionToken: "", terminalToken: "" };
 }
 
 function sessionPayload(runtime: DesktopRuntime) {

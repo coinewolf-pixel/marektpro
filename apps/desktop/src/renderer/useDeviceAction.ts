@@ -6,11 +6,24 @@ import { dt } from "./i18n";
 export function deviceErrorText(locale: Locale, raw: string): string {
   const text = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, "");
   if (text.startsWith("barcode_taken:")) return `${dt(locale, "error.barcodeTaken")} ${text.slice("barcode_taken:".length)}`;
+  if (text.startsWith("cloud_error:")) {
+    const body = JSON.parse(text.slice("cloud_error:".length)) as { code: string; hy?: string; ru?: string };
+    return (locale === "hy" ? body.hy : body.ru) || dt(locale, /credentials|password|invalid_email/.test(body.code) ? "error.credentials" : "error.login");
+  }
+  if (/fetch failed|ENOTFOUND|EAI_AGAIN|aborted due to timeout/i.test(text)) return dt(locale, "error.offlineLogin");
   if (text.startsWith("already_received")) return dt(locale, "receive.already");
   if (text.startsWith("label_printer_missing")) return dt(locale, "label.missing");
   if (text.startsWith("label_print")) return `${dt(locale, "label.failed")} ${text.replace(/^label_print_\w+:?\s*/, "")}`.trim();
   if (/ESC\/POS printer|EHOSTUNREACH|ECONNREFUSED|ENETUNREACH/.test(text)) return dt(locale, "label.noPrinter");
-  if (/Invalid ԱՏԳ/.test(text)) return dt(locale, "error.invalidAtg");
+  if (/ՀԴՄ (TCP|connect)/.test(text)) return dt(locale, "error.hdmNoAnswer");
+  if (text.includes("HDM_NOT_CONFIGURED")) return dt(locale, "error.hdmNotConfigured");
+  if (/No open shift|SHIFT_CLOSED/.test(text)) return dt(locale, "pay.needShift");
+  if (text.includes("Cart is empty")) return dt(locale, "error.emptyCart");
+  if (text.includes("exceeds remaining")) return dt(locale, "error.returnTooMuch");
+  if (text.includes("Payment is less")) return dt(locale, "error.payment");
+  if (/^Forbidden/.test(text)) return dt(locale, "error.forbidden");
+  if (text.includes("Not authenticated")) return dt(locale, "error.relogin");
+  if (/(Invalid|Missing) ԱՏԳ/.test(text)) return dt(locale, "error.invalidAtg");
   return text || dt(locale, "error.generic");
 }
 

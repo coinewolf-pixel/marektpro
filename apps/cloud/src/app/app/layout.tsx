@@ -6,5 +6,5 @@ import { getServerSession } from "@/lib/auth-server";
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const session = await getServerSession();
   if (!session) redirect("/login");
-  return <AppShell>{children}</AppShell>;
+  return <AppShell initialRole={session.role} initialName={session.name}>{children}</AppShell>;
 }

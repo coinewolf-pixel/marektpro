@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
 import type { AdminPayment, AdminStore } from "@/lib/admin";
+import type { SiteContacts } from "@/lib/contacts";
+import type { BotStatus } from "@/lib/telegram-bot";
 import type { TariffPlan } from "@/lib/types";
 import type { CloudI18nKey } from "@/lib/i18n";
 
@@ -14,6 +16,13 @@ const KNOWN_ERRORS = [
   "invalid_months", "invalid_amount", "invalid_method", "invalid_plan", "invalid_limit", "invoice_closed", "file_required", "empty_file",
   "invalid_classifier", "barcode_taken",
 ] as const;
+const BOT_ERRORS = ["telegram_token", "telegram_unreachable", "telegram_refused", "telegram_not_linked"] as const;
+
+/** Настройки платформы: контакты сайта и бот. */
+export interface PlatformSettings {
+  contacts: SiteContacts;
+  bot: BotStatus | null;
+}
 
 export function useAdminApi() {
   const { t, locale } = useLocale();
@@ -34,7 +43,9 @@ export function useAdminApi() {
       const data = (await res.json().catch(() => ({}))) as { error?: string; messageHy?: string; messageRu?: string };
       if (res.status === 403) router.replace("/admin/login");
       const known = KNOWN_ERRORS.find((code) => code === data.error);
-      throw new Error((locale === "hy" ? data.messageHy : data.messageRu) || t((known ? `admin.err.${known}` : "common.error") as CloudI18nKey));
+      const bot = BOT_ERRORS.find((code) => code === data.error);
+      const key = known ? `admin.err.${known}` : bot ? `bot.err.${bot}` : "common.error";
+      throw new Error((locale === "hy" ? data.messageHy : data.messageRu) || t(key as CloudI18nKey));
     },
     [locale, router, t]
   );

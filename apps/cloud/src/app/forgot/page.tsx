@@ -2,7 +2,8 @@
 
 import { FormEvent, useState } from "react";
 import Link from "next/link";
-import { LanguageSwitcher, useLocale } from "@/components/LocaleProvider";
+import { AuthCard } from "@/components/AuthCard";
+import { useLocale } from "@/components/LocaleProvider";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -72,78 +73,71 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <div className="auth-shell">
-      <div className="auth-card">
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 16 }}>
-          <strong>MarketPro</strong>
-          <LanguageSwitcher />
-        </div>
-        <h1 style={{ fontSize: 28 }}>{t("auth.forgotTitle")}</h1>
+    <AuthCard title={t("auth.forgotTitle")}>
 
-        {done ? (
-          <>
-            <p>{t("auth.resetDone")}</p>
-            <Link className="btn btn-primary" href="/login">
-              {t("auth.backToLogin")}
-            </Link>
-          </>
-        ) : !sent ? (
-          <form onSubmit={(event) => void sendCode(event)}>
-            <p className="muted">{t("auth.forgotHint")}</p>
-            <label className="field">
-              {t("auth.email")}
-              <input
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e: { target: HTMLInputElement }) => setEmail(e.target.value)}
-                required
-              />
-            </label>
-            {error ? <p className="error">{error}</p> : null}
-            <button className="btn btn-primary" type="submit" disabled={busy}>
-              {t("auth.sendOtp")}
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={(event) => void resetPassword(event)}>
-            <p className="muted">{t("auth.otpSent")}</p>
-            <label className="field">
-              {t("auth.otp")}
-              <input
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={12}
-                value={code}
-                onChange={(e: { target: HTMLInputElement }) => setCode(e.target.value)}
-                required
-              />
-            </label>
-            <label className="field">
-              {t("auth.newPassword")}
-              <input
-                type="password"
-                autoComplete="new-password"
-                minLength={6}
-                value={password}
-                onChange={(e: { target: HTMLInputElement }) => setPassword(e.target.value)}
-                required
-              />
-            </label>
-            {error ? <p className="error">{error}</p> : null}
-            <button className="btn btn-primary" type="submit" disabled={busy}>
-              {t("auth.resetSubmit")}
-            </button>
-            <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => void sendCode()} style={{ marginTop: 8 }}>
-              {t("auth.resendCode")}
-            </button>
-          </form>
-        )}
+      {done ? (
+        <>
+          <p>{t("auth.resetDone")}</p>
+          <Link className="btn btn-primary" href="/login">
+            {t("auth.backToLogin")}
+          </Link>
+        </>
+      ) : !sent ? (
+        <form onSubmit={(event) => void sendCode(event)}>
+          <p className="muted">{t("auth.forgotHint")}</p>
+          <label className="field">
+            {t("auth.email")}
+            <input
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e: { target: HTMLInputElement }) => setEmail(e.target.value)}
+              required
+            />
+          </label>
+          {error ? <p className="error">{error}</p> : null}
+          <button className="btn btn-primary" type="submit" disabled={busy}>
+            {t("auth.sendOtp")}
+          </button>
+        </form>
+      ) : (
+        <form onSubmit={(event) => void resetPassword(event)}>
+          <p className="muted">{t("auth.otpSent")}</p>
+          <label className="field">
+            {t("auth.otp")}
+            <input
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={12}
+              value={code}
+              onChange={(e: { target: HTMLInputElement }) => setCode(e.target.value)}
+              required
+            />
+          </label>
+          <label className="field">
+            {t("auth.newPassword")}
+            <input
+              type="password"
+              autoComplete="new-password"
+              minLength={6}
+              value={password}
+              onChange={(e: { target: HTMLInputElement }) => setPassword(e.target.value)}
+              required
+            />
+          </label>
+          {error ? <p className="error">{error}</p> : null}
+          <button className="btn btn-primary" type="submit" disabled={busy}>
+            {t("auth.resetSubmit")}
+          </button>
+          <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => void sendCode()}>
+            {t("auth.resendCode")}
+          </button>
+        </form>
+      )}
 
-        <p style={{ marginTop: 16 }}>
-          <Link href="/login">{t("auth.backToLogin")}</Link>
-        </p>
-      </div>
-    </div>
+      <p>
+        <Link href="/login">{t("auth.backToLogin")}</Link>
+      </p>
+    </AuthCard>
   );
 }

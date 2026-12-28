@@ -2,7 +2,8 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { LanguageSwitcher, useLocale } from "@/components/LocaleProvider";
+import { AuthCard } from "@/components/AuthCard";
+import { useLocale } from "@/components/LocaleProvider";
 
 export default function AdminLoginPage() {
   const { t } = useLocale();
@@ -26,13 +27,8 @@ export default function AdminLoginPage() {
   }
 
   return (
-    <div className="auth-shell">
-      <form className="auth-card" onSubmit={(e: FormEvent) => void onSubmit(e)}>
-        <div className="page-head">
-          <strong>MarketPro Admin</strong>
-          <LanguageSwitcher />
-        </div>
-        <h1>{t("admin.loginTitle")}</h1>
+    <AuthCard title={t("admin.loginTitle")} brand="Admin">
+      <form onSubmit={(e: FormEvent) => void onSubmit(e)}>
         <label className="field">
           {t("auth.email")}
           <input type="email" autoComplete="username" value={email} onChange={(e: { target: HTMLInputElement }) => setEmail(e.target.value)} required />
@@ -42,10 +38,10 @@ export default function AdminLoginPage() {
           <input type="password" autoComplete="current-password" value={password} onChange={(e: { target: HTMLInputElement }) => setPassword(e.target.value)} required />
         </label>
         {error ? <p className="error">{error}</p> : null}
-        <button className="btn btn-primary" type="submit">
+        <button className="btn btn-primary btn-wide" type="submit">
           {t("auth.submitLogin")}
         </button>
       </form>
-    </div>
+    </AuthCard>
   );
 }

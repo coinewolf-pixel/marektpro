@@ -6,9 +6,10 @@ import { useLocale } from "@/components/LocaleProvider";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { PaymentLogos } from "@/components/PaymentLogos";
 import { PlanCards, type PublicPlan } from "@/components/PlanCards";
-import { TelegramButton } from "@/components/TelegramButton";
+import { SupportButton } from "@/components/SupportButton";
 import { formatDate } from "@/lib/format";
-import { LEGAL } from "@/lib/legal-config";
+import { useUi } from "@/components/UiProvider";
+import { companyBank, companyName } from "@/lib/contacts";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 interface BillingState {
@@ -22,6 +23,7 @@ interface BillingState {
 
 export default function BillingPage() {
   const { t, locale } = useLocale();
+  const { contacts } = useUi();
   const [data, setData] = useState<BillingState | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -145,11 +147,11 @@ export default function BillingPage() {
             </dd>
             <dt>{t("billing.receiver")}</dt>
             <dd>
-              {locale === "hy" ? LEGAL.companyNameHy : LEGAL.companyNameRu}, {t("contacts.tin")} {LEGAL.tin}
+              {companyName(contacts, locale)}, {t("contacts.tin")} {contacts.tin}
             </dd>
             <dt>{t("billing.account")}</dt>
             <dd>
-              {LEGAL.bankAccount}, {locale === "hy" ? LEGAL.bankNameHy : LEGAL.bankNameRu}
+              {contacts.bankAccount}, {companyBank(contacts, locale)}
             </dd>
           </dl>
           <p className="muted">{t("billing.invoiceHint")}</p>
@@ -220,7 +222,7 @@ export default function BillingPage() {
       <div className="card billing-help">
         <h3>{t("billing.helpTitle")}</h3>
         <p>{t("billing.helpBody")}</p>
-        <TelegramButton label={t("contacts.writeTelegram")} />
+        <SupportButton label={t("contacts.writeTelegram")} />
       </div>
     </div>
   );

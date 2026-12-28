@@ -10,7 +10,8 @@ import { requirePermission, stripCost } from "../rbac-http";
 import { signSession, SESSION_COOKIE } from "../session";
 import { emptyDatabase } from "../types";
 import { atgHeadingCount } from "../classifiers";
-import { LEGAL, telegramUrl } from "../legal-config";
+import { LEGAL } from "../legal-config";
+import { DEFAULT_CONTACTS, supportUrl, telegramUrl } from "../contacts";
 
 describe("Gold Cars LLC legal identity", () => {
   it("publishes the owner TIN, Ameriabank account, and Telegram URL from the handle", () => {
@@ -22,8 +23,8 @@ describe("Gold Cars LLC legal identity", () => {
     expect(LEGAL.bankAccount).toBe("1570096460664600");
     expect(LEGAL.email).toBe("legal@marketpro.am");
     expect(LEGAL.supportEmail).toBe("support@marketpro.am");
-    expect(LEGAL.telegram).toBe("@marketpro_am");
-    expect(telegramUrl()).toBe("https://t.me/marketpro_am");
+    expect(DEFAULT_CONTACTS).toMatchObject({ phone: "", whatsapp: "", telegram: "" });
+    expect(supportUrl(DEFAULT_CONTACTS)).toBe("mailto:support@marketpro.am");
     expect(telegramUrl("@other_handle")).toBe("https://t.me/other_handle");
   });
 });

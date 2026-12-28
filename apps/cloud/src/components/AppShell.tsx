@@ -7,7 +7,8 @@ import { hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { Icon, type IconName } from "./Icon";
 import { useLocale } from "./LocaleProvider";
 import { ShellFrame } from "./ShellFrame";
-import { telegramUrl } from "@/lib/legal-config";
+import { useUi } from "./UiProvider";
+import { supportUrl } from "@/lib/contacts";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 type NavLink = { href: string; key: CloudI18nKey; icon: IconName; perm: Permission };
@@ -25,12 +26,14 @@ const LINKS: NavLink[] = [
   { href: "/app/billing", key: "app.billing", icon: "billing", perm: "billing" },
 ];
 
-export function AppShell({ children }: { children: ReactNode }) {
+/** Роль из сессии показывает экран сразу; ответ сервера уточняет её, если владелец успел её сменить. */
+export function AppShell({ initialRole, initialName, children }: { initialRole: Role; initialName: string; children: ReactNode }) {
   const { t } = useLocale();
+  const { contacts } = useUi();
   const pathname = usePathname();
   const router = useRouter();
-  const [role, setRole] = useState<Role | null>(null);
-  const [name, setName] = useState("");
+  const [role, setRole] = useState<Role>(initialRole);
+  const [name, setName] = useState(initialName);
   const [suspended, setSuspended] = useState(false);
 
   useEffect(() => {
@@ -51,10 +54,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     router.push("/login");
   }
 
-  const allowed = role ? LINKS.filter((link) => hasPermission(role, link.perm)) : [];
+  const allowed = LINKS.filter((link) => hasPermission(role, link.perm));
   const links = allowed.map(({ href, key, icon }) => ({ href, icon, label: t(key) }));
   // чужой раздел (и общий адрес /app после входа) ведёт на первый свой: кассира на кассу, кладовщика к товарам
-  const home = role && !allowed.some((link) => link.href === pathname) ? allowed[0]?.href : undefined;
+  const home = !allowed.some((link) => link.href === pathname) ? allowed[0]?.href : undefined;
   useEffect(() => {
     if (home) router.replace(home);
   }, [home, router]);
@@ -66,7 +69,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       user={name}
       onLogout={() => void logout()}
       foot={
-        <a href={telegramUrl()} target="_blank" rel="noopener noreferrer">
+        <a href={supportUrl(contacts)} title={t("app.support")} target="_blank" rel="noopener noreferrer">
           <Icon name="support" />
           <span>{t("app.support")}</span>
         </a>
@@ -82,13 +85,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               {t("app.billing")}
             </Link>
           ) : null}
-          <a className="btn btn-ghost" href={telegramUrl()} target="_blank" rel="noopener noreferrer">
+          <a className="btn btn-ghost" href={supportUrl(contacts)} title={t("app.support")} target="_blank" rel="noopener noreferrer">
             {t("app.support")}
           </a>
         </div>
-      ) : role && !home ? (
+      ) : home ? null : (
         children
-      ) : null}
+      )}
     </ShellFrame>
   );
 }
