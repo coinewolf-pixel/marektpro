@@ -15,6 +15,11 @@ interface Shift {
   openingCashAmd: number;
   closingCashAmd: number | null;
   expectedCashAmd: number | null;
+  salesCount: number;
+  salesAmd: number;
+  cashAmd: number;
+  cardAmd: number;
+  returnsAmd: number;
 }
 
 export default function ShiftsPage() {
@@ -59,9 +64,13 @@ export default function ShiftsPage() {
             <thead>
               <tr>
                 <th>{t("shifts.period")}</th>
-                <th className="num">{t("shifts.opening")}</th>
+                <th className="num">{t("shifts.sales")}</th>
+                <th className="num">{t("shifts.cash")}</th>
+                <th className="num">{t("shifts.card")}</th>
+                <th className="num">{t("shifts.returns")}</th>
                 <th className="num">{t("shifts.expected")}</th>
                 <th className="num">{t("shifts.actual")}</th>
+                <th className="num">{t("shifts.difference")}</th>
               </tr>
             </thead>
             <tbody>
@@ -71,14 +80,26 @@ export default function ShiftsPage() {
                     {formatDateTime(s.openedAt)} →{" "}
                     {s.closedAt ? formatDateTime(s.closedAt) : <span className="tag ok">{t("shifts.now")}</span>}
                   </td>
-                  <td data-label={t("shifts.opening")} className="num">
-                    {money(s.openingCashAmd)}
+                  <td data-label={t("shifts.sales")} className="num">
+                    {money(s.salesAmd)} <span className="muted">· {s.salesCount}</span>
+                  </td>
+                  <td data-label={t("shifts.cash")} className="num">
+                    {money(s.cashAmd)}
+                  </td>
+                  <td data-label={t("shifts.card")} className="num">
+                    {money(s.cardAmd)}
+                  </td>
+                  <td data-label={t("shifts.returns")} className="num">
+                    {money(s.returnsAmd)}
                   </td>
                   <td data-label={t("shifts.expected")} className="num">
                     {money(s.expectedCashAmd)}
                   </td>
                   <td data-label={t("shifts.actual")} className="num">
                     {money(s.closingCashAmd)}
+                  </td>
+                  <td data-label={t("shifts.difference")} className="num">
+                    {s.closingCashAmd == null || s.expectedCashAmd == null ? "—" : <Difference value={s.closingCashAmd - s.expectedCashAmd} text={money(s.closingCashAmd - s.expectedCashAmd)} />}
                   </td>
                 </tr>
               ))}
@@ -88,4 +109,9 @@ export default function ShiftsPage() {
       ) : null}
     </div>
   );
+}
+
+/** Недостача красным, излишек жёлтым, ноль обычным текстом. */
+function Difference({ value, text }: { value: number; text: string }) {
+  return value === 0 ? <>{text}</> : <span className={value < 0 ? "tag bad" : "tag warn"}>{value > 0 ? "+" : ""}{text}</span>;
 }
