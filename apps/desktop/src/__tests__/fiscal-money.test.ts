@@ -267,3 +267,22 @@ it("заканчивающийся товар: минимум из карточ�
   db.applyCatalogPull([{ id: "bread-1", minStockQty: 10 }]);
   expect(db.getProduct("bread-1")!.minStockQty).toBe(10);
 });
+
+it("приход по накладной: цена до сотых, журнал, поставщик в подсказке, событие для кабинета", () => {
+  const before = db.getProduct("milk-1")!.stockQty;
+  const input = {
+    batchId: "invoice-1",
+    lines: [{ productId: "milk-1", qty: 6, costPriceAmd: 383.335 }, { productId: "bread-1", qty: 2 }],
+    delivery: { supplier: " Կաթ  ՍՊԸ ", number: "Ա-15", date: "2026-12-27" },
+  };
+  db.receiveStock(input);
+  expect(() => db.receiveStock(input)).toThrow("already_received");
+  expect(db.getProduct("milk-1")).toMatchObject({ stockQty: before + 6, costPriceAmd: 383.34 });
+  const bread = db.getProduct("bread-1")!.costPriceAmd ?? 0;
+  expect(db.listDeliveries()).toHaveLength(1);
+  expect(db.listDeliveries()[0]).toMatchObject({ supplier: "Կաթ ՍՊԸ", number: "Ա-15", invoiceDate: "2026-12-27", totalAmd: Math.round((6 * 383.34 + 2 * bread) * 100) / 100 });
+  db.rememberSuppliers(["Հաց ՍՊԸ", "Կաթ ՍՊԸ", ""]);
+  expect(db.listSuppliers()).toEqual(["Կաթ ՍՊԸ", "Հաց ՍՊԸ"]);
+  const event = db.listPendingOutbox(50).find((e) => e.event_type === "STOCK_MOVED")!;
+  expect((JSON.parse(event.payload_json) as { delivery: unknown }).delivery).toEqual({ supplier: "Կաթ ՍՊԸ", number: "Ա-15", date: "2026-12-27" });
+});

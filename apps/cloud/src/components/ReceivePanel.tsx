@@ -2,14 +2,21 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  EMPTY_DELIVERY,
   LABEL_SIZES,
   attachScanner,
+  deliveryTotal,
+  formatAmdAmount,
   hasPermission,
+  lineMoney,
+  parsePrice,
   parseQty,
   receiveProduct,
   receiveScan,
   roundQty,
+  sameDelivery,
   settleReceive,
+  type DeliveryInfo,
   type ReceiveLine,
   type Role,
   type ScanTarget,
@@ -19,6 +26,7 @@ import { Icon } from "@/components/Icon";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { EMPTY_PRODUCT, ProductDrawer, type CabinetProduct, type ProductForm } from "@/components/ProductDrawer";
 import type { BranchOption } from "@/components/BranchFilter";
+import { fetchDeliveries, type DeliveryRow } from "@/components/DeliveryLog";
 import { labelSize, printLabels, rememberLabelSize } from "@/lib/print-labels";
 import { unitLabel } from "@/lib/units";
 
@@ -27,14 +35,15 @@ const DRAFT_KEY = "mp_receive";
 interface Draft {
   batchId: string;
   lines: ReceiveLine[];
+  delivery: DeliveryInfo;
 }
 
-const newDraft = (lines: ReceiveLine[] = []): Draft => ({ batchId: crypto.randomUUID(), lines });
+const newDraft = (lines: ReceiveLine[] = []): Draft => ({ batchId: crypto.randomUUID(), lines, delivery: EMPTY_DELIVERY });
 
 function loadDraft(): Draft {
   try {
     const saved = JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? "") as Draft;
-    if (saved.batchId && Array.isArray(saved.lines)) return saved;
+    if (saved.batchId && Array.isArray(saved.lines)) return { ...saved, delivery: { ...EMPTY_DELIVERY, ...saved.delivery } };
   } catch {
     // черновика нет
   }
@@ -42,7 +51,7 @@ function loadDraft(): Draft {
 }
 
 /** Значение применяется по Enter или уходу из поля. */
-function QtyInput({ value, label, onCommit }: { value: number; label: string; onCommit: (qty: number) => void }) {
+function NumberInput({ value, label, parse, onCommit }: { value: number; label: string; parse: (text: string) => number | null; onCommit: (value: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <input
@@ -55,8 +64,8 @@ function QtyInput({ value, label, onCommit }: { value: number; label: string; on
         if (e.key === "Enter") e.currentTarget.blur();
       }}
       onBlur={() => {
-        const qty = parseQty(draft ?? "");
-        if (qty !== null) onCommit(qty);
+        const next = parse(draft ?? "");
+        if (next !== null) onCommit(next);
         setDraft(null);
       }}
     />
@@ -73,7 +82,8 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   onChanged: () => Promise<void>;
 }) {
   const { t, locale } = useLocale();
-  const [draft, setDraft] = useState<Draft>({ batchId: "", lines: [] });
+  const [draft, setDraft] = useState<Draft>({ batchId: "", lines: [], delivery: EMPTY_DELIVERY });
+  const [past, setPast] = useState<DeliveryRow[]>([]);
   const [query, setQuery] = useState("");
   const [form, setForm] = useState<ProductForm | null>(null);
   const [busy, setBusy] = useState(false);
@@ -89,11 +99,17 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   const lines = settleReceive(draft.lines, products);
   const known = lines.filter((line) => line.productId);
   const totalQty = roundQty(known.reduce((sum, line) => sum + line.qty, 0));
+  const costOf = (line: ReceiveLine) => line.costPriceAmd ?? byId.get(line.productId ?? "")?.costPriceAmd ?? null;
+  const total = deliveryTotal(known.map((line) => ({ qty: line.qty, costPriceAmd: costOf(line) })));
+  const suppliers = [...new Set(past.map((row) => row.supplier).filter(Boolean))].sort();
+  const twice = sameDelivery(past.filter((row) => !row.canceledAt), draft.delivery);
+  const setDelivery = (values: Partial<DeliveryInfo>) => setDraft((prev) => ({ ...prev, delivery: { ...prev.delivery, ...values } }));
   const name = (p: CabinetProduct) => (locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy;
 
   useEffect(() => {
     setDraft(loadDraft());
     setSize(labelSize());
+    void loadPast();
   }, []);
   useEffect(() => {
     if (!draft.batchId) return;
@@ -103,6 +119,11 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
       // без черновика приёмка просто не переживёт закрытие вкладки
     }
   }, [draft]);
+
+  async function loadPast() {
+    const rows = await fetchDeliveries("all");
+    if (rows) setPast(rows);
+  }
 
   const update = (change: (rows: ReceiveLine[]) => ReceiveLine[]) => {
     setReceived(null);
@@ -166,6 +187,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
           type: "receive",
           batchId: draft.batchId,
           branchId: branch?.id,
+          delivery: draft.delivery,
           lines: known.map((line) => ({ productId: line.productId, qty: line.qty, costPriceAmd: line.costPriceAmd })),
         }),
       });
@@ -181,7 +203,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
       }
       setReceived(known.flatMap((line) => (byId.has(line.productId!) ? [{ product: byId.get(line.productId!)!, qty: line.qty }] : [])));
       setDraft(newDraft(lines.filter((line) => !line.productId)));
-      await onChanged();
+      await Promise.all([onChanged(), loadPast()]);
     } catch {
       setError(t("error.network"));
     } finally {
@@ -197,6 +219,26 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   return (
     <section className="receive">
       <p className="muted">{t("receive.hint")}</p>
+      <div className="invoice-head">
+        <label className="field grow">
+          {t("delivery.supplier")}
+          <input list="mp-suppliers" maxLength={120} value={draft.delivery.supplier} onChange={(e: any) => setDelivery({ supplier: e.target.value })} />
+          <datalist id="mp-suppliers">
+            {suppliers.map((supplier) => (
+              <option key={supplier} value={supplier} />
+            ))}
+          </datalist>
+        </label>
+        <label className="field">
+          {t("delivery.number")}
+          <input maxLength={40} value={draft.delivery.number} onChange={(e: any) => setDelivery({ number: e.target.value })} />
+        </label>
+        <label className="field">
+          {t("delivery.date")}
+          <input type="date" value={draft.delivery.date ?? ""} onChange={(e: any) => setDelivery({ date: e.target.value || null })} />
+        </label>
+      </div>
+      {twice ? <p className="banner warn">{t("delivery.twice").replace("{date}", new Date(twice.createdAt).toLocaleDateString("ru-RU"))}</p> : null}
       <div className="receive-top">
         <div className="scanbox">
           <label className="search-box">
@@ -293,6 +335,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
                 <th>{t("products.name")}</th>
                 <th>{t("stock.qty")}</th>
                 {canCost ? <th>{t("products.cost")}</th> : null}
+                {canCost ? <th className="num">{t("delivery.sum")}</th> : null}
                 <th className="num">{t("receive.after")}</th>
                 <th aria-label={t("products.delete")} />
               </tr>
@@ -320,7 +363,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
                         <button type="button" aria-label="−" onClick={() => (line.qty > 1 ? patch(line, { qty: roundQty(line.qty - 1) }) : remove(line))}>
                           <Icon name="minus" size={18} />
                         </button>
-                        <QtyInput value={line.qty} label={t("stock.qty")} onCommit={(qty) => patch(line, { qty })} />
+                        <NumberInput value={line.qty} parse={parseQty} label={t("stock.qty")} onCommit={(qty) => patch(line, { qty })} />
                         <button type="button" aria-label="+" onClick={() => patch(line, { qty: roundQty(line.qty + 1) })}>
                           <Icon name="plus" size={18} />
                         </button>
@@ -329,14 +372,20 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
                     {canCost ? (
                       <td data-label={t("products.cost")} className="cost">
                         {product ? (
-                          <QtyInput
+                          <NumberInput
+                            parse={parsePrice}
                             value={line.costPriceAmd ?? product.costPriceAmd ?? 0}
                             label={t("products.cost")}
-                            onCommit={(cost) => patch(line, { costPriceAmd: Math.round(cost) })}
+                            onCommit={(cost) => patch(line, { costPriceAmd: cost })}
                           />
                         ) : (
                           "—"
                         )}
+                      </td>
+                    ) : null}
+                    {canCost ? (
+                      <td data-label={t("delivery.sum")} className="num">
+                        {product && costOf(line) !== null ? `${formatAmdAmount(lineMoney(line.qty, costOf(line)!, 0).totalAmd)} ${t("common.amd")}` : "—"}
                       </td>
                     ) : null}
                     <td data-label={t("receive.after")} className="num">
@@ -368,6 +417,12 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
         <div className="receive-bar">
           <span>
             {t("receive.positions")}: <b>{known.length}</b> · {t("stock.qty")}: <b>{totalQty}</b>
+            {canCost ? (
+              <>
+                {" "}
+                · {t("delivery.total")}: <b>{formatAmdAmount(total)} {t("common.amd")}</b>
+              </>
+            ) : null}
           </span>
           {lines.length > known.length ? (
             <span className="tag warn">

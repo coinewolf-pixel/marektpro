@@ -262,6 +262,17 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     return { product: match.product, qty: match.qty, isWeight: match.isWeight };
   });
 
+  ipcMain.handle("stock:deliveries", async () => {
+    const canCost = hasPermission(requirePerm("stock").role, "cost_view");
+    const deliveries = db.listDeliveries();
+    return {
+      suppliers: db.listSuppliers(),
+      deliveries: canCost
+        ? deliveries
+        : deliveries.map((row) => ({ ...row, totalAmd: null, lines: row.lines.map((line) => ({ ...line, costPriceAmd: null })) })),
+    };
+  });
+
   ipcMain.handle("stock:alerts", async () => {
     requireAny("pos", "stock");
     return db.stockAlerts();
@@ -291,6 +302,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     const received = db.receiveStock({
       batchId: input.batchId,
       lines: input.lines.map((line) => ({ ...line, costPriceAmd: canCost ? line.costPriceAmd : undefined })),
+      delivery: input.delivery,
     });
     void runtime.sync.syncNow();
     return received.map((p) => publicProduct(user.role, p));

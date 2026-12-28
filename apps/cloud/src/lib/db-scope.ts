@@ -19,6 +19,8 @@ export interface DbScope {
   sales?: SalesPick;
   /** Складские движения. Пустой объект: операция только добавляет новые. */
   moves?: { batches?: string[]; all?: boolean };
+  /** Приходы по накладным. Пустой объект: операция только добавляет новые. */
+  deliveries?: { ids?: string[]; latest?: { limit: number; from?: string; branchId?: string } };
   /** События касс. */
   events?: { keys?: string[]; perTill?: boolean; latest?: boolean; problems?: boolean };
   queues?: boolean;
@@ -62,7 +64,7 @@ export interface SalesPick {
   cashOps?: string[];
 }
 
-type Heavy = "products" | "branchStock" | "shifts" | "receipts" | "cashOps" | "stockMoves" | "syncEvents" | "queues" | "masterCatalog" | "emailOtps" | "consents";
+type Heavy = "products" | "branchStock" | "shifts" | "receipts" | "cashOps" | "stockMoves" | "deliveries" | "syncEvents" | "queues" | "masterCatalog" | "emailOtps" | "consents";
 
 /** Таблицы, которых нет в запросе операции. */
 export function absentTables(scope: DbScope): Set<Heavy> {
@@ -73,6 +75,7 @@ export function absentTables(scope: DbScope): Set<Heavy> {
   need(scope.products, "products", "branchStock");
   need(scope.sales, "shifts", "receipts", "cashOps");
   need(scope.moves, "stockMoves");
+  need(scope.deliveries, "deliveries");
   need(scope.events, "syncEvents");
   need(scope.queues, "queues");
   need(scope.catalog, "masterCatalog");
@@ -207,9 +210,22 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
     stockMoves: scope.moves
       ? db.stockMoves.filter((m) => own(m) && (scope.moves!.all || scope.moves!.batches?.some((batch) => m.id.startsWith(`${batch}:`))))
       : [],
+    deliveries: pickDeliveries(db, scope),
     syncEvents: events,
     consents: [],
     emailOtps: scope.otp ? db.emailOtps.filter((row) => row.email === scope.otp!.email) : [],
     masterCatalog: !scope.catalog ? [] : scope.catalog === "all" ? db.masterCatalog : db.masterCatalog.filter((item) => has((scope.catalog as { barcodes: string[] }).barcodes, item.barcode)),
   };
+}
+
+function pickDeliveries(db: DatabaseShape, scope: DbScope): DatabaseShape["deliveries"] {
+  const { ids, latest } = scope.deliveries ?? {};
+  const own = db.deliveries.filter((d) => d.storeId === scope.store);
+  const recent = latest
+    ? own
+        .filter((d) => (!latest.branchId || d.branchId === latest.branchId) && (!latest.from || d.createdAt >= latest.from))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, latest.limit)
+    : [];
+  return own.filter((d) => ids?.includes(d.id) || recent.includes(d));
 }

@@ -48,6 +48,8 @@ export interface MarketProBridge {
   deleteProduct(id: string): Promise<void>;
   /** Товары, которые заканчиваются, самые срочные сверху. */
   stockAlerts(): Promise<Array<import("@marketpro/shared").StockAlert & { productId: string }>>;
+  /** Приходы, принятые на этой кассе, и поставщики для подсказки. */
+  listDeliveries(): Promise<{ deliveries: import("./types.js").DeliveryRecord[]; suppliers: string[] }>;
   receiveStock(input: StockReceiveInput): Promise<ProductRecord[]>;
   searchClassifiers(query: string): Promise<ClassifierHit[]>;
   suggestClassifiers(nameHy: string, nameRu: string): Promise<ClassifierHit[]>;

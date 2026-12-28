@@ -10,6 +10,7 @@ export * from "./scan-buffer.js";
 export * from "./barcode-svg.js";
 export * from "./label.js";
 export * from "./receiving.js";
+export * from "./delivery.js";
 export * from "./icons.js";
 export * from "./classifier-search.js";
 export * from "./low-stock.js";

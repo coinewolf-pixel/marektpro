@@ -168,3 +168,20 @@ CREATE TABLE IF NOT EXISTS problems (
   last_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_problems_last ON problems(last_at);
+
+-- Приходы по накладным, принятые на этой кассе.
+CREATE TABLE IF NOT EXISTS deliveries (
+  id TEXT PRIMARY KEY,
+  supplier TEXT NOT NULL DEFAULT '',
+  number TEXT NOT NULL DEFAULT '',
+  invoice_date TEXT,
+  total_amd REAL NOT NULL,
+  lines_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_created ON deliveries(created_at);
+
+-- Поставщики, которых касса подсказывает при приёмке.
+CREATE TABLE IF NOT EXISTS suppliers (
+  name TEXT PRIMARY KEY
+);

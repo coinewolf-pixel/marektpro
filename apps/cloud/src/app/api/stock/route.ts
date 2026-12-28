@@ -1,6 +1,6 @@
 import { applyStockBatch, applyStockMove, importProducts, listProducts, listStoreBranches, transferStock } from "@/lib/domain";
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
-import { hasPermission } from "@marketpro/shared";
+import { cleanDelivery, hasPermission } from "@marketpro/shared";
 import { requirePermission, scopedBranchId, stripCost } from "@/lib/rbac-http";
 import { importProblems, parseProductFile, readLineCodes } from "@/lib/product-import";
 import { withProductsStamp } from "@/lib/products-stamp";
@@ -38,6 +38,7 @@ export async function POST(request: Request) {
     const body = await readJson<{
       batchId?: string;
       lines?: StockBatchLine[];
+      delivery?: unknown;
       productId: string;
       type: StockMoveType | "transfer";
       qty: number;
@@ -51,6 +52,7 @@ export async function POST(request: Request) {
     if (body.lines) {
       const products = await applyStockBatch(session.storeId, {
         ...body,
+        delivery: cleanDelivery(body.delivery),
         branchId: scopedBranchId(session, body.branchId),
         lines: canCost ? body.lines : body.lines.map(({ costPriceAmd: _hidden, ...line }) => line),
       });
@@ -68,6 +70,7 @@ export async function POST(request: Request) {
     }
     const product = await applyStockMove(session.storeId, {
       ...body,
+      branchId: scopedBranchId(session, body.branchId),
       costPriceAmd: canCost ? body.costPriceAmd : undefined,
       type: body.type as StockMoveType,
     });

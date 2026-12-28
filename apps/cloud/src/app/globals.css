@@ -260,8 +260,21 @@ a.stat:hover { border-color: var(--blue); }
 .base-filters { display: flex; gap: 10px; }
 .base-filters .search-box { flex: 1; min-width: 0; }
 .base-filters select { min-height: 52px; padding: 0 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--well); color: var(--text); font-size: 15px; }
-.stock-mode { max-width: 460px; margin-bottom: 0; }
+.stock-mode { max-width: 640px; margin-bottom: 0; }
 .receive { display: flex; flex-direction: column; gap: 14px; }
+.invoice-head { display: flex; flex-wrap: wrap; gap: 14px; }
+.invoice-head .field { margin: 0; flex: 0 1 200px; min-width: 0; }
+.invoice-head .field.grow { flex: 1 1 320px; }
+.grow { flex: 1; min-width: 0; }
+.delivery-search { min-height: 52px; padding: 0 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--well); color: var(--text); font-size: 16px; }
+.card.delivery { padding: 0; }
+.delivery.canceled > button b { text-decoration: line-through; color: var(--muted); }
+.delivery > button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 18px; border: 0; background: none; color: var(--text); text-align: left; font-size: 16px; }
+.delivery > button .grow { display: grid; gap: 4px; }
+.delivery-lines { padding: 0 18px 14px; }
+.delivery-lines ul { margin: 0; padding: 0; list-style: none; }
+.delivery-lines li { display: flex; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.delivery-cancel { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .receive-top { display: flex; gap: 14px; align-items: end; }
 .receive-top .field { margin: 0; min-width: 220px; }
 .scanbox { position: relative; flex: 1; min-width: 0; }
@@ -606,6 +619,9 @@ a.stat:hover { border-color: var(--blue); }
   .card { padding: 17px; }
 
   .receive-top, .base-filters { flex-direction: column; align-items: stretch; }
+  .invoice-head .field { flex: 1 1 140px; }
+  .invoice-head .field.grow { flex-basis: 100%; }
+  .invoice-head input { width: 100%; }
   .limits { grid-template-columns: 1fr 1fr; }
   .receive-table tr.unknown td.cost, .receive-table tr.unknown td.num { display: none; }
   .receive-bar { bottom: calc(74px + var(--safe-b)); flex-wrap: wrap; }

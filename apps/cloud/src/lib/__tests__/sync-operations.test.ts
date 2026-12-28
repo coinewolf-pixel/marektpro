@@ -2,7 +2,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetFileStoreForTestsAsync } from "../file-store";
 import { emptyDatabase } from "../types";
-import { applyStockBatch, dashboard, deleteProduct, getStore, ingestSyncEvents, listProducts, listReceipts, listShifts, registerStore, upsertProduct } from "../domain";
+import { applyStockBatch, cancelDelivery, dashboard, deleteProduct, getDelivery, getStore, ingestSyncEvents, listDeliveries, listProducts, listReceipts, listShifts, pullCatalog, registerStore, upsertProduct } from "../domain";
 
 let phoneSeq = 0;
 async function shop(email: string) {
@@ -167,6 +167,32 @@ describe("till events become receipts, stock and shifts the owner sees on the we
     expect((await listProducts(storeId, "all"))[0]?.minStockQty).toBe(12);
     await ingestSyncEvents(storeId, [ev(storeId, "k-old", "PRODUCT_UPSERTED", { ...card, salePriceAmd: 260 })]);
     expect((await listProducts(storeId, "all"))[0]).toMatchObject({ minStockQty: 12, salePriceAmd: 260, stockQty: 10 });
+  });
+
+  it("keeps supplier invoices from the cabinet and the till, and takes a mistaken one back once", async () => {
+    const { storeId, product } = await shop("invoice@shop.am");
+    const lines = [{ productId: product.id, qty: 6, costPriceAmd: 183.35 }];
+    await applyStockBatch(storeId, { batchId: "invoice-0001", type: "receive", lines, delivery: { supplier: "Հաց ՍՊԸ", number: "Ա-15", date: "2026-12-27" } });
+    await ingestSyncEvents(storeId, [
+      ev(storeId, "till-batch-1", "STOCK_MOVED", { type: "receive", lines: [{ productId: product.id, qty: 4 }], delivery: { supplier: "Շուկա" } }),
+      ev(storeId, "till-batch-2", "STOCK_MOVED", { type: "receive", lines: [{ productId: "gone", qty: 4 }] }),
+    ]);
+    const rows = await listDeliveries(storeId, "all");
+    expect(rows).toHaveLength(2);
+    const invoice = rows.find((d) => d.number === "Ա-15")!;
+    expect(invoice).toMatchObject({ supplier: "Հաց ՍՊԸ", invoiceDate: "2026-12-27", totalAmd: 1100.1, positions: 1, canceledAt: null });
+    expect((await getDelivery(storeId, invoice.id)).lines).toEqual([
+      { productId: product.id, nameHy: "Հաց", nameRu: "Хлеб", unit: "հատ", qty: 6, costPriceAmd: 183.35 },
+    ]);
+    expect((await listProducts(storeId, "all"))[0]).toMatchObject({ stockQty: 20, costPriceAmd: 183.35 });
+    expect((await pullCatalog(storeId)).suppliers.sort()).toEqual(["Հաց ՍՊԸ", "Շուկա"]);
+
+    await cancelDelivery(storeId, invoice.id);
+    await cancelDelivery(storeId, invoice.id);
+    expect((await listProducts(storeId, "all"))[0]?.stockQty).toBe(14);
+    expect((await listDeliveries(storeId, "all")).find((d) => d.id === invoice.id)?.canceledAt).toBeTruthy();
+    const stranger = await shop("invoice2@shop.am");
+    await expect(cancelDelivery(stranger.storeId, invoice.id)).rejects.toThrow("not_found");
   });
 
   it("keeps one owner per barcode, so a till event can never jam the sync", async () => {

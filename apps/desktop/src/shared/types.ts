@@ -39,6 +39,18 @@ export interface StockReceiveInput {
   /** Ключ приёмки: повтор с тем же ключом остаток не меняет. */
   batchId?: string;
   lines: Array<{ productId: string; qty: number; costPriceAmd?: number | null }>;
+  delivery?: import("@marketpro/shared").DeliveryInfo;
+}
+
+export interface DeliveryRecord {
+  id: string;
+  supplier: string;
+  number: string;
+  invoiceDate: string | null;
+  /** null: роль не видит закупочных цен. */
+  totalAmd: number | null;
+  lines: Array<{ productId: string; nameHy: string; nameRu: string; unit: string; qty: number; costPriceAmd: number | null }>;
+  createdAt: string;
 }
 
 export interface MasterCatalogHit {
