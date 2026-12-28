@@ -28,6 +28,7 @@ export function deviceErrorText(locale: Locale, raw: string): string {
   if (/ՀԴՄ (TCP|connect)/.test(text)) return dt(locale, "error.hdmNoAnswer");
   if (text.includes("HDM_NOT_CONFIGURED")) return dt(locale, "error.hdmNotConfigured");
   if (/No open shift|SHIFT_CLOSED/.test(text)) return dt(locale, "pay.needShift");
+  if (text.includes("ACCESS_CLOSED")) return dt(locale, "access.error");
   if (text.includes("Cart is empty")) return dt(locale, "error.emptyCart");
   if (text.includes("exceeds remaining")) return dt(locale, "error.returnTooMuch");
   if (text.includes("Payment is less")) return dt(locale, "error.payment");

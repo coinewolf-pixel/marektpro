@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { salesAllowed } from "@marketpro/shared";
 import { openDatabase, type MarketProDb } from "../main/db";
 import { SyncWorker } from "../main/sync-worker";
 import { seedTillFixture } from "./helpers";
@@ -143,18 +144,35 @@ describe("one stock for the till and the cabinet", () => {
 });
 
 describe("what the till hears from the cloud", () => {
-  it("shows why the shop is paused and keeps the sale for later", async () => {
+  it("closes for an unpaid shop only after the last shift, keeps the sales and opens again by itself", async () => {
     const { db, milk } = boundTill();
     db.saveSettings({ locale: "ru" });
     sell(db, milk, 1);
     const refuse: typeof fetch = async () =>
       new Response(JSON.stringify({ error: "store_suspended", messageHy: "Կասեցված է", messageRu: "Доступ приостановлен" }), { status: 403 });
-    const worker = new SyncWorker({ db, getSettings: () => db.getSettings(), fetchImpl: refuse });
-    expect((await worker.syncNow()).notice).toBe("Доступ приостановлен");
+    const closed = Date.parse("2027-01-08T12:00:00Z");
+    let clock = closed;
+    const worker = new SyncWorker({ db, getSettings: () => db.getSettings(), fetchImpl: refuse, now: () => clock });
+    db.setAccess({ state: "grace", until: "2027-01-05T12:00:00.000Z", closesAt: null, billNo: "MP482913" });
+    expect((await worker.syncNow()).access).toMatchObject({ state: "closed", billNo: "MP482913", closedAt: new Date(closed).toISOString() });
+    // повторный отказ не продлевает последнюю смену
+    clock += 5 * 3_600_000;
+    const access = (await worker.syncNow()).access;
+    expect(access?.closedAt).toBe(new Date(closed).toISOString());
+    expect([salesAllowed(access, closed + 23 * 3_600_000), salesAllowed(access, closed + 25 * 3_600_000)]).toEqual([true, false]);
     expect(events(db, "SALE_COMPLETED")).toHaveLength(1);
+    sell(db, milk, 1);
+    db.closeShift(0, "Z");
+    expect(() => db.openShift("cashier-1", 0)).toThrow("ACCESS_CLOSED");
+
+    // интернет пропал: касса остаётся в том состоянии, которое сообщил сайт
+    const silent = new SyncWorker({ db, getSettings: () => db.getSettings(), fetchImpl: async () => { throw new Error("no network"); } });
+    expect((await silent.syncNow()).access?.state).toBe("closed");
+
     const open = cloud(["stock"], () => 10, milk.id);
     const back = new SyncWorker({ db, getSettings: () => db.getSettings(), fetchImpl: open.fetchImpl });
-    expect((await back.syncNow()).notice).toBeNull();
+    expect((await back.syncNow()).access).toBeNull();
+    expect(db.openShift("cashier-1", 0).id).toBeTruthy();
     expect(open.received.map((e) => e.eventType)).toContain("SALE_COMPLETED");
   });
 

@@ -1,4 +1,4 @@
-import { CLOUD_FEATURE_STOCK, type OutboxEvent, type OutboxEventType } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, closedAccess, type OutboxEvent, type OutboxEventType, type TillAccess } from "@marketpro/shared";
 import type { MarketProDb } from "./db.js";
 import type { BootstrapStaff, DesktopSettings, ProductRecord, SyncStatus } from "../shared/types.js";
 
@@ -13,6 +13,7 @@ export interface SyncPullResponse {
   staff?: BootstrapStaff[];
   serverTime?: string;
   features?: string[];
+  access?: TillAccess | null;
   catalogVersion?: string;
   suppliers?: string[];
   store?: { id?: string; publicId?: string; industries?: string[]; allIndustries?: boolean };
@@ -101,6 +102,7 @@ export class SyncWorker {
       lastError: this.lastError,
       notice: this.notice,
       syncing: this.running,
+      access: this.options.db.getAccess(),
     };
   }
 
@@ -126,6 +128,12 @@ export class SyncWorker {
       if (!reachable) {
         this.lastError = "offline";
         this.scheduleBackoff(1);
+        return;
+      }
+      if (this.options.db.getAccess()?.state === "closed") {
+        // магазин не оплачен: продажи ждут в очереди на отправку, пока сайт снова не откроет доступ
+        this.notice = null;
+        this.lastError = "store_suspended";
         return;
       }
       const bound = await this.bindSeat(settings);
@@ -197,8 +205,11 @@ export class SyncWorker {
       if (res.ok) {
         const body = (await res.json().catch(() => null)) as SyncPullResponse | null;
         this.cloudStock = Boolean(body?.features?.includes(CLOUD_FEATURE_STOCK));
+        if (body) this.options.db.setAccess(body.access ?? null);
+      } else if (res.status === 403) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        if (body?.error === "store_suspended") this.options.db.setAccess(closedAccess(this.options.db.getAccess(), this.now()));
       }
-      // 403: сайт на связи, но магазин приостановлен; причину покажет следующий запрос
       return res.ok || res.status === 403 || res.status === 404 || res.status === 405;
     } catch {
       try {

@@ -14,3 +14,4 @@ export * from "./delivery.js";
 export * from "./icons.js";
 export * from "./classifier-search.js";
 export * from "./low-stock.js";
+export * from "./access.js";

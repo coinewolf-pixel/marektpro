@@ -46,7 +46,7 @@ export interface MarketProBridge {
   getHelp(): Promise<import("./types.js").HelpInfo>;
   openRemoteTool(id: import("./types.js").RemoteTool["id"]): Promise<void>;
   openHelpLink(link: "anydesk" | "quickAssist"): Promise<void>;
-  openCloudPage(page: "forgot" | "register", cloudUrl?: string): Promise<void>;
+  openCloudPage(page: "forgot" | "register" | "billing", cloudUrl?: string): Promise<void>;
   listProducts(): Promise<ProductRecord[]>;
   searchProducts(query: string): Promise<ProductRecord[]>;
   scanBarcode(barcode: string): Promise<{ product: ProductRecord; qty: number; isWeight: boolean } | null>;

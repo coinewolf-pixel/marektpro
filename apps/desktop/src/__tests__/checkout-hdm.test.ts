@@ -110,6 +110,18 @@ afterEach(async () => {
 });
 
 describe("POS checkout requires a real ՀԴՄ confirmation", () => {
+  it("sells nothing a day after the shop was closed for non-payment, and does not even call the printer", async () => {
+    const db = tempDb();
+    seedTillFixture(db);
+    const closed = (hoursAgo: number) => db.setAccess({ state: "closed", until: "", closesAt: null, billNo: null, closedAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString() });
+    const sell = () => executeFiscalSale({ db, cashierId: "cashier-1", input: { items: [milkLine(db)], paymentMethod: "cash", cashAmd: 988, cardAmd: 0 } as never });
+    closed(25);
+    await expect(sell()).rejects.toThrow("ACCESS_CLOSED");
+    // последняя смена ещё идёт: доходит до настроек принтера
+    closed(1);
+    await expect(sell()).rejects.toThrow("HDM_NOT_CONFIGURED");
+  });
+
   it("rejects checkout when ՀԴՄ IP is not configured, saves 0 receipts, and keeps the cart", async () => {
     const db = tempDb();
     seedTillFixture(db);
