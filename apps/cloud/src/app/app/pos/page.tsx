@@ -12,8 +12,11 @@ import {
   filterQuickTileProducts,
   formatAmdAmount,
   isMixedSplit,
+  lineMoney,
   matchProductByBarcode,
   parseTenderInput,
+  roundMoney,
+  sumMoney,
   type ScanTarget,
 } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
@@ -70,12 +73,6 @@ const METHODS: Array<{ id: Method; key: CloudI18nKey; icon: IconName }> = [
 ];
 const KNOWN_ERRORS = ["till_offline", "SHIFT_CLOSED", "HDM_NOT_CONFIGURED", "PRODUCT_NOT_SYNCED", "MISSING_ATG", "MIXED_SPLIT"] as const;
 const TILL_KEY = "mp_pos_till";
-
-/** Та же формула, что в MarketPro POS: сумма на экране равна сумме в чеке. */
-function lineTotal(price: number, line: Line): number {
-  const gross = Math.round(price * line.qty);
-  return Math.max(0, gross - Math.round((gross * line.discountPct) / 100));
-}
 
 function isWeight(unit: string): boolean {
   return unit === "կգ" || unit === "լ" || unit === "մ";
@@ -140,13 +137,13 @@ export default function PosPage() {
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const cart = lines.flatMap((line) => {
     const product = byId.get(line.productId);
-    return product ? [{ line, product, total: lineTotal(product.salePriceAmd, line) }] : [];
+    return product ? [{ line, product, total: lineMoney(line.qty, product.salePriceAmd, line.discountPct).totalAmd }] : [];
   });
-  const total = cart.reduce((sum, row) => sum + row.total, 0);
+  const total = sumMoney(cart.map((row) => row.total));
   const tendered = parseTenderInput(tenderInput);
   // в смешанной оплате введённая сумма и есть наличная часть, остальное идёт на карту
   const cashDue = cashDueForPayment(method, total, tendered);
-  const cardDue = total - cashDue;
+  const cardDue = roundMoney(total - cashDue);
   const mixedReady = isMixedSplit(total, tendered);
   const tender = calculateCashTender(cashDue, tendered);
   const needsCash = method !== "card";
@@ -227,7 +224,8 @@ export default function PosPage() {
   function errorText(code: string): string {
     if (/response code 188\b/.test(code) && !/cash=0 /.test(code)) return t("pos.err.cash188");
     // ՀԴՄ не ответил вовремя: чек мог выйти, сразу повторять опасно
-    if (/timeout|closed|ECONNRESET/i.test(code)) return t("pos.unknownHelp");
+    if (/HDM_NOT_PRINTED/.test(code)) return t("pos.err.notPrinted");
+    if (/HDM_UNCONFIRMED|timeout|closed|ECONNRESET/i.test(code)) return t("pos.unknownHelp");
     const known = KNOWN_ERRORS.find((k) => code.includes(k));
     return known ? t(`pos.err.${known}` as CloudI18nKey) : code.slice(0, 220);
   }

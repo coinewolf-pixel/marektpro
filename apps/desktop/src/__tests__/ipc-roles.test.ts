@@ -79,6 +79,16 @@ describe("roles inside the till program", () => {
     expect(hdm.printReport).toHaveBeenCalledTimes(3);
   });
 
+  it("prints the 10 ֏ test receipt for the owner only", async () => {
+    for (const [id, role] of [["cashier-1", "cashier"], ["stock-1", "warehouse"], ["owner-1", "manager"]] as const) {
+      db.replaceStaff([{ id, nameHy: "Ա", nameRu: "А", role, pinHash: null }]);
+      db.setUserPin(id, "4444");
+      await login(id, "4444");
+      await refused("hdm:testReceipt");
+      await refused("hdm:testReceiptReturn", { rseq: 1, crn: "1" });
+    }
+  });
+
   it("follows the owner's changes while the person is at the till", async () => {
     await login("cashier-1", "1111");
     const rest = [{ id: "owner-1", nameHy: "Ս", nameRu: "В", role: "owner" as const, pinHash: null }];

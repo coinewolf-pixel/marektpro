@@ -16,6 +16,11 @@ export function deviceErrorText(locale: Locale, raw: string): string {
   if (text.startsWith("label_printer_missing")) return dt(locale, "label.missing");
   if (text.startsWith("label_print")) return `${dt(locale, "label.failed")} ${text.replace(/^label_print_\w+:?\s*/, "")}`.trim();
   if (/ESC\/POS printer|EHOSTUNREACH|ECONNREFUSED|ENETUNREACH/.test(text)) return dt(locale, "label.noPrinter");
+  if (text.includes("HDM_NOT_PRINTED")) return dt(locale, "error.hdmNotPrinted");
+  if (text.includes("HDM_UNCONFIRMED")) return dt(locale, "error.hdmUnconfirmed");
+  if (text.includes("RECEIPT_NUMBER")) return dt(locale, "error.receiptNumber");
+  if (text.includes("RETURN_NO_FISCAL")) return dt(locale, "error.returnNoFiscal");
+  if (text.includes("PRODUCT_NOT_SYNCED")) return dt(locale, "error.productMissing");
   const hdmCode = hdmErrorCode(text);
   if (hdmCode !== null) return hdmErrorText(locale, hdmCode);
   if (text.includes("CLOSING_CASH")) return dt(locale, "error.closingCash");

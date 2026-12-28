@@ -2,8 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import { matchProductByBarcode } from "@marketpro/shared";
-import { HdmSpy } from "../devices/hdm-spy.js";
-import { TcpHdmClient, isHdmEndpointConfigured, type HdmClient } from "../devices/hdm-client.js";
+import { TcpHdmClient, isHdmEndpointConfigured, type HdmClient, type SaleFormat } from "../devices/hdm-client.js";
 import { discoverHdmOnLan } from "../devices/hdm-discover.js";
 import { getLocalNetworkInfo } from "../shared/local-network.js";
 import { SerialScales } from "../devices/scales.js";
@@ -29,11 +28,6 @@ export interface DesktopRuntime {
   getLocalNetworkInfo: () => LocalNetworkInfo;
   discoverHdm: (port?: number) => Promise<HdmDiscoverHit[]>;
   testHdm: (target?: { host?: string; port?: number }) => Promise<HdmTestResult>;
-  spyStart: () => Promise<{ running: boolean; port: number }>;
-  spyStop: () => void;
-  diagSimpleCash: () => Promise<string>;
-  diagCashMatrix: () => Promise<string>;
-  spyState: () => { running: boolean; entries: Array<{ at: string; dir: string; op: number; code?: number; json: string }> };
 }
 
 function appVersion(): string {
@@ -84,7 +78,14 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
 
   // Один общий клиент с долгой сессией: ՀԴՄ принимает одно соединение, а новые входы после
   // каждой операции и фоновые проверки статуса вешали аппарат.
-  const spy = new HdmSpy();
+  // у другого аппарата свой вид наличных, поэтому помним его вместе с адресом
+  const cashFormat = {
+    load: (): SaleFormat | null => {
+      const [place, saved] = db.getMeta("cashFormat").split("|");
+      return saved && place === db.getSettings().hdmHost.trim() ? (JSON.parse(saved) as SaleFormat) : null;
+    },
+    save: (format: SaleFormat) => db.setMeta("cashFormat", `${db.getSettings().hdmHost.trim()}|${JSON.stringify(format)}`),
+  };
   let sharedHdm: TcpHdmClient | null = null;
   let sharedKey = "";
   const sharedClient = (): TcpHdmClient => {
@@ -92,7 +93,7 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     const key = JSON.stringify(config);
     if (!sharedHdm || key !== sharedKey) {
       sharedHdm?.dispose();
-      sharedHdm = new TcpHdmClient(config);
+      sharedHdm = new TcpHdmClient({ ...config, cashFormat });
       sharedKey = key;
     }
     return sharedHdm;
@@ -184,18 +185,6 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
         port: port && port > 0 ? port : db.getSettings().hdmPort || 1025,
       }),
     testHdm,
-    spyStart: async () => {
-      const s = db.getSettings();
-      sharedHdm?.dispose();
-      sharedHdm = null;
-      const port = Number(s.hdmPort) || 1025;
-      await spy.start(port, s.hdmHost.trim(), port, s.hdmPassword);
-      return { running: true, port };
-    },
-    spyStop: () => spy.stop(),
-    diagSimpleCash: async (): Promise<string> => sharedClient().diagnosticSimpleCash(1, 1),
-    diagCashMatrix: async (): Promise<string> => sharedClient().diagnosticCashMatrix(1, "8544", "հատ"),
-    spyState: () => ({ running: spy.running, entries: spy.list().slice(-40) }),
   };
 }
 

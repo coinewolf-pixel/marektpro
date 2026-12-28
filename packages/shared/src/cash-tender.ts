@@ -1,3 +1,5 @@
+import { roundMoney } from "./money.js";
+
 export const AMD_BANKNOTES = [500, 1000, 2000, 5000, 10000, 20000] as const;
 
 export type PaymentMethod = "cash" | "card" | "idram" | "mixed";
@@ -22,7 +24,7 @@ const MAX_TENDER_DIGITS = 9;
 
 export function normalizeAmd(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.round(value);
+  return roundMoney(value);
 }
 
 export function parseTenderInput(raw: string): number {
@@ -31,11 +33,13 @@ export function parseTenderInput(raw: string): number {
   return normalizeAmd(Number(digits));
 }
 
+/** 1 234 или 1 234.50: сотые видны, только если они есть (весовой товар, скидка), как на чеке ՀԴՄ. */
 export function formatAmdAmount(amount: number): string {
-  const rounded = Math.round(Number.isFinite(amount) ? amount : 0);
+  const rounded = roundMoney(amount);
   const sign = rounded < 0 ? "-" : "";
-  const digits = String(Math.abs(rounded));
-  return sign + digits.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  const [whole = "0", cents = "00"] = Math.abs(rounded).toFixed(2).split(".");
+  const digits = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return `${sign}${digits}${cents === "00" ? "" : `.${cents}`}`;
 }
 
 export function applyTenderKey(current: string, key: string): string {
@@ -54,7 +58,7 @@ export function applyTenderKey(current: string, key: string): string {
 }
 
 export function addBanknote(tenderedAmd: number, noteAmd: number): number {
-  return normalizeAmd(tenderedAmd) + normalizeAmd(noteAmd);
+  return roundMoney(normalizeAmd(tenderedAmd) + normalizeAmd(noteAmd));
 }
 
 export function cashDueForPayment(method: PaymentMethod, totalAmd: number, cashPartAmd: number): number {
@@ -74,7 +78,7 @@ export function fiscalPaymentSplit(
   if (method === "card") return { cashAmd: 0, cardAmd: total, idramAmd: 0 };
   if (method === "idram") return { cashAmd: 0, cardAmd: 0, idramAmd: total };
   const cashAmd = Math.min(total, normalizeAmd(cashPartAmd));
-  return { cashAmd, cardAmd: total - cashAmd, idramAmd: 0 };
+  return { cashAmd, cardAmd: roundMoney(total - cashAmd), idramAmd: 0 };
 }
 
 /**
@@ -112,11 +116,11 @@ export function calculateCashTender(cashDueAmd: number, tenderedAmd: number): Ca
       cashDueAmd: due,
       tenderedAmd: tendered,
       changeAmd: 0,
-      remainingAmd: due - tendered,
+      remainingAmd: roundMoney(due - tendered),
       status: "short",
     };
   }
-  const changeAmd = tendered - due;
+  const changeAmd = roundMoney(tendered - due);
   return {
     cashDueAmd: due,
     tenderedAmd: tendered,

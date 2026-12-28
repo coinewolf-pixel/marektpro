@@ -10,6 +10,7 @@ import type {
   HdmTestResult,
   HeldQueueRecord,
   LocalNetworkInfo,
+  PendingFiscal,
   ProductRecord,
   ReceiptRecord,
   ReturnInput,
@@ -52,6 +53,12 @@ export interface MarketProBridge {
   saveQueue(slot: number, items: CartLine[]): Promise<HeldQueueRecord>;
   listReceipts(): Promise<ReceiptRecord[]>;
   checkoutSale(input: CheckoutInput): Promise<CheckoutResult>;
+  /** Чеки, про которые ՀԴՄ не успел ответить. */
+  listPendingFiscal(): Promise<PendingFiscal[]>;
+  /** Спрашивает аппарат; напечатанные чеки сразу записывает. */
+  recheckPendingFiscal(): Promise<{ left: PendingFiscal[]; printed: string[] }>;
+  /** rseq — номер с чека; null — чек не вышел. */
+  resolvePendingFiscal(id: string, rseq: number | null): Promise<PendingFiscal[]>;
   previewReturn(input: ReturnInput): Promise<unknown>;
   lookupReturn(crn: string, receiptId: string): Promise<unknown>;
   commitReturn(input: ReturnInput): Promise<ReceiptRecord>;
@@ -69,11 +76,8 @@ export interface MarketProBridge {
   listPrinters(): Promise<string[]>;
   testLabel(target: { printer: string; size: string }): Promise<void>;
   testHdm(target?: { host?: string; port?: number }): Promise<HdmTestResult>;
-  spyStart(): Promise<{ running: boolean; port: number }>;
-  spyStop(): Promise<void>;
-  diagSimpleCash(): Promise<string>;
-  diagCashMatrix(): Promise<string>;
-  spyState(): Promise<{ running: boolean; entries: Array<{ at: string; dir: string; op: number; code?: number; json: string }> }>;
+  printTestReceipt(): Promise<{ rseq: number; crn: string; cashAsPartial: boolean }>;
+  returnTestReceipt(receipt: { rseq: number; crn: string }): Promise<number>;
   getLocalNetworkInfo(): Promise<LocalNetworkInfo>;
   discoverHdm(port?: number): Promise<HdmDiscoverHit[]>;
   getSyncStatus(): Promise<SyncStatus>;

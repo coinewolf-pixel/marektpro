@@ -73,14 +73,47 @@ describe("till events become receipts, stock and shifts the owner sees on the we
       ev(a.storeId, "a-open", "SHIFT_OPENED", { shiftId: "sha", cashierId: "c", openingCashAmd: 0, openedAt: new Date().toISOString() }),
       ev(a.storeId, "a-sale", "SALE_COMPLETED", { receiptId: "ra", shiftId: "sha", totalAmd: 250, cashAmd: 250, cardAmd: 0, fiscal: { rseq: 1, crn: "1", fiscal: "F" }, createdAt: new Date().toISOString(), items: [{ rpid: 0, productId: a.product.id, qty: 1, lineTotalAmd: 250 }] }),
     ]);
-    // событие магазина B со ссылкой на смену магазина A игнорируется
+    // чек магазина B со ссылкой на смену магазина A остаётся у B, в своей смене, и чужой склад не трогает
     await ingestSyncEvents(b.storeId, [
       ev(b.storeId, "b-sale", "SALE_COMPLETED", { receiptId: "rb", shiftId: "sha", totalAmd: 250, cashAmd: 250, cardAmd: 0, fiscal: { rseq: 1, crn: "1", fiscal: "F" }, createdAt: new Date().toISOString(), items: [{ rpid: 0, productId: a.product.id, qty: 5, lineTotalAmd: 250 }] }),
     ]);
     expect(await listReceipts(a.storeId, "all")).toHaveLength(1);
-    expect(await listReceipts(b.storeId, "all")).toHaveLength(0);
+    const [shiftB] = await listShifts(b.storeId, "all");
+    expect(shiftB!.id).not.toBe("sha");
+    expect(await listReceipts(b.storeId, "all")).toMatchObject([{ id: "rb", shiftId: shiftB!.id }]);
+    expect((await listShifts(a.storeId, "all"))[0]).toMatchObject({ id: "sha", salesAmd: 250 });
     expect((await listProducts(a.storeId, "all")).find((p) => p.id === a.product.id)!.stockQty).toBe(9);
     void getStore;
+  });
+
+  it("keeps a printed receipt even when the shift or the original sale never reached the site", async () => {
+    const { storeId, product } = await shop("sync-lost@shop.am");
+    const at = new Date().toISOString();
+    const sale = (id: string, qty: number, lineTotalAmd: number) =>
+      ev(storeId, `k-${id}`, "SALE_COMPLETED", {
+        receiptId: id, shiftId: "never-opened", cashierId: "c1", totalAmd: lineTotalAmd, cashAmd: 0, cardAmd: lineTotalAmd, fiscal: { rseq: 5, crn: "1", fiscal: "F" }, createdAt: at,
+        items: [{ rpid: 0, productId: product.id, productName: "Հաց", adgCode: "1905", dep: 1, unit: "հատ", qty, unitPriceAmd: 250, discountAmd: 0.35, lineTotalAmd }],
+      });
+    // суммы с сотыми: весовой товар и скидка
+    await ingestSyncEvents(storeId, [sale("lost-1", 2, 499.65)]);
+    await ingestSyncEvents(storeId, [sale("lost-2", 1, 249.65)]);
+    await ingestSyncEvents(storeId, [
+      ev(storeId, "k-back", "RETURN_COMPLETED", {
+        receiptId: "back", originalReceiptId: "sold-before-connection", shiftId: "never-opened", refundAmount: 100.1,
+        split: { cashAmountForReturn: 0, cardAmountForReturn: 100.1 }, items: [{ rpid: 0, quantity: 1, lineRefundAmd: 100.1, productId: product.id }],
+        fiscal: { rseq: 6, crn: "1", fiscal: "F" }, createdAt: at,
+      }),
+    ]);
+    const shifts = await listShifts(storeId, "all");
+    expect(shifts).toHaveLength(1);
+    expect(shifts[0]).toMatchObject({ salesCount: 2, salesAmd: 749.3, returnsAmd: 100.1, cardAmd: 649.2, cashAmd: 0 });
+    const receipts = await listReceipts(storeId, "all");
+    expect(receipts).toHaveLength(3);
+    expect(receipts.find((r) => r.id === "lost-1")!.items[0]).toMatchObject({ discountAmd: 0.35, lineTotalAmd: 499.65 });
+    expect(receipts.find((r) => r.id === "back")).toMatchObject({ originalReceiptId: null, totalAmd: 100.1 });
+    expect((await listProducts(storeId, "all")).find((p) => p.id === product.id)!.stockQty).toBe(10 - 3 + 1);
+    await ingestSyncEvents(storeId, [ev(storeId, "k-end", "SHIFT_CLOSED", { shiftId: "never-opened", closingCashAmd: 0, zReportFiscal: "Z", closedAt: at })]);
+    expect((await listShifts(storeId, "all"))[0]!.closedAt).not.toBeNull();
   });
 
   it("closes a stale open shift of the same till when the till opens a new one", async () => {

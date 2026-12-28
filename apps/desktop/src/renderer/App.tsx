@@ -1,4 +1,6 @@
-import { HdmSpyCard, UpdateBanner, UpdateSettingsCard } from "./UpdateBanner";
+import { UpdateBanner, UpdateSettingsCard } from "./UpdateBanner";
+import { HdmTestCard } from "./HdmTestCard";
+import { PendingReceipt } from "./PendingReceipt";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AMD_BANKNOTES,
@@ -13,6 +15,7 @@ import {
   hasPermission,
   isMixedSplit,
   parseTenderInput,
+  roundMoney,
   type Locale,
   type Role,
 } from "@marketpro/shared";
@@ -31,6 +34,7 @@ import type {
   HeldQueueRecord,
   LocalNetworkInfo,
   PaymentMethod,
+  PendingFiscal,
   ProductRecord,
   ReceiptRecord,
   SyncStatus,
@@ -122,13 +126,16 @@ export function App() {
   const [showPinSwitch, setShowPinSwitch] = useState(false);
   const [printing, setPrinting] = useState<PaymentMethod | null>(null);
   const printingRef = useRef(false);
+  /** Чеки, про которые ՀԴՄ не успел ответить, и открыт ли вопрос про первый из них. */
+  const [unsure, setUnsure] = useState<PendingFiscal[]>([]);
+  const [asking, setAsking] = useState(false);
   const lastCharAt = useRef(0);
 
   const total = cartTotalAmd(cart);
   const tendered = parseTenderInput(tenderInput);
   // в смешанной оплате введённая сумма и есть наличная часть, остальное идёт на карту
   const cashDue = cashDueForPayment(payment, total, tendered);
-  const cardDue = total - cashDue;
+  const cardDue = roundMoney(total - cashDue);
   const mixedReady = isMixedSplit(total, tendered);
   const tender = calculateCashTender(cashDue, tendered);
   const readoutLabel = payment === "mixed" ? dt(locale, "pay.byCard") : tender.status === "short" ? dt(locale, "pay.remaining") : dt(locale, "pay.changeLive");
@@ -148,6 +155,16 @@ export function App() {
     setHw(await api.getHardwareStatus());
     if (canSell) setShiftOpen(Boolean((await api.getShift() as { shift: unknown }).shift));
   }, [api, canSell]);
+
+  const loadUnsure = useCallback(
+    async (ask = false) => {
+      if (!canSell) return setUnsure([]);
+      const list = await api.listPendingFiscal().catch(() => []);
+      setUnsure(list);
+      if (ask && list.length > 0) setAsking(true);
+    },
+    [api, canSell]
+  );
 
   const applySession = useCallback(async () => {
     const session = await api.getSession();
@@ -182,11 +199,12 @@ export function App() {
   useEffect(() => {
     const id = window.setInterval(() => {
       void refreshStatus();
+      void loadUnsure();
       // владелец сменил роль или убрал сотрудника в кабинете: экран сразу становится таким, как положено
       if (user) void api.getSession().then((now) => { if (now.user?.id !== user.id || now.user.role !== user.role) void applySession(); });
     }, 5000);
     return () => window.clearInterval(id);
-  }, [api, applySession, refreshStatus, user]);
+  }, [api, applySession, loadUnsure, refreshStatus, user]);
 
   // подсказка про сумму уходит, как только кассир её исправил
   useEffect(() => {
@@ -197,6 +215,11 @@ export function App() {
   useEffect(() => {
     if (gate === "pos" && user && sync?.lastSyncAt) void refreshCatalog();
   }, [gate, refreshCatalog, sync?.lastSyncAt, user]);
+
+  // программу закрыли, не дождавшись ответа ՀԴՄ: вопрос ждёт кассира при входе
+  useEffect(() => {
+    if (gate === "pos" && canSell) void loadUnsure(true);
+  }, [canSell, gate, loadUnsure]);
 
   const persistCart = useCallback(
     async (next: CartLine[], nextSlot = slot) => {
@@ -269,10 +292,10 @@ export function App() {
     scanner.setGuard(() => ({
       gate,
       tab,
-      modalOpen: showPinSwitch,
+      modalOpen: showPinSwitch || asking,
       activeElement: document.activeElement as HTMLElement | null,
     }));
-    if (gate !== "pos" || tab !== "pos" || showPinSwitch) {
+    if (gate !== "pos" || tab !== "pos" || showPinSwitch || asking) {
       scanner.stop();
       return;
     }
@@ -281,13 +304,13 @@ export function App() {
     });
     scanner.ensureFocus();
     return () => scanner.stop();
-  }, [gate, handleScan, scanner, showPinSwitch, tab]);
+  }, [asking, gate, handleScan, scanner, showPinSwitch, tab]);
 
   // скан, пока курсор в поле суммы или скидки: товар добавляется, а набранное число остаётся прежним
   const latestScan = useRef(handleScan);
   latestScan.current = handleScan;
   useEffect(() => {
-    if (gate !== "pos" || tab !== "pos" || showPinSwitch) return;
+    if (gate !== "pos" || tab !== "pos" || showPinSwitch || asking) return;
     return listenForScans(
       (code) => {
         (document.activeElement as HTMLElement | null)?.blur();
@@ -297,7 +320,7 @@ export function App() {
       },
       () => printingRef.current || !isEditableElement(document.activeElement) || isBarcodeInput(document.activeElement)
     );
-  }, [gate, showPinSwitch, tab]);
+  }, [asking, gate, showPinSwitch, tab]);
 
   const switchQueue = async (nextSlot: number) => {
     await api.saveQueue(slot, cart);
@@ -322,6 +345,8 @@ export function App() {
     if (printingRef.current || cart.length === 0) return;
     setError(null);
     setSuccessNote(null);
+    // про чек на эту сумму ещё не решено, вышел ли он: сначала вопрос, потом новая печать
+    if (unsure.some((job) => job.kind === "sale" && job.totalAmd === total)) return setAsking(true);
     try {
       if (method === "mixed" && !mixedReady) {
         setError(dt(locale, "error.mixedSplit"));
@@ -337,7 +362,7 @@ export function App() {
       printingRef.current = true;
       setPrinting(method);
       const cashAmd = method === "cash" ? total : method === "mixed" ? cashDue : 0;
-      const cardAmd = total - cashAmd;
+      const cardAmd = roundMoney(total - cashAmd);
       const result = await api.checkoutSale({
         items: cart,
         paymentMethod: method,
@@ -358,6 +383,7 @@ export function App() {
       );
       scanRef.current?.focus();
     } catch (err) {
+      await loadUnsure(true);
       setCart(cartAfterFiscalCheckout(cart, "failed"));
       setPayFailed(true);
       setSuccessNote(null);
@@ -385,7 +411,7 @@ export function App() {
       const yielded = shouldYieldKeyboard({
         gate,
         tab,
-        modalOpen: showPinSwitch,
+        modalOpen: showPinSwitch || asking,
         activeElement: document.activeElement as HTMLElement | null,
         eventTarget: e.target as HTMLElement | null,
       });
@@ -399,7 +425,7 @@ export function App() {
       } else if (e.key === "Escape") {
         if (showPinSwitch) setShowPinSwitch(false);
         else if (!yielded) void persistCart([]);
-      } else if (e.key === "Enter" && tab === "pos" && !showPinSwitch) {
+      } else if (e.key === "Enter" && tab === "pos" && !showPinSwitch && !asking) {
         const target = e.target as HTMLElement;
         if (yielded) return;
         // Enter сразу за символами нажал сканер, а не кассир: чек не отправляем
@@ -491,6 +517,11 @@ export function App() {
     <div className={`app ${tabs.length > 1 ? (menuMini ? "mini" : "") : "solo"}`}>
       <div className="banners">
         <UpdateBanner locale={locale} />
+        {unsure.length > 0 && !asking && (
+          <div className="update-banner warn">
+            {dt(locale, "pending.open")}: {unsure.map((job) => `${formatAmdAmount(job.totalAmd)} ֏`).join(", ")} <button onClick={() => setAsking(true)}>{dt(locale, "pending.decide")}</button>
+          </div>
+        )}
         {sync?.notice && <div className="update-banner warn">{sync.notice} {dt(locale, "status.salesGoOn")}</div>}
       </div>
       {tabs.length > 1 && (
@@ -714,7 +745,7 @@ export function App() {
         <ProductsView locale={locale} products={products} canStock={canStock} canCost={canCost} onReload={refreshCatalog} />
       )}
       {tab === "hardware" && settings && canShiftAdmin && (
-        <HardwareView locale={locale} settings={settings} onSaved={setSettings} />
+        <HardwareView locale={locale} settings={settings} isOwner={user?.role === "owner"} onSaved={setSettings} />
       )}
       {tab === "hardware" && !canShiftAdmin && (
         <div className="view error">{dt(locale, "error.forbidden")}</div>
@@ -731,6 +762,27 @@ export function App() {
             {printing !== "cash" && <p className="hint">{dt(locale, "pay.cancelOnDevice")}</p>}
           </div>
         </div>
+      )}
+
+      {asking && unsure[0] && !printing && (
+        <PendingReceipt
+          locale={locale}
+          job={unsure[0]}
+          onLater={() => setAsking(false)}
+          onDone={(left, printed) => {
+            const job = unsure[0];
+            setUnsure(left);
+            setAsking(left.length > 0);
+            setError(null);
+            setPayFailed(false);
+            if (!printed) return;
+            // чек вышел: корзина уже продана, второй раз её пробивать нельзя
+            if (job?.kind === "sale" && job.totalAmd === total) void persistCart([]);
+            setTenderInput("");
+            setSuccessNote(dt(locale, "pay.successReady"));
+            void refreshCatalog();
+          }}
+        />
       )}
 
       {showPinSwitch && (
@@ -821,7 +873,7 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
               </div>
             ))}
             {error && <div className="error">{error}</div>}
-            {msg && <pre className="spy-log">{msg}</pre>}
+            {msg && <pre className="device-log">{msg}</pre>}
             <div className="row end">
               <button disabled={busy} onClick={() => void run(async () => setMsg(JSON.stringify(await window.marketpro.lookupReturn(selected.hdmCrn ?? "", String(selected.hdmRseq ?? "")), null, 1)))}>{dt(locale, "receipts.lookup")}</button>
               <button
@@ -1003,7 +1055,7 @@ function hdmTestMessage(locale: Locale, result: HdmTestResult): string {
   return reason ? `${dt(locale, "hw.testFail")} · ${reason}` : dt(locale, "hw.testFail");
 }
 
-function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings: DesktopSettings; onSaved: (s: DesktopSettings) => void }) {
+function HardwareView({ locale, settings, isOwner, onSaved }: { locale: Locale; settings: DesktopSettings; isOwner: boolean; onSaved: (s: DesktopSettings) => void }) {
   const [form, setForm] = useState(settings);
   const [reveal, setReveal] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -1175,7 +1227,7 @@ function HardwareView({ locale, settings, onSaved }: { locale: Locale; settings:
           <label className="check"><input type="checkbox" checked={Boolean(form.cashViaPartial)} onChange={(e) => setForm({ ...form, cashViaPartial: e.target.checked })} /> {dt(locale, "hw.cashPartial")}</label>
           <p className="hint">{dt(locale, "hw.cashPartialHelp")}</p>
         </div>
-            <HdmSpyCard locale={locale} />
+            {isOwner ? <HdmTestCard locale={locale} /> : null}
           </details>
         </section>
       </div>
