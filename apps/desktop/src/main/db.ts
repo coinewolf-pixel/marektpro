@@ -318,7 +318,14 @@ export class MarketProDb {
     const rows = this.sqlite
       .prepare(`SELECT * FROM products ${includeInactive ? "" : "WHERE is_active = 1"} ORDER BY name_hy`)
       .all() as ProductRow[];
-    return rows.map((row) => this.hydrateProduct(row));
+    // штрихкоды одним запросом: у большого магазина десять тысяч товаров
+    const barcodes = new Map<string, string[]>();
+    for (const row of this.sqlite.prepare("SELECT product_id, barcode FROM product_barcodes ORDER BY rowid").all() as Array<{ product_id: string; barcode: string }>) {
+      const list = barcodes.get(row.product_id);
+      if (list) list.push(row.barcode);
+      else barcodes.set(row.product_id, [row.barcode]);
+    }
+    return rows.map((row) => this.hydrateProduct(row, barcodes.get(row.id) ?? []));
   }
 
   getProduct(id: string): ProductRecord | null {
@@ -1184,10 +1191,11 @@ export class MarketProDb {
       );
   }
 
-  private hydrateProduct(row: ProductRow): ProductRecord {
-    const barcodes = (
-      this.sqlite.prepare("SELECT barcode FROM product_barcodes WHERE product_id = ?").all(row.id) as Array<{ barcode: string }>
-    ).map((b) => b.barcode);
+  private barcodesOf(productId: string): string[] {
+    return (this.sqlite.prepare("SELECT barcode FROM product_barcodes WHERE product_id = ? ORDER BY rowid").all(productId) as Array<{ barcode: string }>).map((b) => b.barcode);
+  }
+
+  private hydrateProduct(row: ProductRow, barcodes = this.barcodesOf(row.id)): ProductRecord {
     return {
       id: row.id,
       sku: row.sku,

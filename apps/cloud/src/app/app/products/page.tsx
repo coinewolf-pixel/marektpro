@@ -6,6 +6,7 @@ import { useLocale } from "@/components/LocaleProvider";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { unitLabel } from "@/lib/units";
 import { Icon } from "@/components/Icon";
+import { MoreButton, useMoreRows } from "@/components/MoreRows";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type CabinetProduct as Product, type ProductForm } from "@/components/ProductDrawer";
 import { printLabels } from "@/lib/print-labels";
 
@@ -41,6 +42,7 @@ export default function ProductsPage() {
   }, []);
 
   const filtered = products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(q.toLowerCase()));
+  const rows = useMoreRows(filtered, q);
 
   const money = (n: number) => `${formatAmdAmount(n)} ${t("common.amd")}`;
   const stockTag = (p: Product) => (p.stockQty <= 0 ? "tag bad" : p.stockQty <= p.minStockQty ? "tag warn" : "tag");
@@ -84,7 +86,7 @@ export default function ProductsPage() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((p) => (
+              {rows.visible.map((p) => (
                 <tr key={p.id}>
                   <td data-label={t("products.name")}>
                     <b>{(locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy}</b>
@@ -152,6 +154,7 @@ export default function ProductsPage() {
           </table>
         </div>
       ) : null}
+      <MoreButton left={rows.left} onClick={rows.more} />
 
       {canStock && form ? (
         <ProductDrawer
