@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { IndustryPicker } from "@/components/IndustryPicker";
-import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
+import { DownloadTill } from "@/components/DownloadTill";
 
 interface BranchRow {
   id: string;
@@ -238,7 +238,7 @@ export default function SettingsPage() {
         <h2>{t("settings.terminals")}</h2>
         <p className="muted">{t("download.pasteHint")}</p>
         <p>
-          <DownloadWindowsButton />
+          <DownloadTill />
         </p>
         <table className="table">
           <thead>

@@ -5,7 +5,7 @@
 @keyframes camera-hit { 0% { background: #35e08a; box-shadow: 0 0 0 60px rgba(53, 224, 138, 0.35); } }
 .camera-problem { margin: 0; padding: 28px 20px; }
 .camera-bar { display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 0 6px 0 14px; background: rgba(6, 14, 30, 0.92); font-size: 15px; font-weight: 600; }
-.camera-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.camera-bar span { flex: 1; min-width: 0; display: -webkit-box; overflow: hidden; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .camera-bar button { display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 10px; background: none; color: #fff; }
 .camera-bar button.active { background: #f7b731; color: #1a1300; }
 @media (prefers-reduced-motion: reduce) { .camera-line.hit { animation: none; } }

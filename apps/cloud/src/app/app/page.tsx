@@ -7,7 +7,7 @@ import { useLocale } from "@/components/LocaleProvider";
 import { BranchFilter, readStoredBranch } from "@/components/BranchFilter";
 import { TillFilter, readStoredTill, tillQuery } from "@/components/TillFilter";
 import { useAutoRefresh } from "@/components/useAutoRefresh";
-import { DownloadWindowsButton } from "@/components/DownloadWindowsButton";
+import { DownloadTill } from "@/components/DownloadTill";
 import { unitLabel } from "@/lib/units";
 import { Icon } from "@/components/Icon";
 import { formatDateTime } from "@/lib/format";
@@ -120,7 +120,7 @@ export default function DashboardPage() {
                 <i className="dot bad" /> {t("dash.tillsNone")}
               </p>
               <p className="muted">{t("pos.tillOfflineHelp")}</p>
-              <DownloadWindowsButton className="btn btn-ghost" />
+              <DownloadTill className="btn btn-ghost" />
             </>
           ) : (
             <ul className="list">

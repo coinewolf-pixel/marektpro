@@ -1,6 +1,6 @@
 import { DEFAULT_WINDOWS_INSTALLER_URL } from "./windows-download";
 /** Файлы, которые касса может запросить для автообновления. Любое другое имя отклоняется. */
-export const UPDATE_FILES = ["latest.yml", "MarketPro-POS-Setup.exe", "MarketPro-POS-Setup.exe.blockmap"] as const;
+export const UPDATE_FILES = ["latest.yml", "MarketPro-POS-Setup.exe", "MarketPro-POS-Setup.exe.blockmap", "latest-android.json", "MarketPro-POS.apk"] as const;
 
 export function updateUpstreamUrl(file: string, env: Record<string, string | undefined> = process.env): string | null {
   if (!(UPDATE_FILES as readonly string[]).includes(file)) return null;
@@ -33,7 +33,9 @@ export async function handleUpdateFeed(request: Request, file: string): Promise<
     const value = upstream.headers.get(name);
     if (value) out.set(name, value);
   }
-  out.set("Cache-Control", file === "latest.yml" ? "no-store" : "public, max-age=300");
+  // по этому типу телефон понимает, что файл нужно установить, а не показать
+  if (file.endsWith(".apk")) out.set("content-type", "application/vnd.android.package-archive");
+  out.set("Cache-Control", file.startsWith("latest") ? "no-store" : "public, max-age=300");
   if (request.method.toUpperCase() === "HEAD") {
     await upstream.body.cancel().catch(() => undefined);
     return new Response(null, { status: upstream.status, headers: out });

@@ -726,3 +726,4 @@ a.stat:hover { border-color: var(--blue); }
 .with-camera { display: flex; align-items: center; gap: 8px; }
 .with-camera input { flex: 1; min-width: 0; }
 .till-main > .camera-scan, .receive > .camera-scan { position: sticky; top: 8px; z-index: 7; }
+.download-till { display: flex; flex-wrap: wrap; gap: 10px; }

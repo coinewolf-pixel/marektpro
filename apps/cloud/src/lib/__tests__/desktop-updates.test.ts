@@ -9,6 +9,7 @@ describe("desktop update feed", () => {
     expect(updateUpstreamUrl("MarketPro-POS-Setup.exe.blockmap", env)).toMatch(/\.blockmap$/);
     expect(updateUpstreamUrl("../secret", env)).toBeNull();
     expect(updateUpstreamUrl("other.exe", env)).toBeNull();
+    expect(updateUpstreamUrl("MarketPro-POS.apk", env)).toMatch(/\/MarketPro-POS\.apk$/);
   });
   it("prefers an explicit base url and is off when nothing is configured", () => {
     expect(updateUpstreamUrl("latest.yml", { WINDOWS_UPDATE_BASE_URL: "https://x.test/u/" })).toBe("https://x.test/u/latest.yml");

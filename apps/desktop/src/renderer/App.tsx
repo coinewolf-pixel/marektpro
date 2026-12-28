@@ -1250,6 +1250,7 @@ function HardwareView({ locale, settings, isOwner, onSaved }: { locale: Locale; 
           ))}
         </div>
         <p className="hint">{dt(locale, "hw.pcIpHint")}</p>
+        {onPhone() && <p className="low-note">{dt(locale, "hw.phoneHdm")}</p>}
       </section>
         <UpdateSettingsCard locale={locale} />
         <section className="block">
