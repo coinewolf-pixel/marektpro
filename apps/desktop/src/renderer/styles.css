@@ -223,6 +223,9 @@ table.data .actions button + button { margin-left: 6px; }
 .update-banner.warn { justify-content: flex-start; background: #6b4a08; }
 .update-actions { display: flex; gap: 8px; }
 .update-banner button { min-height: 36px; }
+.access-closed { max-width: 620px; margin: 6vh auto 0; }
+.access-closed strong { font-size: 30px; letter-spacing: 0.04em; }
+.access-closed .row { flex-wrap: wrap; }
 
 /* ---------- Приёмка ---------- */
 .grow { flex: 1; min-width: 0; }

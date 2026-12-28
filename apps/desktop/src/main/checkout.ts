@@ -1,4 +1,4 @@
-import { calculateCashTender, fiscalDiscount, isMixedSplit, roundMoney } from "@marketpro/shared";
+import { calculateCashTender, fiscalDiscount, isMixedSplit, roundMoney, salesAllowed } from "@marketpro/shared";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import {
   HDM_MISSING_FISCAL,
@@ -89,6 +89,7 @@ export async function executeFiscalSale(options: {
   const { db, cashierId, input } = options;
   const settings = db.getSettings();
   if (!db.getOpenShift()) throw new Error("SHIFT_CLOSED");
+  if (!salesAllowed(db.getAccess())) throw new Error("ACCESS_CLOSED");
   if (!input.items.length) throw new Error("EMPTY_CART");
 
   // после печати чек обязан записаться, поэтому товар без карточки останавливаем до неё

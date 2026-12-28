@@ -1,4 +1,4 @@
-import type { Locale, Role } from "@marketpro/shared";
+import type { Locale, Role, TillAccess } from "@marketpro/shared";
 
 export type PaymentMethod = "cash" | "card" | "idram" | "mixed";
 
@@ -182,6 +182,8 @@ export interface SyncStatus {
   lastError: string | null;
   notice: string | null;
   syncing: boolean;
+  /** Оплата MarketPro: предупредить или закрыть; null, если всё оплачено. */
+  access: TillAccess | null;
 }
 
 export interface HardwareStatus {

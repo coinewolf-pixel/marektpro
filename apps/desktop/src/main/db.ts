@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit, isValidClassifierCode, type ProblemArea } from "@marketpro/hdm-protocol";
-import { MAX_RECEIVE_QTY, cleanDelivery, deliveryTotal, generateIdempotencyKey, isRole, rankClassifiers, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert } from "@marketpro/shared";
+import { MAX_RECEIVE_QTY, cleanDelivery, deliveryTotal, generateIdempotencyKey, isRole, rankClassifiers, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundMoney } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
@@ -671,9 +671,20 @@ export class MarketProDb {
     return row ? this.mapShift(row) : null;
   }
 
+  /** Оплата MarketPro, как её сообщил сайт. Хранится в базе: перезапуск программы ничего не меняет. */
+  getAccess(): TillAccess | null {
+    return JSON.parse(this.getMeta("access") || "null") as TillAccess | null;
+  }
+
+  setAccess(access: TillAccess | null): void {
+    const next = access ? JSON.stringify(access) : "";
+    if (next !== this.getMeta("access")) this.setMeta("access", next);
+  }
+
   openShift(cashierId: string, openingCashAmd: number): ShiftRecord {
     const existing = this.getOpenShift();
     if (existing) return existing;
+    if (this.getAccess()?.state === "closed") throw new Error("ACCESS_CLOSED");
     const id = generateIdempotencyKey();
     const openedAt = nowIso();
     const idempotencyKey = generateIdempotencyKey();

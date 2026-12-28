@@ -49,7 +49,7 @@ function requireAny(...permissions: Permission[]): UserRecord {
 }
 
 /** Это не поломка: кассир не то нажал или ему сюда нельзя. */
-const NOT_A_PROBLEM = /^(Forbidden|Not authenticated|MIXED_SPLIT|PAYMENT|EMPTY_CART|SHIFT_CLOSED|No open shift|CLOSING_CASH|REPORT_PERIOD|Return quantity|RECEIPT_NUMBER)/;
+const NOT_A_PROBLEM = /^(Forbidden|Not authenticated|MIXED_SPLIT|PAYMENT|EMPTY_CART|SHIFT_CLOSED|ACCESS_CLOSED|No open shift|CLOSING_CASH|REPORT_PERIOD|Return quantity|RECEIPT_NUMBER)/;
 
 /** Действие, ошибка которого должна попасть в журнал владельца. */
 async function watched<T>(runtime: DesktopRuntime, area: ProblemArea, action: () => Promise<T>, amountAmd?: number): Promise<T> {

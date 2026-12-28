@@ -1,3 +1,4 @@
+import { AccessBanner, AccessClosed } from "./AccessPanel";
 import { UpdateBanner, UpdateSettingsCard } from "./UpdateBanner";
 import { HdmTestCard } from "./HdmTestCard";
 import { PendingReceipt } from "./PendingReceipt";
@@ -19,6 +20,7 @@ import {
   roundMoney,
   type Locale,
   type Role,
+  salesAllowed,
 } from "@marketpro/shared";
 import { HidKeyboardWedgeScanner, listenForScans } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
@@ -525,7 +527,7 @@ export function App() {
     );
   }
 
-  const openShift = () => void api.openShift(0).then(() => { setShiftOpen(true); setError(null); setPayFailed(false); });
+  const openShift = () => void api.openShift(0).then(() => { setShiftOpen(true); setError(null); setPayFailed(false); }, (err: Error) => setError(deviceErrorText(locale, err.message)));
   const notes = (
     <>
       {successNote && <div className="success-banner">{successNote}</div>}
@@ -553,6 +555,9 @@ export function App() {
   };
   const hdmState = HDM_STATE[hw?.hdm ?? "idle"];
   const pending = sync?.pendingOutboxCount ?? 0;
+  const access = sync?.access ?? null;
+  // начатую смену касса дорабатывает, а новую не открывает, пока счёт не оплачен
+  const locked = access?.state === "closed" && (!shiftOpen || !salesAllowed(access));
 
   return (
     // у кассира и кладовщика раздел один: меню не нужно, весь экран отдан работе
@@ -564,6 +569,7 @@ export function App() {
             {dt(locale, "pending.open")}: {unsure.map((job) => `${formatAmdAmount(job.totalAmd)} ֏`).join(", ")} <button onClick={() => setAsking(true)}>{dt(locale, "pending.decide")}</button>
           </div>
         )}
+        {locked ? null : <AccessBanner locale={locale} access={access} />}
         {sync?.notice && <div className="update-banner warn">{sync.notice} {dt(locale, "status.salesGoOn")}</div>}
       </div>
       {tabs.length > 1 && (
@@ -614,7 +620,8 @@ export function App() {
           </button>
         </header>
 
-      {tab === "pos" && canSell && (
+      {tab === "pos" && locked && access ? <AccessClosed locale={locale} access={access} onStatus={setSync} /> : null}
+      {tab === "pos" && canSell && !locked && (
         <div className={`till ${payOpen ? "paying" : ""}`}>
           <section className="till-main">
             {camera && <CameraScan locale={locale} message={lastScan} paused={printing !== null || payOpen || asking} onScan={(code) => void handleScan(code)} onClose={() => setCamera(false)} />}

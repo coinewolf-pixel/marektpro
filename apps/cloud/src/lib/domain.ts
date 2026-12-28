@@ -1286,14 +1286,14 @@ export async function getSettingsBundle(storeId: string) {
 }
 
 /** За пять дней до конца срока и пока он не оплачен: что показать владельцу на каждой странице кабинета. */
-function reminderFor(db: DatabaseShape, organizationId: string): { status: string; endsAt: string; billNo: string | null } | null {
+function reminderFor(db: DatabaseShape, organizationId: string): { status: string; endsAt: string; billNo: string | null; billedAt: string | null } | null {
   const saved = db.subscriptions.find((s) => s.organizationId === organizationId);
   if (!saved) return null;
   const { status, trialEndsAt, currentPeriodEnd } = evaluateSubscription(saved);
   const endsAt = saved.status === "trial" ? trialEndsAt : currentPeriodEnd;
   if (Date.parse(endsAt) - Date.now() > 5 * 86_400_000) return null;
   const open = db.invoices.find((i) => i.organizationId === organizationId && shownInvoice(i).status === "pending");
-  return { status, endsAt, billNo: open?.billNo ?? null };
+  return { status, endsAt, billNo: open?.billNo ?? null, billedAt: open?.createdAt ?? null };
 }
 
 export async function billingReminder(organizationId: string) {
