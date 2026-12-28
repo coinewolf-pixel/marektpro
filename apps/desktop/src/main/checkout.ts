@@ -1,4 +1,4 @@
-import { calculateCashTender } from "@marketpro/shared";
+import { calculateCashTender, isMixedSplit } from "@marketpro/shared";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
 import {
   HDM_MISSING_FISCAL,
@@ -67,6 +67,8 @@ function resolvePaymentAmounts(input: CheckoutInput, total: number): { cashAmd: 
     cashAmd = 0;
     cardAmd = total;
   }
+  // без проверки пустая наличная часть списала бы с карты весь чек
+  if (input.paymentMethod === "mixed" && (!isMixedSplit(total, cashAmd) || cashAmd + cardAmd !== total)) throw new Error("MIXED_SPLIT");
   if (cashAmd + cardAmd < total) throw new Error("PAYMENT");
   return { cashAmd, cardAmd };
 }

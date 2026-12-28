@@ -27,11 +27,17 @@ export class ScanBuffer {
   reset(): void {
     this.digits = "";
     this.onlyDigits = true;
+    this.lastAt = 0;
+  }
+
+  /** Следующий символ начнёт новый код: после паузы или Enter. */
+  startsAt(nowMs: number): boolean {
+    return nowMs - this.lastAt > this.maxPauseMs;
   }
 
   /** Возвращает код после Enter, если всё введено цифровыми клавишами; иначе null, и поле читается как текст. */
   feed(event: ScanKey, nowMs: number): string | null {
-    if (nowMs - this.lastAt > this.maxPauseMs) this.reset();
+    if (this.startsAt(nowMs)) this.reset();
     this.lastAt = nowMs;
     if (event.key === "Enter") {
       const code = this.onlyDigits && this.digits.length >= this.minLength ? this.digits : null;
@@ -53,7 +59,12 @@ export class ScanBuffer {
 const SCAN_PAUSE_MS = 50;
 const SCAN_MIN_DIGITS = 8;
 
+interface TextField {
+  value: string;
+}
+
 export interface ScanEvent extends ScanKey {
+  target?: unknown;
   ctrlKey: boolean;
   altKey: boolean;
   metaKey: boolean;
@@ -68,18 +79,40 @@ export interface ScanTarget {
   removeEventListener(type: "keydown", listener: ScanListener, capture: boolean): void;
 }
 
+function textField(target: unknown): TextField | null {
+  return target && typeof target === "object" && typeof (target as TextField).value === "string" ? (target as TextField) : null;
+}
+
+/** Возвращает полю прежний текст так, чтобы это заметил и React: через родной setter и событие input. */
+function restoreText(field: TextField, text: string): void {
+  if (field.value === text) return;
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field) as object, "value")?.set;
+  if (setter) setter.call(field, text);
+  else field.value = text;
+  (field as unknown as { dispatchEvent?: (event: Event) => void }).dispatchEvent?.(new Event("input", { bubbles: true }));
+}
+
 /**
- * Слушает сканер на всём экране, даже когда курсор стоит в поле количества.
+ * Слушает сканер на всём экране, даже когда курсор стоит в поле суммы, скидки или количества:
+ * набранное до скана остаётся, а сам код из поля убирается.
  * Возвращает функцию, которая отключает прослушивание.
  */
 export function attachScanner(target: ScanTarget, onScan: (code: string) => void, isBlocked: () => boolean): () => void {
   const buffer = new ScanBuffer(SCAN_PAUSE_MS, SCAN_MIN_DIGITS);
+  let field: TextField | null = null;
+  let textBefore = "";
   const onKey: ScanListener = (event) => {
     if (event.ctrlKey || event.altKey || event.metaKey || isBlocked()) return buffer.reset();
-    const code = buffer.feed(event, Date.now());
+    const now = Date.now();
+    if (event.key.length === 1 && buffer.startsAt(now)) {
+      field = textField(event.target);
+      textBefore = field?.value ?? "";
+    }
+    const code = buffer.feed(event, now);
     if (!code) return;
     event.preventDefault();
     event.stopPropagation();
+    if (field) restoreText(field, textBefore);
     onScan(code);
   };
   target.addEventListener("keydown", onKey, true);

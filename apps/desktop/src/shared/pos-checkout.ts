@@ -15,7 +15,9 @@ export function localizeCheckoutError(message: string, copy: {
   hdmMissingFiscal: string;
   failedPrefix: string;
   cashRejected: string;
+  mixedSplit: string;
 }): string {
+  if (message.includes("MIXED_SPLIT")) return copy.mixedSplit;
   if (message.includes("HDM_NOT_CONFIGURED")) return copy.hdmNotConfigured;
   if (message.includes("HDM_MISSING_FISCAL")) return copy.hdmMissingFiscal;
   // ՀԴՄ отклоняет наличную сумму (188), хотя суммы верны: понятный текст вместо технического журнала

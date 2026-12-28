@@ -41,8 +41,8 @@ function loadDraft(): Draft {
   return newDraft();
 }
 
-/** Значение применяется по Enter или уходу из поля, а код сканера в него не попадает. */
-function QtyInput({ value, label, scanned, onCommit }: { value: number; label: string; scanned: { current: string }; onCommit: (qty: number) => void }) {
+/** Значение применяется по Enter или уходу из поля. */
+function QtyInput({ value, label, onCommit }: { value: number; label: string; onCommit: (qty: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <input
@@ -55,9 +55,7 @@ function QtyInput({ value, label, scanned, onCommit }: { value: number; label: s
         if (e.key === "Enter") e.currentTarget.blur();
       }}
       onBlur={() => {
-        const code = scanned.current;
-        const text = draft !== null && code && draft.endsWith(code) ? draft.slice(0, -code.length) : (draft ?? "");
-        const qty = parseQty(text);
+        const qty = parseQty(draft ?? "");
         if (qty !== null) onCommit(qty);
         setDraft(null);
       }}
@@ -84,7 +82,6 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   const [size, setSize] = useState<string>(LABEL_SIZES[0]);
   const [target, setTarget] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const scannedRef = useRef("");
   const canCost = hasPermission(role, "cost_view");
 
   const branch = branches.find((b) => b.id === (target || branchId)) ?? branches[0];
@@ -119,9 +116,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
 
   const scan = (code: string) => {
     // сначала закрываем поле количества, в котором стоял курсор: набранное до скана число сохраняется
-    scannedRef.current = code;
     (document.activeElement as HTMLElement | null)?.blur();
-    scannedRef.current = "";
     setQuery("");
     update((rows) => receiveScan(rows, code, products));
     inputRef.current?.focus();
@@ -325,7 +320,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
                         <button type="button" aria-label="−" onClick={() => (line.qty > 1 ? patch(line, { qty: roundQty(line.qty - 1) }) : remove(line))}>
                           <Icon name="minus" size={18} />
                         </button>
-                        <QtyInput value={line.qty} label={t("stock.qty")} scanned={scannedRef} onCommit={(qty) => patch(line, { qty })} />
+                        <QtyInput value={line.qty} label={t("stock.qty")} onCommit={(qty) => patch(line, { qty })} />
                         <button type="button" aria-label="+" onClick={() => patch(line, { qty: roundQty(line.qty + 1) })}>
                           <Icon name="plus" size={18} />
                         </button>
@@ -337,7 +332,6 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
                           <QtyInput
                             value={line.costPriceAmd ?? product.costPriceAmd ?? 0}
                             label={t("products.cost")}
-                            scanned={scannedRef}
                             onCommit={(cost) => patch(line, { costPriceAmd: Math.round(cost) })}
                           />
                         ) : (
