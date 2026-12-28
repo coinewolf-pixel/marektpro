@@ -1852,6 +1852,8 @@ function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: 
     existing.isActive = payload.isActive === undefined ? true : Boolean(payload.isActive);
     existing.updatedAt = nowIso();
     seedBranchStockForProduct(db, storeId, existing);
+    const min = Number(payload.minStockQty);
+    if (payload.minStockQty !== undefined && min >= 0) stockRow(db, branchId, existing.id).minStockQty = roundQty(min);
     syncCatalogStockMirror(db, existing);
     return;
   }

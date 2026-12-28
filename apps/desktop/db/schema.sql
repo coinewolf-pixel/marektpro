@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS products (
   sale_price_amd INTEGER NOT NULL,
   cost_price_amd INTEGER,           -- Hidden from roles without cost_view
   stock_qty REAL NOT NULL DEFAULT 0,
+  min_stock_qty REAL NOT NULL DEFAULT 0, -- ниже этого остатка товар считается заканчивающимся
   weight_plu TEXT,                  -- 5-digit PLU for EAN-13 prefix 20-29 scales
   is_active INTEGER NOT NULL DEFAULT 1,
   is_quick_tile INTEGER NOT NULL DEFAULT 0, -- POS bottom quick-access tile

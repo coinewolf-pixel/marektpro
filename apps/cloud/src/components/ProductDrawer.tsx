@@ -183,6 +183,19 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
               <input value={form.sku} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, sku: e.target.value })} />
             </label>
             <label className="field">
+              {t("products.minStock")}
+              <input
+                type="number"
+                inputMode="decimal"
+                min={0}
+                step="any"
+                placeholder="0"
+                value={form.minStockQty || ""}
+                onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, minStockQty: Math.max(0, Number(e.target.value) || 0) })}
+              />
+              <span className="muted small">{t("products.minStockHint")}</span>
+            </label>
+            <label className="field">
               {t("products.unit")}
               <select value={form.unit} onChange={(e: { target: HTMLSelectElement }) => setForm({ ...form, unit: e.target.value })}>
                 <option value="հատ">{t("unit.pcs")}</option>

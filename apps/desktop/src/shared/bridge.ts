@@ -46,6 +46,8 @@ export interface MarketProBridge {
   scanBarcode(barcode: string): Promise<{ product: ProductRecord; qty: number; isWeight: boolean } | null>;
   saveProduct(input: unknown): Promise<ProductRecord>;
   deleteProduct(id: string): Promise<void>;
+  /** Товары, которые заканчиваются, самые срочные сверху. */
+  stockAlerts(): Promise<Array<import("@marketpro/shared").StockAlert & { productId: string }>>;
   receiveStock(input: StockReceiveInput): Promise<ProductRecord[]>;
   searchClassifiers(query: string): Promise<ClassifierHit[]>;
   suggestClassifiers(nameHy: string, nameRu: string): Promise<ClassifierHit[]>;

@@ -27,6 +27,7 @@ export interface ProductRecord {
   salePriceAmd: number;
   costPriceAmd: number | null;
   stockQty: number;
+  minStockQty: number;
   weightPlu: string | null;
   isActive: boolean;
   isQuickTile: boolean;

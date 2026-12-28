@@ -17,6 +17,7 @@ export interface ProductForm {
   weightPlu: string;
   unit: string;
   dep: number;
+  minStockQty: number;
   isQuickTile: boolean;
 }
 
@@ -32,6 +33,7 @@ export const EMPTY_PRODUCT: ProductForm = {
   weightPlu: "",
   unit: "հատ",
   dep: 1,
+  minStockQty: 0,
   isQuickTile: false,
 };
 
@@ -48,6 +50,7 @@ export function productToForm(p: ProductRecord): ProductForm {
     weightPlu: p.weightPlu ?? "",
     unit: p.unit,
     dep: p.dep,
+    minStockQty: p.minStockQty,
     isQuickTile: p.isQuickTile,
   };
 }
@@ -155,6 +158,7 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
               <label>{dt(locale, "products.cost")}<input type="number" min={0} value={form.costPriceAmd ?? ""} onChange={(e) => setForm({ ...form, costPriceAmd: e.target.value === "" ? null : toInt(e.target.value) })} /></label>
             )}
             <label>{dt(locale, "products.unit")}<input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} /></label>
+            <label title={dt(locale, "products.minStockHint")}>{dt(locale, "products.minStock")}<input type="number" min={0} step="any" value={form.minStockQty || ""} placeholder="0" onChange={(e) => setForm({ ...form, minStockQty: Math.max(0, Number(e.target.value) || 0) })} /></label>
             <label>{dt(locale, "products.sku")}<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></label>
             <label title={dt(locale, "products.pluHint")}>{dt(locale, "products.plu")}<input value={form.weightPlu} inputMode="numeric" onChange={(e) => setForm({ ...form, weightPlu: e.target.value })} /></label>
             <label className="check">

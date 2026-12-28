@@ -262,6 +262,11 @@ export function registerIpc(runtime: DesktopRuntime, updater: AppUpdater): void 
     return { product: match.product, qty: match.qty, isWeight: match.isWeight };
   });
 
+  ipcMain.handle("stock:alerts", async () => {
+    requireAny("pos", "stock");
+    return db.stockAlerts();
+  });
+
   ipcMain.handle("products:save", async (_e, form: Parameters<typeof db.upsertProduct>[0]) => {
     const user = requirePerm("stock");
     // остаток меняется только приёмкой, а себестоимость сохраняет лишь тот, кто её видит
