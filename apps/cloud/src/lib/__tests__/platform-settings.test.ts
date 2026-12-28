@@ -33,8 +33,8 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 });
 afterAll(() => void server.close());
-beforeEach(() => {
-  resetPlatformSettingsForTests();
+beforeEach(async () => {
+  await resetPlatformSettingsForTests();
   resetRateLimitsForTests();
   calls.length = 0;
   vi.stubEnv("SUPER_ADMIN_EMAILS", "boss@example.com");

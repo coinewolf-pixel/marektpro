@@ -3,17 +3,21 @@
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { ensureChainShape } from "./chain";
+import { guarded, type DbScope } from "./db-scope";
 import { prismaEnabled } from "./db-mode";
 import { newId } from "./ids";
 import { normalizeDatabase, seedTariffPlans } from "./normalize";
 import { getPrismaClient } from "./prisma-client";
 import {
   emptyDatabase,
+  type AccessRows,
   type BranchStock,
   type DatabaseShape,
   type MasterCatalogItem,
   type Product,
+  type Store,
   type TaxRegime,
+  type Terminal,
 } from "./types";
 
 export { prismaEnabled };
@@ -47,30 +51,37 @@ type Tx = Prisma.TransactionClient | PrismaClient;
 /** Общая база товаров большая и меняется редко: перечитываем её, только когда в ней что-то изменилось. */
 let catalogCache: { version: string; rows: MasterCatalogItem[] } | null = null;
 
-async function loadMasterCatalog(client: Tx): Promise<MasterCatalogItem[]> {
+const catalogRow = (row: Prisma.MasterCatalogItemGetPayload<object>): MasterCatalogItem => ({
+  id: row.id,
+  barcode: row.barcode ?? "",
+  nameHy: row.nameHy,
+  nameRu: row.nameRu,
+  unit: row.unit,
+  atgCode: row.atgCode,
+  category: row.category,
+  categoryHy: row.categoryHy || row.category,
+  categoryRu: row.categoryRu || row.category,
+  industry: row.industry || "grocery",
+  defaultQuickTile: Boolean(row.defaultQuickTile),
+  updatedAt: isoReq(row.updatedAt),
+});
+
+/** Меняется при любом добавлении, правке или удалении в общей базе. */
+export async function catalogStamp(client: Tx = getPrismaClient()): Promise<string> {
   const stamp = await client.masterCatalogItem.aggregate({ _count: true, _max: { updatedAt: true } });
-  const version = `${stamp._count}:${stamp._max.updatedAt?.toISOString() ?? ""}`;
+  return `${stamp._count}:${stamp._max.updatedAt?.toISOString() ?? ""}`;
+}
+
+async function loadMasterCatalog(client: Tx): Promise<MasterCatalogItem[]> {
+  const version = await catalogStamp(client);
   if (catalogCache?.version !== version) {
-    const rows = await client.masterCatalogItem.findMany();
-    catalogCache = {
-      version,
-      rows: rows.map((row) => ({
-        id: row.id,
-        barcode: row.barcode ?? "",
-        nameHy: row.nameHy,
-        nameRu: row.nameRu,
-        unit: row.unit,
-        atgCode: row.atgCode,
-        category: row.category,
-        categoryHy: row.categoryHy || row.category,
-        categoryRu: row.categoryRu || row.category,
-        industry: row.industry || "grocery",
-        defaultQuickTile: Boolean(row.defaultQuickTile),
-        updatedAt: isoReq(row.updatedAt),
-      })),
-    };
+    catalogCache = { version, rows: (await client.masterCatalogItem.findMany()).map(catalogRow) };
   }
   return catalogCache.rows;
+}
+
+async function loadCatalogByBarcodes(client: Tx, barcodes: string[]): Promise<MasterCatalogItem[]> {
+  return (await byParts(barcodes, (part) => client.masterCatalogItem.findMany({ where: { barcode: { in: part } } }))).map(catalogRow);
 }
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
@@ -83,69 +94,147 @@ function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
   return groups;
 }
 
-async function loadRows(client: Tx): Promise<DatabaseShape> {
-  const db = emptyDatabase();
-  const [
-    organizations,
-    stores,
-    branches,
-    terminals,
-    users,
-    products,
-    barcodes,
-    branchStock,
-    shifts,
-    receipts,
-    receiptItems,
-    cashOps,
-    queues,
-    stockMoves,
-    syncEvents,
-    subscriptions,
-    invoices,
-    consents,
-    emailOtps,
-    masterCatalog,
-    tariffPlans,
-  ] = await Promise.all([
-    client.organization.findMany(),
-    client.store.findMany(),
-    client.branch.findMany(),
-    client.terminal.findMany(),
-    client.user.findMany(),
-    client.product.findMany(),
-    client.productBarcode.findMany(),
-    client.branchStock.findMany(),
-    client.shift.findMany(),
-    client.receipt.findMany(),
-    client.receiptItem.findMany(),
-    client.cashOp.findMany(),
-    client.heldQueue.findMany(),
-    client.stockMovement.findMany(),
-    // содержимое старых событий кассы никому не нужно, только их ключи
-    client.syncEvent.findMany({ omit: { payloadJson: true } }),
-    client.subscription.findMany(),
-    client.billingPayment.findMany(),
-    client.consentRecord.findMany(),
-    client.emailOtp.findMany({ orderBy: { createdAt: "desc" } }),
-    loadMasterCatalog(client),
-    client.tariffPlan.findMany(),
+/** Магазины, к которым относится запрос: найденные по почте, токену кассы или номеру счёта. */
+async function resolveOrganizations(client: Tx, scope: DbScope): Promise<string[]> {
+  const found = new Set<string>();
+  const add = (row: { organizationId: string } | null) => row && found.add(row.organizationId);
+  if (scope.organization) found.add(scope.organization);
+  const select = { organizationId: true } as const;
+  const { email, phone, tin, googleId, userId, token, billNo } = scope.who ?? {};
+  if (scope.store) add(await client.store.findUnique({ where: { id: scope.store }, select }));
+  if (email) add(await client.user.findUnique({ where: { email }, select }));
+  if (phone) add(await client.user.findUnique({ where: { phone }, select }));
+  if (googleId) add(await client.user.findUnique({ where: { googleId }, select }));
+  if (userId) add(await client.user.findUnique({ where: { id: userId }, select }));
+  if (token) add(await client.store.findUnique({ where: { syncToken: token }, select }));
+  if (billNo) add(await client.billingPayment.findUnique({ where: { billNo }, select }));
+  if (tin) {
+    const org = await client.organization.findUnique({ where: { tin }, select: { id: true } });
+    if (org) found.add(org.id);
+  }
+  return [...found].sort();
+}
+
+const NO_ROWS = Promise.resolve([] as never[]);
+/** Больше значений в одном запросе Postgres не примет, а список складской операции бывает длинным. */
+const IN_LIMIT = 5000;
+
+async function byParts<T>(values: string[], load: (part: string[]) => Promise<T[]>): Promise<T[]> {
+  const parts: T[][] = [];
+  for (let i = 0; i < values.length; i += IN_LIMIT) parts.push(await load(values.slice(i, i + IN_LIMIT)));
+  return parts.flat();
+}
+
+async function loadSales(client: Tx, scope: DbScope) {
+  const pick = scope.sales;
+  const storeId = scope.store ?? "";
+  if (!pick) return { shifts: [], receipts: [], receiptItems: [], cashOps: [] };
+  const wanted = [...new Set([...(pick.shifts ?? []), ...(pick.closing ?? [])])];
+  const shifts =
+    wanted.length > 0 || pick.openShifts || pick.closingOpen
+      ? await client.shift.findMany({
+          where: { storeId, OR: [...(wanted.length ? [{ id: { in: wanted } }] : []), ...(pick.openShifts || pick.closingOpen ? [{ closedAt: null }] : [])] },
+        })
+      : [];
+  if (pick.shiftPage) {
+    const { limit, branchId, terminalId } = pick.shiftPage;
+    const known = new Set(shifts.map((s) => s.id));
+    const recent = await client.shift.findMany({ where: { storeId, ...(branchId ? { branchId } : {}), ...(terminalId ? { terminalId } : {}) }, orderBy: { openedAt: "desc" }, take: limit });
+    shifts.push(...recent.filter((s) => !known.has(s.id)));
+  }
+  const counted = shifts.filter((s) => pick.closing?.includes(s.id) || (pick.closingOpen && !s.closedAt)).map((s) => s.id);
+  const or: Prisma.ReceiptWhereInput[] = [];
+  if (pick.receipts?.length) or.push({ id: { in: pick.receipts } });
+  if (pick.receiptKeys?.length) or.push({ idempotencyKey: { in: pick.receiptKeys } });
+  if (counted.length) or.push({ shiftId: { in: counted } });
+  if (pick.since !== undefined) or.push({ createdAt: { gte: new Date(pick.since) } });
+  const receipts = or.length ? await client.receipt.findMany({ where: { storeId, OR: or } }) : [];
+  const listed = new Set<string>();
+  if (pick.page) {
+    const { limit, before, branchId, terminalId } = pick.page;
+    const known = new Set(receipts.map((r) => r.id));
+    const page = await client.receipt.findMany({
+      where: { storeId, ...(branchId ? { branchId } : {}), ...(terminalId ? { terminalId } : {}), ...(before ? { createdAt: { lte: new Date(before) } } : {}) },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+    });
+    for (const row of page) listed.add(row.id);
+    receipts.push(...page.filter((r) => !known.has(r.id)));
+  }
+  // строки нужны только у чеков, названных по номеру: из них делают возврат и восстанавливают остаток
+  const named = receipts.filter((r) => listed.has(r.id) || pick.receipts?.includes(r.id) || pick.receiptKeys?.includes(r.idempotencyKey)).map((r) => r.id);
+  const receiptItems = await byParts(named, (part) => client.receiptItem.findMany({ where: { receiptId: { in: part } } }));
+  const opsOr: Prisma.CashOpWhereInput[] = [];
+  if (counted.length) opsOr.push({ shiftId: { in: counted } });
+  if (pick.cashOps?.length) opsOr.push({ id: { in: pick.cashOps } });
+  const cashOps = opsOr.length ? await client.cashOp.findMany({ where: { storeId, OR: opsOr } }) : [];
+  return { shifts, receipts, receiptItems, cashOps };
+}
+
+async function loadProducts(client: Tx, scope: DbScope, soldIds: string[]) {
+  const pick = scope.products;
+  const storeId = scope.store ?? "";
+  if (!pick) return { products: [], barcodes: [], branchStock: [] };
+  if (pick === "all") {
+    const [products, barcodes, branchStock] = await Promise.all([
+      client.product.findMany({ where: { storeId } }),
+      client.productBarcode.findMany({ where: { storeId } }),
+      client.branchStock.findMany({ where: { branch: { storeId } } }),
+    ]);
+    return { products, barcodes, branchStock };
+  }
+  const ids = new Set([...(pick.ids ?? []), ...soldIds]);
+  if (pick.barcodes?.length) {
+    const rows = await byParts(pick.barcodes, (part) => client.productBarcode.findMany({ where: { storeId, barcode: { in: part } }, select: { productId: true } }));
+    for (const row of rows) ids.add(row.productId);
+  }
+  if (pick.low) {
+    const rows = await client.$queryRaw<Array<{ productId: string }>>`
+      SELECT DISTINCT s."productId" FROM "BranchStock" s JOIN "Branch" b ON b.id = s."branchId"
+      WHERE b."storeId" = ${storeId} AND s."stockQty" <= s."minStockQty"`;
+    for (const row of rows) ids.add(row.productId);
+  }
+  const products = await byParts([...ids], (part) => client.product.findMany({ where: { storeId, id: { in: part } } }));
+  const or: Prisma.ProductWhereInput[] = [];
+  if (pick.skus?.length) or.push({ sku: { in: pick.skus } });
+  if (pick.weighed) or.push({ weightPlu: { not: null } });
+  if (pick.updatedFrom !== undefined) or.push(pick.updatedFrom ? { updatedAt: { gte: new Date(pick.updatedFrom) } } : {});
+  if (or.length) {
+    const known = new Set(products.map((p) => p.id));
+    const more = await client.product.findMany({ where: or.some((w) => Object.keys(w).length === 0) ? { storeId } : { storeId, OR: or } });
+    products.push(...more.filter((p) => !known.has(p.id)));
+  }
+  const found = products.map((p) => p.id);
+  const [barcodes, branchStock] = await Promise.all([
+    byParts(found, (part) => client.productBarcode.findMany({ where: { productId: { in: part } } })),
+    byParts(found, (part) => client.branchStock.findMany({ where: { productId: { in: part } } })),
   ]);
+  return { products, barcodes, branchStock };
+}
 
-  const barcodesByProduct = groupBy(barcodes, (row) => row.productId);
-  const itemsByReceipt = groupBy(receiptItems, (row) => row.receiptId);
+type EventRow = Omit<Prisma.SyncEventGetPayload<object>, "payloadJson">;
 
-  db.organizations = organizations.map((row) => ({
-    id: row.id,
-    name: row.name,
-    tin: row.tin,
-    phone: row.phone,
-    email: row.email,
-    address: row.address,
-    taxRegime: row.taxRegime as TaxRegime,
-    createdAt: isoReq(row.createdAt),
-  }));
-  db.stores = stores.map((row) => ({
+async function loadEvents(client: Tx, scope: DbScope): Promise<EventRow[]> {
+  const pick = scope.events;
+  const storeId = scope.store ?? "";
+  if (!pick) return [];
+  // содержимое старых событий кассы никому не нужно, только их ключи
+  const rows: EventRow[] = pick.keys?.length
+    ? await byParts(pick.keys, (part) => client.syncEvent.findMany({ where: { storeId, idempotencyKey: { in: part } }, omit: { payloadJson: true } }))
+    : [];
+  if (pick.perTill || pick.latest) {
+    const known = new Set(rows.map((row) => row.id));
+    const tills = await client.terminal.findMany({ where: { storeId }, select: { id: true } });
+    for (const till of tills) {
+      const last = await client.syncEvent.findFirst({ where: { storeId, terminalId: till.id }, orderBy: { receivedAt: "desc" }, omit: { payloadJson: true } });
+      if (last && !known.has(last.id)) rows.push(last);
+    }
+  }
+  return rows;
+}
+
+function storeFromRow(row: Prisma.StoreGetPayload<object>): Store {
+  return {
     id: row.id,
     publicId: row.publicId || row.code,
     code: row.code || row.publicId,
@@ -159,24 +248,11 @@ async function loadRows(client: Tx): Promise<DatabaseShape> {
     status: row.status,
     syncToken: row.syncToken,
     createdAt: isoReq(row.createdAt),
-  }));
-  db.branches = branches.map((row) => ({
-    id: row.id,
-    publicId: row.publicId || row.code,
-    code: row.code || row.publicId,
-    storeId: row.storeId,
-    name: row.name,
-    address: row.address,
-    phone: row.phone,
-    hdmHost: row.hdmHost,
-    hdmPort: row.hdmPort,
-    hdmCrn: row.hdmCrn,
-    useExtPOS: row.useExtPOS,
-    hdmUseExtPOS: row.hdmUseExtPOS,
-    isDefault: row.isDefault,
-    createdAt: isoReq(row.createdAt),
-  }));
-  db.terminals = terminals.map((row) => ({
+  };
+}
+
+function terminalFromRow(row: Prisma.TerminalGetPayload<object>): Terminal {
+  return {
     id: row.id,
     publicId: row.publicId || row.code,
     code: row.code || row.publicId,
@@ -199,7 +275,106 @@ async function loadRows(client: Tx): Promise<DatabaseShape> {
     printerPort: row.printerPort,
     hdmConfig: jsonObj(row.hdmConfig),
     createdAt: isoReq(row.createdAt),
+  };
+}
+
+export async function loadAccess(): Promise<AccessRows> {
+  const client = getPrismaClient();
+  const [stores, users] = await Promise.all([
+    client.store.findMany({ select: { id: true, status: true } }),
+    client.user.findMany({ select: { id: true, storeId: true, role: true } }),
+  ]);
+  return { stores, users };
+}
+
+/** Магазин по ключу кассы одним запросом: касса спрашивает каждые 15 секунд, остальная база для этого не нужна. */
+export async function findStoreByToken(token: string): Promise<Store | undefined> {
+  const row = await getPrismaClient().store.findUnique({ where: { syncToken: token } });
+  return row ? storeFromRow(row) : undefined;
+}
+
+/** Касса магазина на этом устройстве; `null`, если ключ, касса или устройство не сходятся либо магазин приостановлен. */
+export async function findBoundTill(token: string, terminalId: string, deviceId: string): Promise<Terminal | null> {
+  const row = await getPrismaClient().terminal.findFirst({ where: { id: terminalId, deviceId, store: { syncToken: token, status: { not: "suspended" } } } });
+  return row ? terminalFromRow(row) : null;
+}
+
+async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShape> {
+  const db = emptyDatabase();
+  const orgIds = !scope || scope.everyone ? null : await resolveOrganizations(client, scope);
+  const org = orgIds ? { organizationId: { in: orgIds } } : {};
+  const inStore = orgIds ? { store: { organizationId: { in: orgIds } } } : {};
+  const storeId = scope?.store ?? "";
+  const sales = scope
+    ? await loadSales(client, scope)
+    : {
+        shifts: await client.shift.findMany(),
+        receipts: await client.receipt.findMany(),
+        receiptItems: await client.receiptItem.findMany(),
+        cashOps: await client.cashOp.findMany(),
+      };
+  const soldIds = scope?.sales?.receipts?.length ? sales.receiptItems.map((item) => item.productId) : [];
+  const goods = scope
+    ? await loadProducts(client, scope, soldIds)
+    : { products: await client.product.findMany(), barcodes: await client.productBarcode.findMany(), branchStock: await client.branchStock.findMany() };
+  const { shifts, receipts, receiptItems, cashOps } = sales;
+  const { products, barcodes, branchStock } = goods;
+  const catalogPick = scope ? scope.catalog : "all";
+  const [organizations, stores, branches, terminals, users, queues, stockMoves, syncEvents, subscriptions, invoices, consents, emailOtps, masterCatalog, tariffPlans] =
+    await Promise.all([
+      client.organization.findMany({ where: orgIds ? { id: { in: orgIds } } : {} }),
+      client.store.findMany({ where: org }),
+      client.branch.findMany({ where: inStore }),
+      client.terminal.findMany({ where: inStore }),
+      client.user.findMany({ where: org }),
+      !scope ? client.heldQueue.findMany() : scope.queues ? client.heldQueue.findMany({ where: { storeId } }) : NO_ROWS,
+      !scope
+        ? client.stockMovement.findMany()
+        : scope.moves?.all
+          ? client.stockMovement.findMany({ where: { storeId } })
+          : scope.moves?.batches?.length
+            ? client.stockMovement.findMany({ where: { storeId, OR: scope.moves.batches.map((batch) => ({ id: { startsWith: `${batch}:` } })) } })
+            : NO_ROWS,
+      scope ? loadEvents(client, scope) : client.syncEvent.findMany({ omit: { payloadJson: true } }),
+      client.subscription.findMany({ where: org }),
+      client.billingPayment.findMany({ where: org }),
+      scope ? NO_ROWS : client.consentRecord.findMany(),
+      !scope || scope.otp ? client.emailOtp.findMany({ where: scope?.otp ? { email: scope.otp.email } : {}, orderBy: { createdAt: "desc" } }) : NO_ROWS,
+      !catalogPick ? NO_ROWS : catalogPick === "all" ? loadMasterCatalog(client) : loadCatalogByBarcodes(client, catalogPick.barcodes),
+      client.tariffPlan.findMany(),
+    ]);
+
+  const barcodesByProduct = groupBy(barcodes, (row) => row.productId);
+  const itemsByReceipt = groupBy(receiptItems, (row) => row.receiptId);
+
+  db.organizations = organizations.map((row) => ({
+    id: row.id,
+    name: row.name,
+    tin: row.tin,
+    phone: row.phone,
+    email: row.email,
+    address: row.address,
+    taxRegime: row.taxRegime as TaxRegime,
+    createdAt: isoReq(row.createdAt),
   }));
+  db.stores = stores.map(storeFromRow);
+  db.branches = branches.map((row) => ({
+    id: row.id,
+    publicId: row.publicId || row.code,
+    code: row.code || row.publicId,
+    storeId: row.storeId,
+    name: row.name,
+    address: row.address,
+    phone: row.phone,
+    hdmHost: row.hdmHost,
+    hdmPort: row.hdmPort,
+    hdmCrn: row.hdmCrn,
+    useExtPOS: row.useExtPOS,
+    hdmUseExtPOS: row.hdmUseExtPOS,
+    isDefault: row.isDefault,
+    createdAt: isoReq(row.createdAt),
+  }));
+  db.terminals = terminals.map(terminalFromRow);
   db.users = users.map((row) => ({
     id: row.id,
     organizationId: row.organizationId,
@@ -400,8 +575,8 @@ async function loadRows(client: Tx): Promise<DatabaseShape> {
   return db;
 }
 
-export async function loadDatabaseFromPrisma(client: Tx = getPrismaClient()): Promise<DatabaseShape> {
-  return ensureChainShape(normalizeDatabase(await loadRows(client)));
+export async function loadDatabaseFromPrisma(scope: DbScope | null = null, client: Tx = getPrismaClient()): Promise<DatabaseShape> {
+  return ensureChainShape(normalizeDatabase(await loadRows(client, scope)));
 }
 
 type Table = Exclude<keyof DatabaseShape, "version">;
@@ -426,16 +601,16 @@ function fingerprint(db: DatabaseShape): Fingerprint {
 }
 
 /**
- * Читает базу, выполняет изменение и записывает только то, что изменилось.
- * Раньше на каждую продажу переписывались все строки всех магазинов.
+ * Читает нужную операции часть базы, выполняет изменение и записывает только то, что изменилось.
+ * Операции одного магазина идут по очереди, разные магазины друг друга не ждут.
  */
-export async function mutatePrismaDatabase<T>(fn: (db: DatabaseShape) => T): Promise<{ result: T; db: DatabaseShape }> {
+export async function mutatePrismaDatabase<T>(scope: DbScope | null, fn: (db: DatabaseShape) => T): Promise<{ result: T; db: DatabaseShape }> {
   let catalogTouched = false;
-  const done = await withPrismaTransaction(async (tx) => {
-    const rows = await loadRows(tx);
+  const done = await withPrismaTransaction(scope, async (tx) => {
+    const rows = await loadRows(tx, scope);
     const before = fingerprint(rows);
     const db = ensureChainShape(normalizeDatabase(rows));
-    const result = fn(db);
+    const result = fn(scope ? guarded(db, scope) : db);
     const after = ensureChainShape(normalizeDatabase(db));
     const changed = emptyDatabase();
     const removed = {} as Record<Table, string[]>;
@@ -928,7 +1103,8 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
     updatedAt: new Date(row.updatedAt),
   });
   for (const rows of chunks(snapshot.masterCatalog.filter((row) => !before.masterCatalog.has(row.id)))) {
-    await client.masterCatalogItem.createMany({ data: rows.map((row) => ({ id: row.id, ...catalogData(row) })) });
+    // два магазина могли одновременно прислать один новый штрихкод: второй просто пропускается
+    await client.masterCatalogItem.createMany({ data: rows.map((row) => ({ id: row.id, ...catalogData(row) })), skipDuplicates: true });
   }
   for (const row of snapshot.masterCatalog.filter((r) => before.masterCatalog.has(r.id))) {
     await client.masterCatalogItem.update({ where: { id: row.id }, data: catalogData(row) });
@@ -965,14 +1141,29 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
   }
 }
 
-export async function withPrismaTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+const LOCK = 872341;
+
+/** Очередь по магазину. Общая база товаров и операции без магазина стоят каждая в своей очереди. */
+async function lockScope(tx: Prisma.TransactionClient, scope: DbScope | null): Promise<void> {
+  const names: string[] = [];
+  if (!scope) names.push("*");
+  else {
+    if (!scope.everyone) names.push(...(await resolveOrganizations(tx, scope)));
+    if (scope.catalog === "all") names.push("catalog");
+    // регистрация, вход по коду и тарифы: одна почта или один тариф не должны измениться дважды
+    if (names.length === 0 || scope.who?.email) names.push(`who:${scope.who?.email ?? ""}`);
+  }
+  for (const name of names.sort()) await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK}::int, hashtext(${name}))`;
+}
+
+export async function withPrismaTransaction<T>(scope: DbScope | null, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   const prisma = getPrismaClient();
   return prisma.$transaction(
     async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(872341)`;
+      await lockScope(tx, scope);
       return fn(tx);
     },
-    { timeout: 60000, maxWait: 15000 }
+    { timeout: 60000, maxWait: 20000 }
   );
 }
 

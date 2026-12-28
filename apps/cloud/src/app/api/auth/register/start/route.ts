@@ -35,11 +35,11 @@ export async function POST(request: Request) {
     }
 
     const email = normalizeEmail(body.email);
-    const db = await readDb();
+    const phone = body.phone?.trim() || null;
+    const db = await readDb({ who: { email, ...(phone ? { phone } : {}) } });
     if (db.users.some((user) => user.email === email)) {
       return new Response(JSON.stringify({ error: "email_taken" }), { status: 409 });
     }
-    const phone = body.phone?.trim() || null;
     if (phone && db.users.some((user) => user.phone === phone)) {
       return new Response(JSON.stringify({ error: "phone_taken" }), { status: 409 });
     }

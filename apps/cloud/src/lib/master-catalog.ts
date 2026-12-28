@@ -16,10 +16,12 @@ import {
   type CatalogImportRow,
 } from "./catalog-import";
 import { MASTER_CATALOG_SEED } from "./master-catalog-seed";
+import { catalogSeed } from "./catalog-seed-state";
 import { prismaEnabled } from "./db-mode";
 import { DomainError } from "./domain-error";
 import { newId, nowIso } from "./ids";
 import { getPrismaClient } from "./prisma-client";
+import { catalogStamp } from "./prisma-store";
 import { mutateDb, readDb } from "./persistence";
 import type { StoreIndustryProfile } from "@marketpro/shared";
 import type { DatabaseShape, MasterCatalogItem, Product, PublicMasterCatalogItem, Store } from "./types";
@@ -103,27 +105,26 @@ function isLegacySeedRow(item: { barcode?: string | null; nameHy: string; nameRu
 }
 
 /** Меняется при любом добавлении, правке или удалении в общей базе. */
-export function masterCatalogVersion(db: DatabaseShape): string {
+export async function masterCatalogVersion(): Promise<string> {
+  if (prismaEnabled()) return catalogStamp();
+  const { masterCatalog } = await readDb({ catalog: "all" });
   let latest = "";
-  for (const item of db.masterCatalog) if (item.updatedAt > latest) latest = item.updatedAt;
-  return `${db.masterCatalog.length}:${latest}`;
+  for (const item of masterCatalog) if (item.updatedAt > latest) latest = item.updatedAt;
+  return `${masterCatalog.length}:${latest}`;
 }
 
-/** Начальное наполнение делается один раз: удалённое владельцем больше не возвращается. */
-let seeded = false;
-
 export async function ensureMasterCatalogSeeded(): Promise<void> {
-  if (seeded && prismaEnabled() && (await getPrismaClient().masterCatalogItem.count()) > 0) return;
+  if (catalogSeed.done && prismaEnabled()) return;
   await seedMasterCatalog();
-  seeded = true;
+  catalogSeed.done = true;
 }
 
 async function seedMasterCatalog(): Promise<void> {
-  const db = await readDb();
+  const db = await readDb({ catalog: "all" });
   const hasLegacy = db.masterCatalog.some(isLegacySeedRow);
   if (hasLegacy) {
     // убираем у шаблонных товаров выдуманные штрихкоды; сами товары остаются (название и код ԱՏԳ ԱԱ)
-    await mutateDb((store) => {
+    await mutateDb({ catalog: "all" }, (store) => {
       const seen = new Set(store.masterCatalog.filter((item) => !isLegacySeedRow(item)).map((item) => catalogKey(item)));
       const kept: typeof store.masterCatalog = [];
       for (const item of store.masterCatalog) {
@@ -141,7 +142,7 @@ async function seedMasterCatalog(): Promise<void> {
     });
   }
   if (db.masterCatalog.length > 0) return;
-  await mutateDb((store) => {
+  await mutateDb({ catalog: "all" }, (store) => {
     if (store.masterCatalog.length > 0) return;
     const stamp = nowIso();
     for (const row of MASTER_CATALOG_SEED) {
@@ -154,7 +155,7 @@ export async function lookupMasterCatalog(barcode: string): Promise<MasterCatalo
   await ensureMasterCatalogSeeded();
   const needle = barcode.trim();
   if (!needle) return null;
-  const db = await readDb();
+  const db = await readDb({ catalog: { barcodes: [needle] } });
   return db.masterCatalog.find((item) => item.barcode === needle) ?? null;
 }
 
@@ -166,7 +167,7 @@ export async function searchMasterCatalog(
   options?: { store?: StoreIndustryProfile | Store | null; searchAll?: boolean; industry?: string }
 ): Promise<MasterCatalogItem[]> {
   await ensureMasterCatalogSeeded();
-  const db = await readDb();
+  const db = await readDb({ catalog: "all" });
   const q = query?.trim().toLowerCase() ?? "";
   const industryFilter = options?.industry && options.industry !== "all" ? options.industry : "";
   return db.masterCatalog
@@ -195,7 +196,7 @@ export async function upsertMasterCatalogItem(
     throw new DomainError("invalid_classifier");
   }
   const filled = fillCatalogItem(input);
-  return mutateDb((db) => {
+  return mutateDb({ catalog: "all" }, (db) => {
     const existing = input.id
       ? db.masterCatalog.find((item) => item.id === input.id)
       : filled.barcode
@@ -219,7 +220,7 @@ export async function upsertMasterCatalogItem(
 }
 
 export async function deleteMasterCatalogItem(id: string): Promise<void> {
-  await mutateDb((db) => {
+  await mutateDb({ catalog: "all" }, (db) => {
     db.masterCatalog = db.masterCatalog.filter((item) => item.id !== id);
   });
 }
@@ -232,7 +233,7 @@ export interface CatalogImportResult {
 }
 
 async function upsertCatalogRows(rows: CatalogImportRow[]): Promise<CatalogImportResult> {
-  return mutateDb((db) => {
+  return mutateDb({ catalog: "all" }, (db) => {
     const stamp = nowIso();
     const known = new Map(db.masterCatalog.map((item) => [catalogKey(item), item]));
     let imported = 0;

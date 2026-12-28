@@ -34,9 +34,22 @@ export function ensureChainShape(db: DatabaseShape): DatabaseShape {
     if (list) list.push(product);
     else productsByStore.set(product.storeId, [product]);
   }
+  const branchesByStore = new Map<string, Branch[]>();
+  for (const branch of db.branches) {
+    const list = branchesByStore.get(branch.storeId);
+    if (list) list.push(branch);
+    else branchesByStore.set(branch.storeId, [branch]);
+  }
+  const terminalsByStore = new Map<string, Terminal[]>();
+  for (const terminal of db.terminals) {
+    const list = terminalsByStore.get(terminal.storeId);
+    if (list) list.push(terminal);
+    else terminalsByStore.set(terminal.storeId, [terminal]);
+  }
   for (const store of db.stores) {
     if (!store.publicId) store.publicId = newPublicId("ST");
-    let branch = db.branches.find((b) => b.storeId === store.id && b.isDefault) ?? db.branches.find((b) => b.storeId === store.id);
+    const storeBranches = branchesByStore.get(store.id) ?? [];
+    let branch = storeBranches.find((b) => b.isDefault) ?? storeBranches[0];
     if (!branch) {
       const branchCode = newPublicId("BR");
       branch = {
@@ -56,10 +69,10 @@ export function ensureChainShape(db: DatabaseShape): DatabaseShape {
         createdAt: store.createdAt,
       };
       db.branches.push(branch);
+      storeBranches.push(branch);
     }
-    if (!branch) continue;
     if (!branch.publicId) branch.publicId = newPublicId("BR");
-    for (const terminal of db.terminals.filter((t) => t.storeId === store.id)) {
+    for (const terminal of terminalsByStore.get(store.id) ?? []) {
       if (!terminal.publicId) terminal.publicId = newPublicId("TM");
       if (!terminal.branchId) terminal.branchId = branch.id;
       if (!terminal.bindToken) terminal.bindToken = newSyncToken();
@@ -67,7 +80,6 @@ export function ensureChainShape(db: DatabaseShape): DatabaseShape {
       if (terminal.boundAt === undefined) terminal.boundAt = null;
       if (terminal.lastSeenAt === undefined) terminal.lastSeenAt = null;
     }
-    const storeBranches = db.branches.filter((b) => b.storeId === store.id);
     for (const product of productsByStore.get(store.id) ?? []) {
       for (const br of storeBranches) {
         if (!productStock(db, product.id).some((row) => row.branchId === br.id)) {

@@ -3,6 +3,8 @@ export async function register() {
   assertProductionDatabase();
   // счета и напоминания выписываются сами, пока работает сайт
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NODE_ENV === "production" && prismaEnabled()) {
+    const { warmAccess } = await import("./lib/persistence");
+    await warmAccess().catch(() => undefined);
     const { startBillingSchedule } = await import("./lib/billing-auto");
     startBillingSchedule();
   }

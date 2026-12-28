@@ -22,7 +22,7 @@ export async function resetPasswordWithCode(emailRaw: string, code: string, newP
   if (!newPassword || newPassword.length < MIN_PASSWORD_LENGTH) throw new DomainError("weak_password");
   if (!(await findUserByEmail(email))) throw new DomainError("otp_invalid", 401);
   await verifyEmailOtp(email, code, "recovery");
-  await mutateDb((db) => {
+  await mutateDb({ who: { email } }, (db) => {
     const user = db.users.find((item) => item.email === email);
     if (!user) throw new DomainError("otp_invalid", 401);
     user.passwordHash = hashPassword(newPassword);

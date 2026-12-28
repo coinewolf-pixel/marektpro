@@ -2,6 +2,7 @@ import { hasPermission } from "@marketpro/shared";
 import { deleteProduct, listProducts, listStoreBranches, setBranchPrice, upsertProduct } from "@/lib/domain";
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
 import { requirePermission, requireSession, stripCost } from "@/lib/rbac-http";
+import { withProductsStamp } from "@/lib/products-stamp";
 import type { Product } from "@/lib/types";
 
 export async function GET(request: Request) {
@@ -10,8 +11,11 @@ export async function GET(request: Request) {
   if (!hasPermission(session.role, "pos") && !hasPermission(session.role, "stock")) {
     return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
   }
-  const products = (await listProducts(session.storeId, branchParam(request))).map((p) => stripCost(session.role, p));
-  return ok({ products, branches: await listStoreBranches(session.storeId) });
+  const branchId = branchParam(request);
+  return withProductsStamp(request, session.storeId, `products:${session.role}:${branchId ?? ""}`, async () => ({
+    products: (await listProducts(session.storeId, branchId)).map((p) => stripCost(session.role, p)),
+    branches: await listStoreBranches(session.storeId),
+  }));
 }
 
 export async function POST(request: Request) {
