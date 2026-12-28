@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
 import type { AdminPayment, AdminStore } from "@/lib/admin";
 import type { SiteContacts } from "@/lib/contacts";
+import type { IdramStatus } from "@/lib/idram";
 import type { BotStatus } from "@/lib/telegram-bot";
 import type { TariffPlan } from "@/lib/types";
 import type { CloudI18nKey } from "@/lib/i18n";
@@ -14,14 +15,16 @@ export type AdminPlan = Pick<TariffPlan, "id" | "code" | "nameHy" | "nameRu" | "
 /** Коды ошибок сервера, у которых есть перевод; остальные показываем общей фразой. */
 const KNOWN_ERRORS = [
   "invalid_months", "invalid_amount", "invalid_method", "invalid_plan", "invalid_limit", "invoice_closed", "file_required", "empty_file",
-  "invalid_classifier", "barcode_taken",
+  "invalid_classifier", "barcode_taken", "idram_account", "idram_secret",
 ] as const;
 const BOT_ERRORS = ["telegram_token", "telegram_unreachable", "telegram_refused", "telegram_not_linked"] as const;
 
-/** Настройки платформы: контакты сайта и бот. */
+/** Настройки платформы: контакты сайта, бот, счета и Idram. */
 export interface PlatformSettings {
   contacts: SiteContacts;
   bot: BotStatus | null;
+  billing: { enabled: boolean; suspend: boolean; mail: boolean };
+  idram: IdramStatus;
 }
 
 export function useAdminApi() {

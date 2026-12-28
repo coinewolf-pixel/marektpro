@@ -9,6 +9,7 @@ import { useLocale } from "./LocaleProvider";
 import { ShellFrame } from "./ShellFrame";
 import { useUi } from "./UiProvider";
 import { supportUrl } from "@/lib/contacts";
+import { formatDate } from "@/lib/format";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 type NavLink = { href: string; key: CloudI18nKey; icon: IconName; perm: Permission };
@@ -35,6 +36,7 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
   const [role, setRole] = useState<Role>(initialRole);
   const [name, setName] = useState(initialName);
   const [suspended, setSuspended] = useState(false);
+  const [billing, setBilling] = useState<{ status: string; endsAt: string; billNo: string | null } | null>(null);
 
   useEffect(() => {
     void fetch("/api/auth/me").then(async (res) => {
@@ -42,8 +44,9 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
         router.replace("/login");
         return;
       }
-      const data = (await res.json()) as { user: { role: Role; name: string }; suspended?: boolean };
+      const data = (await res.json()) as { user: { role: Role; name: string }; suspended?: boolean; billing?: typeof billing };
       setSuspended(Boolean(data.suspended));
+      setBilling(data.billing ?? null);
       setRole(data.user.role);
       setName(data.user.name);
     });
@@ -90,7 +93,17 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
           </a>
         </div>
       ) : home ? null : (
-        children
+        <>
+          {billing && pathname !== "/app/billing" && pathname !== "/app/pos" ? (
+            <Link className="banner warn remind" href="/app/billing">
+              <span>
+                {t(Date.parse(billing.endsAt) > Date.now() ? "remind.soon" : "remind.over")} <b>{formatDate(billing.endsAt)}</b>
+              </span>
+              <b>{t("remind.pay")}</b>
+            </Link>
+          ) : null}
+          {children}
+        </>
       )}
     </ShellFrame>
   );

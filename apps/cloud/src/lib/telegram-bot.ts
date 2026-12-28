@@ -1,8 +1,9 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { DomainError } from "./domain-error";
 import { ct, type CloudI18nKey, type Locale } from "./i18n";
 import { readSetting, writeSetting } from "./platform-settings";
 import { rateLimit } from "./rate-limit";
+import { seal, unseal } from "./secret-box";
 import { sessionSecret } from "./session";
 
 /**
@@ -40,26 +41,10 @@ export interface BotStatus {
   problem: string | null;
 }
 
-const cipherKey = () => createHash("sha256").update(`telegram-bot:${sessionSecret()}`).digest();
+const SECRET = "telegram-bot";
 
-function seal(text: string): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", cipherKey(), iv);
-  const body = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64");
-}
-
-/** `null`, если SESSION_SECRET сменили: тогда токен вводят заново. */
-function unseal(sealed: string): string | null {
-  try {
-    const raw = Buffer.from(sealed, "base64");
-    const decipher = createDecipheriv("aes-256-gcm", cipherKey(), raw.subarray(0, 12));
-    decipher.setAuthTag(raw.subarray(12, 28));
-    return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
-  } catch {
-    return null;
-  }
-}
+/** Что присылает Telegram: сообщения и нажатия кнопок под счетами. */
+const UPDATES = ["message", "callback_query"];
 
 /** Подпись, по которой сайт узнаёт, что запрос пришёл от Telegram. */
 function webhookSecret(token: string): string {
@@ -89,7 +74,7 @@ const stored = () => readSetting<StoredBot>(KEY);
 
 async function connected(): Promise<{ bot: StoredBot; token: string } | null> {
   const bot = await stored();
-  const token = bot ? unseal(bot.token) : null;
+  const token = bot ? unseal(SECRET, bot.token) : null;
   return bot && token ? { bot, token } : null;
 }
 
@@ -100,11 +85,11 @@ export async function connectBot(rawToken: string, siteUrl: string, locale: Loca
   await call(token, "setWebhook", {
     url: `${siteUrl.replace(/\/+$/, "")}/api/telegram/webhook`,
     secret_token: webhookSecret(token),
-    allowed_updates: ["message"],
+    allowed_updates: UPDATES,
     drop_pending_updates: true,
   });
   await writeSetting(KEY, {
-    token: seal(token),
+    token: seal(SECRET, token),
     username: me.username,
     name: me.first_name,
     ownerChatId: null,
@@ -136,11 +121,15 @@ export async function updateBot(patch: { support?: boolean; events?: Partial<Rec
 export async function botStatus(): Promise<BotStatus | null> {
   const bot = await stored();
   if (!bot) return null;
-  const token = unseal(bot.token);
+  const token = unseal(SECRET, bot.token);
   let problem: string | null = token ? null : "token";
   if (token) {
     try {
-      const info = await call<{ url: string; last_error_date?: number; last_error_message?: string }>(token, "getWebhookInfo");
+      const info = await call<{ url: string; allowed_updates?: string[]; last_error_date?: number; last_error_message?: string }>(token, "getWebhookInfo");
+      // бот подключили до появления кнопок под счетами: дописываем их в подписку на том же адресе
+      if (info.url && info.allowed_updates && !info.allowed_updates.includes("callback_query")) {
+        await call(token, "setWebhook", { url: info.url, secret_token: webhookSecret(token), allowed_updates: UPDATES });
+      }
       if (!info.url) problem = "webhook";
       else if (info.last_error_date && Date.now() / 1000 - info.last_error_date < 3600) problem = info.last_error_message ?? "webhook";
     } catch (error) {
@@ -172,14 +161,56 @@ export async function sendTest(): Promise<void> {
 }
 
 /** Сообщение владельцу. Продажа, регистрация и счёт не зависят от Telegram, поэтому ошибка только пишется в журнал. */
-export async function notifyOwner(compose: (t: (key: CloudI18nKey) => string) => string, event?: BotEvent): Promise<void> {
+export async function notifyOwner(
+  compose: (t: (key: CloudI18nKey) => string) => string,
+  event?: BotEvent,
+  buttons?: (t: (key: CloudI18nKey) => string) => TelegramButton[][]
+): Promise<void> {
   try {
     const link = await connected();
     if (!link || link.bot.ownerChatId === null || (event && !link.bot.events[event])) return;
-    const text = compose((key) => ct(link.bot.locale, key)).slice(0, 3900);
-    await call(link.token, "sendMessage", { chat_id: link.bot.ownerChatId, text, disable_web_page_preview: true });
+    const t = (key: CloudI18nKey) => ct(link.bot.locale, key);
+    await call(link.token, "sendMessage", {
+      chat_id: link.bot.ownerChatId,
+      text: compose(t).slice(0, 3900),
+      disable_web_page_preview: true,
+      ...(buttons ? { reply_markup: { inline_keyboard: buttons(t) } } : {}),
+    });
   } catch (error) {
     console.error("telegram notify failed", (error as Error).message);
+  }
+}
+
+export interface TelegramButton {
+  text: string;
+  callback_data: string;
+}
+
+export interface TelegramCallback {
+  id: string;
+  from: { id: number };
+  data?: string;
+  message?: { message_id: number; chat: { id: number; type: string } };
+}
+
+/** Кнопка под сообщением владельцу. Нажатия из любого другого чата ничего не делают. */
+export async function answerOwnerButton(
+  query: TelegramCallback,
+  act: (t: (key: CloudI18nKey) => string) => Promise<{ text: string; buttons: TelegramButton[][] } | null>
+): Promise<void> {
+  const link = await connected();
+  if (!link) return;
+  const { bot, token } = link;
+  const chat = query.message?.chat;
+  const owner = bot.ownerChatId !== null && chat?.type === "private" && chat.id === bot.ownerChatId && query.from.id === bot.ownerChatId;
+  try {
+    const next = owner ? await act((key) => ct(bot.locale, key)) : null;
+    if (next) {
+      await call(token, "editMessageText", { chat_id: chat!.id, message_id: query.message!.message_id, text: next.text.slice(0, 3900), reply_markup: { inline_keyboard: next.buttons } });
+    }
+  } finally {
+    // без ответа кнопка в Telegram крутится до таймаута
+    await call(token, "answerCallbackQuery", { callback_query_id: query.id }).catch(() => undefined);
   }
 }
 

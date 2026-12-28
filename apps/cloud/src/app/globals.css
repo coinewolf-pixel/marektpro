@@ -324,6 +324,15 @@ a.stat:hover { border-color: var(--blue); }
 .import-row select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 .import-codes .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 @media (max-width: 720px) { .import-row { grid-template-columns: 1fr; } }
+.card > .form-foot { margin-top: 14px; }
+.card > .form-foot + .banner { margin-top: 14px; }
+.remind { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 18px; text-decoration: none; }
+.remind > b { white-space: nowrap; text-decoration: underline; }
+.copy-rows { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.copy-row { display: grid; grid-template-columns: 104px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.copy-row code { overflow-wrap: anywhere; font-size: 13px; }
+.secret-row.two .field { flex-basis: 220px; }
+@media (max-width: 720px) { .copy-row { grid-template-columns: minmax(0, 1fr) auto; } .copy-row > span { grid-column: 1 / -1; } }
 @keyframes slide-in { from { transform: translateX(30px); opacity: 0; } }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 

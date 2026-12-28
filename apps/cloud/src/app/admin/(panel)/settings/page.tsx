@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { BillingCard } from "@/components/admin/BillingCard";
 import { BotCard } from "@/components/admin/BotCard";
 import { ContactsForm } from "@/components/admin/ContactsForm";
 import { useAdminApi, type PlatformSettings } from "@/components/admin/useAdminData";
@@ -32,6 +33,7 @@ export default function AdminSettingsPage() {
     <div className="page">
       <h1>{t("admin.settings")}</h1>
       <BotCard bot={data.bot} onChange={changed} />
+      <BillingCard data={data} onChange={changed} />
       <ContactsForm
         title={t("admin.contactsTitle")}
         hint={t("admin.contactsHint")}

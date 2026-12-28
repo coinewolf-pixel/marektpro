@@ -14,7 +14,7 @@ import type { CloudI18nKey } from "@/lib/i18n";
 
 interface BillingState {
   subscription: { planId: string; status: string; currentPeriodEnd: string; maxTerminals: number | null } | null;
-  invoices: Array<{ billNo: string; amountAmd: number; status: string; planId: string; createdAt: string }>;
+  invoices: Array<{ billNo: string; amountAmd: number; status: string; planId: string; createdAt: string; paidAt: string | null }>;
   plans: PublicPlan[];
   terminals?: Array<{ id: string; publicId: string; name: string; deviceId: string | null }>;
   store?: { publicId: string } | null;
@@ -27,16 +27,34 @@ export default function BillingPage() {
   const [data, setData] = useState<BillingState | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [invoice, setInvoice] = useState<{ billNo: string; amountAmd: number } | null>(null);
+  const [chosen, setChosen] = useState("");
+  /** Человек вернулся со страницы Idram: ждём подтверждение, оно приходит серверу отдельно. */
+  const [back, setBack] = useState<"" | "waiting" | "paid" | "failed">("");
 
   async function load() {
     const res = await fetch("/api/billing");
     if (!res.ok) return setError(t("error.forbidden"));
-    setData(await res.json());
+    const next = (await res.json()) as BillingState;
+    setData(next);
+    return next;
   }
 
   useEffect(() => {
     void load();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("failed")) setBack("failed");
+    if (!params.get("paid")) return;
+    setBack("waiting");
+    let tries = 0;
+    const timer = window.setInterval(async () => {
+      tries += 1;
+      const next = await load();
+      const last = next?.invoices.filter((i) => i.status === "paid").sort((a, b) => (b.paidAt ?? "").localeCompare(a.paidAt ?? ""))[0];
+      if (last?.paidAt && Date.now() - Date.parse(last.paidAt) < 15 * 60_000) setBack("paid");
+      else if (tries < 20) return;
+      window.clearInterval(timer);
+    }, 3000);
+    return () => window.clearInterval(timer);
   }, []);
 
   async function pay(planId: string, method: "idram" | "bank") {
@@ -55,8 +73,10 @@ export default function BillingPage() {
         checkout: { action: string; fields: Record<string, string> };
       };
       if (method === "bank") {
-        setInvoice(body.invoice);
-        return void load();
+        setChosen(body.invoice.billNo);
+        await load();
+        document.getElementById("invoice")?.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
       }
       // Idram принимает оплату на своей странице
       const form = document.createElement("form");
@@ -95,6 +115,9 @@ export default function BillingPage() {
     const found = data.plans.find((p) => p.code === code);
     return found ? (locale === "hy" ? found.nameHy : found.nameRu) : code;
   };
+  const pending = data.invoices.filter((i) => i.status === "pending");
+  // открытый счёт виден сразу: выбранный только что или последний выписанный
+  const invoice = pending.find((i) => i.billNo === chosen) ?? pending[pending.length - 1];
   const seats = data.subscription?.maxTerminals ?? plan?.maxTerminals ?? 1;
   const bound = (data.terminals ?? []).filter((row) => row.deviceId);
 
@@ -109,6 +132,45 @@ export default function BillingPage() {
         {formatDate(data.subscription?.currentPeriodEnd ?? "")} · {t("billing.seats")}: {bound.length} / {seats}
       </div>
       {error ? <p className="error">{error}</p> : null}
+
+      {back ? <p className={back === "failed" ? "banner warn" : "banner"}>{t(`billing.back.${back}` as CloudI18nKey)}</p> : null}
+
+      {invoice ? (
+        <div className="card" id="invoice">
+          <h3>
+            {t("mail.bill")} {invoice.billNo}
+          </h3>
+          <dl className="facts">
+            <dt>{t("billing.plan")}</dt>
+            <dd>{planName(invoice.planId)}</dd>
+            <dt>{t("hero.total")}</dt>
+            <dd>
+              <b>
+                {formatAmdAmount(invoice.amountAmd)} {t("common.amd")}
+              </b>
+            </dd>
+            <dt>{t("billing.receiver")}</dt>
+            <dd>
+              {companyName(contacts, locale)}, {t("contacts.tin")} {contacts.tin}
+            </dd>
+            <dt>{t("billing.account")}</dt>
+            <dd>
+              {contacts.bankAccount}, {companyBank(contacts, locale)}
+            </dd>
+          </dl>
+          <p className="muted">{t("billing.invoiceHint")}</p>
+          <div className="form-foot">
+            {data.idram.enabled ? (
+              <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void pay(invoice.planId, "idram")}>
+                {t("billing.payIdram")}
+              </button>
+            ) : null}
+            <a className="btn btn-ghost" href={`/api/billing/invoice?no=${invoice.billNo}&lang=${locale}`} target="_blank" rel="noopener noreferrer">
+              {t("invoice.open")}
+            </a>
+          </div>
+        </div>
+      ) : null}
 
       <PlanCards
         plans={data.plans}
@@ -132,31 +194,6 @@ export default function BillingPage() {
         )}
       />
       {data.idram.enabled ? <PaymentLogos /> : null}
-
-      {invoice ? (
-        <div className="card">
-          <h3>
-            {t("billing.invoice")} № {invoice.billNo}
-          </h3>
-          <dl className="facts">
-            <dt>{t("hero.total")}</dt>
-            <dd>
-              <b>
-                {formatAmdAmount(invoice.amountAmd)} {t("common.amd")}
-              </b>
-            </dd>
-            <dt>{t("billing.receiver")}</dt>
-            <dd>
-              {companyName(contacts, locale)}, {t("contacts.tin")} {contacts.tin}
-            </dd>
-            <dt>{t("billing.account")}</dt>
-            <dd>
-              {contacts.bankAccount}, {companyBank(contacts, locale)}
-            </dd>
-          </dl>
-          <p className="muted">{t("billing.invoiceHint")}</p>
-        </div>
-      ) : null}
 
       {data.invoices.length > 0 ? (
         <div className="card">

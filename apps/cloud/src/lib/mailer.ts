@@ -5,6 +5,11 @@ export interface MailMessage {
   html?: string;
 }
 
+/** Настроена ли на сервере отправка писем. В разработке письма печатаются в журнал. */
+export function mailConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY || process.env.SMTP_HOST) || process.env.NODE_ENV !== "production";
+}
+
 export async function sendMail(message: MailMessage): Promise<void> {
   if (process.env.RESEND_API_KEY) {
     const response = await fetch("https://api.resend.com/emails", {
