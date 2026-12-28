@@ -7,6 +7,7 @@ import {
   effectiveTenderedAmd,
   fiscalPaymentSplit,
   formatAmdAmount,
+  isMixedSplit,
   parseTenderInput,
 } from "../cash-tender.js";
 
@@ -59,6 +60,13 @@ describe("Cash tendered and change calculator", () => {
       remainingAmd: 0,
       status: "change",
     });
+  });
+
+  it("treats a payment as mixed only when both cash and card get a share", () => {
+    expect(isMixedSplit(100, 50)).toBe(true);
+    expect(isMixedSplit(100, 0)).toBe(false);
+    expect(isMixedSplit(100, 100)).toBe(false);
+    expect(isMixedSplit(100, 500)).toBe(false);
   });
 
   it("keeps fiscal cashAmd equal to the receipt cash due, never the overpaid tender", () => {

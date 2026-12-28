@@ -290,6 +290,7 @@ fieldset.field { border: 1px solid var(--line); border-radius: var(--radius-s); 
 .money-field input { font-size: 22px; font-weight: 800; min-height: 54px; font-variant-numeric: tabular-nums; }
 .till-pay > .money-field { margin-bottom: 12px; }
 .tender { display: grid; grid-template-columns: 1.1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.mixed-hint { margin: 0 0 10px; }
 .change { display: flex; flex-direction: column; justify-content: space-between; padding: 0; font-size: 13px; color: var(--muted); }
 .change strong { display: flex; align-items: center; min-height: 54px; padding: 0 13px; border-radius: var(--radius-s); background: var(--surface-2); font-size: 20px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .change.ok strong { background: rgba(47, 217, 138, 0.16); color: #7cf0b9; }

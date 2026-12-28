@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { attachScanner, computeEan13CheckDigit, parseQty, receiveProduct, receiveScan, settleReceive, type ScanEvent } from "../index";
 
 const milk = { id: "milk", barcodes: ["4850000000013"], weightPlu: null };
@@ -49,5 +49,28 @@ describe("attachScanner", () => {
     expect(stopped).toBe(1);
     off();
     expect(listener).toBeNull();
+  });
+
+  it("takes the code out of the field and keeps what was typed before it", () => {
+    vi.useFakeTimers();
+    let listener: ((e: ScanEvent) => void) | null = null;
+    const field = { value: "" };
+    const codes: string[] = [];
+    attachScanner({ addEventListener: (_t, l) => void (listener = l), removeEventListener: () => undefined }, (code) => codes.push(code), () => false);
+    const type = (text: string, pauseMs: number) => {
+      for (const key of text) {
+        vi.advanceTimersByTime(pauseMs);
+        listener?.({ key, code: `Digit${key}`, target: field, ctrlKey: false, altKey: false, metaKey: false, preventDefault: () => undefined, stopPropagation: () => undefined });
+        field.value += key;
+      }
+    };
+    type("2000", 120);
+    vi.advanceTimersByTime(300);
+    type("4850000000013", 6);
+    expect(field.value).toBe("20004850000000013");
+    listener!({ key: "Enter", code: "Enter", target: field, ctrlKey: false, altKey: false, metaKey: false, preventDefault: () => undefined, stopPropagation: () => undefined });
+    vi.useRealTimers();
+    expect(field.value).toBe("2000");
+    expect(codes).toEqual(["4850000000013"]);
   });
 });

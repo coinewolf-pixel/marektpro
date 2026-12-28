@@ -11,13 +11,14 @@ import {
   filterQuickTileProducts,
   formatAmdAmount,
   hasPermission,
+  isMixedSplit,
   parseTenderInput,
   type Locale,
   type Role,
 } from "@marketpro/shared";
-import { HidKeyboardWedgeScanner } from "../devices/scanner";
+import { HidKeyboardWedgeScanner, listenForScans } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
-import { shouldYieldKeyboard } from "../shared/focus-guard";
+import { isBarcodeInput, isEditableElement, shouldYieldKeyboard } from "../shared/focus-guard";
 import { cartAfterFiscalCheckout, localizeCheckoutError, successBannerAfterCartChange } from "../shared/pos-checkout";
 import { visiblePosTabs } from "../shared/session-state";
 import type {
@@ -42,6 +43,9 @@ import { ReceiveView } from "./ReceiveView";
 import { useDeviceAction } from "./useDeviceAction";
 
 type Tab = "pos" | "receipts" | "shift" | "products" | "hardware";
+
+/** Человек не успевает нажать Enter так быстро после последней цифры. */
+const SCANNER_ENTER_MS = 200;
 
 const NUMPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫", "C"] as const;
 
@@ -72,7 +76,6 @@ export function App() {
   const [query, setQuery] = useState("");
   const [payment, setPayment] = useState<PaymentMethod>("cash");
   const [tenderInput, setTenderInput] = useState("");
-  const [cashPart, setCashPart] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [payFailed, setPayFailed] = useState(false);
   const [successNote, setSuccessNote] = useState<string | null>(null);
@@ -85,15 +88,19 @@ export function App() {
   const [showPinSwitch, setShowPinSwitch] = useState(false);
   const [printing, setPrinting] = useState<PaymentMethod | null>(null);
   const printingRef = useRef(false);
+  const lastCharAt = useRef(0);
 
   const total = cartTotalAmd(cart);
   const tendered = parseTenderInput(tenderInput);
-  const cashDue = cashDueForPayment(payment, total, cashPart);
+  // в смешанной оплате введённая сумма и есть наличная часть, остальное идёт на карту
+  const cashDue = cashDueForPayment(payment, total, tendered);
+  const cardDue = total - cashDue;
+  const mixedReady = isMixedSplit(total, tendered);
   const tender = calculateCashTender(cashDue, tendered);
-  const readoutLabel = tender.status === "short" ? dt(locale, "pay.remaining") : dt(locale, "pay.changeLive");
-  const readoutAmount = tender.status === "short" ? tender.remainingAmd : tender.changeAmd;
+  const readoutLabel = payment === "mixed" ? dt(locale, "pay.byCard") : tender.status === "short" ? dt(locale, "pay.remaining") : dt(locale, "pay.changeLive");
+  const readoutAmount = payment === "mixed" ? cardDue : tender.status === "short" ? tender.remainingAmd : tender.changeAmd;
   const readoutClass =
-    tender.status === "short" ? "short" : tender.status === "change" || tender.status === "exact" ? "ok" : "neutral";
+    payment === "mixed" ? (mixedReady ? "ok" : "neutral") : tender.status === "short" ? "short" : tender.status === "change" || tender.status === "exact" ? "ok" : "neutral";
 
   const canSell = user ? hasPermission(user.role, "pos") : false;
 
@@ -140,6 +147,11 @@ export function App() {
     const id = window.setInterval(() => void refreshStatus(), 5000);
     return () => window.clearInterval(id);
   }, [refreshStatus]);
+
+  // подсказка про сумму уходит, как только кассир её исправил
+  useEffect(() => {
+    if (!payFailed) setError(null);
+  }, [tenderInput]);
 
   // остатки и товары, пришедшие из кабинета, видны сразу после сверки
   useEffect(() => {
@@ -191,6 +203,8 @@ export function App() {
 
   const handleScan = useCallback(
     async (barcode: string) => {
+      // пока печатается чек, корзина закрыта: после печати она очистится вместе с новым товаром
+      if (printingRef.current) return setQuery("");
       const match = await api.scanBarcode(barcode);
       if (!payFailed) setError(null);
       if (match) {
@@ -229,6 +243,22 @@ export function App() {
     return () => scanner.stop();
   }, [gate, handleScan, scanner, showPinSwitch, tab]);
 
+  // скан, пока курсор в поле суммы или скидки: товар добавляется, а набранное число остаётся прежним
+  const latestScan = useRef(handleScan);
+  latestScan.current = handleScan;
+  useEffect(() => {
+    if (gate !== "pos" || tab !== "pos" || showPinSwitch) return;
+    return listenForScans(
+      (code) => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        scanRef.current?.focus();
+        // поле вернуло прежнее число, корзина пересчитана: добавляем товар уже в неё
+        window.setTimeout(() => void latestScan.current(code), 0);
+      },
+      () => printingRef.current || !isEditableElement(document.activeElement) || isBarcodeInput(document.activeElement)
+    );
+  }, [gate, showPinSwitch, tab]);
+
   const switchQueue = async (nextSlot: number) => {
     await api.saveQueue(slot, cart);
     const loaded = (await api.listQueues()).find((q) => q.slot === nextSlot);
@@ -239,13 +269,27 @@ export function App() {
     setQueues(await api.listQueues());
   };
 
+  // введённая сумма у наличных и у смешанной оплаты значит разное, поэтому при смене способа она стирается
+  const pickPayment = (method: PaymentMethod) => {
+    if (method !== payment) setTenderInput("");
+    setPayment(method);
+    setError(null);
+    setPayFailed(false);
+  };
+
   const checkout = async (method: PaymentMethod = payment) => {
     // повторное нажатие во время печати отправило бы второй чек на ту же корзину
     if (printingRef.current || cart.length === 0) return;
     setError(null);
     setSuccessNote(null);
     try {
-      if ((method === "cash" || method === "mixed") && tender.status === "short" && method === payment) {
+      if (method === "mixed" && !mixedReady) {
+        setError(dt(locale, "error.mixedSplit"));
+        setPayFailed(false);
+        tenderRef.current?.focus();
+        return;
+      }
+      if (method === "cash" && tender.status === "short" && method === payment) {
         setError(dt(locale, "error.payment"));
         setPayFailed(false);
         return;
@@ -267,7 +311,6 @@ export function App() {
       await persistCart(cartAfterFiscalCheckout(cart, "confirmed"));
       await refreshCatalog();
       setTenderInput("");
-      setCashPart(0);
       setPayment("cash");
       setPayFailed(false);
       setSuccessNote(
@@ -284,6 +327,7 @@ export function App() {
           hdmMissingFiscal: dt(locale, "error.hdmMissingFiscal"),
           failedPrefix: dt(locale, "pay.failed"),
           cashRejected: dt(locale, "error.hdmCashRejected"),
+          mixedSplit: dt(locale, "error.mixedSplit"),
         })
       );
     } finally {
@@ -295,6 +339,7 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (gate !== "pos") return;
+      if (e.key.length === 1) lastCharAt.current = Date.now();
       const yielded = shouldYieldKeyboard({
         gate,
         tab,
@@ -315,6 +360,8 @@ export function App() {
       } else if (e.key === "Enter" && tab === "pos" && !showPinSwitch) {
         const target = e.target as HTMLElement;
         if (yielded) return;
+        // Enter сразу за символами нажал сканер, а не кассир: чек не отправляем
+        if (Date.now() - lastCharAt.current < SCANNER_ENTER_MS) return;
         if (target?.id === "barcode-input" && query.trim()) return;
         e.preventDefault();
         void checkout();
@@ -439,6 +486,7 @@ export function App() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && query.trim()) {
                     e.preventDefault();
+                    e.stopPropagation();
                     void handleScan(query.trim());
                   }
                 }}
@@ -491,7 +539,7 @@ export function App() {
                           type="number"
                           value={line.discountPct}
                           onChange={(e) => {
-                            const discountPct = Math.max(0, Number(e.target.value) || 0);
+                            const discountPct = Math.min(100, Math.max(0, Number(e.target.value) || 0));
                             void persistCart(cart.map((l, i) => i === idx ? { ...l, discountPct, lineTotalAmd: lineTotalAmd(l.qty, l.unitPriceAmd, discountPct) } : l));
                           }}
                         />
@@ -528,9 +576,7 @@ export function App() {
                     <button className="primary" onClick={() => void checkout()}>{dt(locale, "pay.retry")}</button>
                     <button
                       onClick={() => {
-                        setPayment("cash");
-                        setPayFailed(false);
-                        setError(null);
+                        pickPayment("cash");
                         tenderRef.current?.focus();
                       }}
                     >
@@ -542,23 +588,13 @@ export function App() {
             )}
             <div className="total"><span>{dt(locale, "pay.total")}</span><strong>{formatAmdAmount(total)} ֏</strong></div>
             <div className="paygrid">
-              <button className={payment === "cash" ? "tab active" : "tab"} onClick={() => { setPayment("cash"); setError(null); setPayFailed(false); }}>{dt(locale, "pos.cash")}</button>
-              <button className={payment === "card" ? "tab active" : "tab"} onClick={() => { setPayment("card"); setError(null); setPayFailed(false); }}>{dt(locale, "pos.card")}</button>
-              <button className={payment === "mixed" ? "tab active" : "tab"} onClick={() => { setPayment("mixed"); setError(null); setPayFailed(false); }}>{dt(locale, "pos.mixed")}</button>
+              <button className={payment === "cash" ? "tab active" : "tab"} onClick={() => pickPayment("cash")}>{dt(locale, "pos.cash")}</button>
+              <button className={payment === "card" ? "tab active" : "tab"} onClick={() => pickPayment("card")}>{dt(locale, "pos.card")}</button>
+              <button className={payment === "mixed" ? "tab active" : "tab"} onClick={() => pickPayment("mixed")}>{dt(locale, "pos.mixed")}</button>
             </div>
-            {payment === "mixed" && (
-              <label className="muted">{dt(locale, "pay.cashPart")}
-                <input
-                  className="tender-input"
-                  inputMode="numeric"
-                  value={cashPart || ""}
-                  onChange={(e) => setCashPart(parseTenderInput(e.target.value))}
-                />
-              </label>
-            )}
             <div className="tender-panel">
               <label className="tender-field">
-                {dt(locale, "pay.tendered")}
+                {dt(locale, payment === "mixed" ? "pay.byCash" : "pay.tendered")}
                 <input
                   ref={tenderRef}
                   id="tendered-input"
@@ -578,7 +614,7 @@ export function App() {
               {AMD_BANKNOTES.map((n) => (
                 <button key={n} onClick={() => setTenderInput(String(addBanknote(tendered, n) || ""))}>+{formatAmdAmount(n)}</button>
               ))}
-              <button onClick={() => setTenderInput(cashDue > 0 ? String(cashDue) : "")}>{dt(locale, "pay.exact")}</button>
+              <button disabled={payment !== "cash"} onClick={() => setTenderInput(total > 0 ? String(total) : "")}>{dt(locale, "pay.exact")}</button>
               <button onClick={() => setTenderInput("")}>{dt(locale, "pay.clearTender")}</button>
             </div>
             <div className="numpad">
@@ -615,7 +651,9 @@ export function App() {
           <div className="printing">
             <i className="spinner" />
             <h2>{printing === "cash" ? dt(locale, "pay.printing") : dt(locale, "pay.printingCard")}</h2>
-            <strong>{formatAmdAmount(total)} ֏</strong>
+            <strong>{formatAmdAmount(printing === "mixed" ? cardDue : total)} ֏</strong>
+            {printing === "mixed" && <p className="muted">{dt(locale, "pay.byCash")}: {formatAmdAmount(cashDue)} ֏ · {dt(locale, "pay.total")}: {formatAmdAmount(total)} ֏</p>}
+            {printing !== "cash" && <p className="hint">{dt(locale, "pay.cancelOnDevice")}</p>}
           </div>
         </div>
       )}

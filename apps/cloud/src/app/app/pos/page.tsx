@@ -11,6 +11,7 @@ import {
   effectiveTenderedAmd,
   filterQuickTileProducts,
   formatAmdAmount,
+  isMixedSplit,
   matchProductByBarcode,
   parseTenderInput,
   type ScanTarget,
@@ -67,7 +68,7 @@ const METHODS: Array<{ id: Method; key: CloudI18nKey; icon: IconName }> = [
   { id: "card", key: "pos.payCard", icon: "card" },
   { id: "mixed", key: "pos.payMixed", icon: "mixed" },
 ];
-const KNOWN_ERRORS = ["till_offline", "SHIFT_CLOSED", "HDM_NOT_CONFIGURED", "PRODUCT_NOT_SYNCED", "MISSING_ATG"] as const;
+const KNOWN_ERRORS = ["till_offline", "SHIFT_CLOSED", "HDM_NOT_CONFIGURED", "PRODUCT_NOT_SYNCED", "MISSING_ATG", "MIXED_SPLIT"] as const;
 const TILL_KEY = "mp_pos_till";
 
 /** Та же формула, что в MarketPro POS: сумма на экране равна сумме в чеке. */
@@ -101,7 +102,6 @@ export default function PosPage() {
   const [tillId, setTillId] = useState("");
   const [method, setMethod] = useState<Method>("cash");
   const [tenderInput, setTenderInput] = useState("");
-  const [cashPart, setCashPart] = useState(0);
   const [notice, setNotice] = useState("");
   const [sale, setSale] = useState<Sale | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -144,9 +144,13 @@ export default function PosPage() {
   });
   const total = cart.reduce((sum, row) => sum + row.total, 0);
   const tendered = parseTenderInput(tenderInput);
-  const cashDue = cashDueForPayment(method, total, cashPart);
+  // в смешанной оплате введённая сумма и есть наличная часть, остальное идёт на карту
+  const cashDue = cashDueForPayment(method, total, tendered);
+  const cardDue = total - cashDue;
+  const mixedReady = isMixedSplit(total, tendered);
   const tender = calculateCashTender(cashDue, tendered);
   const needsCash = method !== "card";
+  const paid = method === "card" || (method === "mixed" ? mixedReady : tender.status !== "short");
   const name = (p: Product) => (locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy;
   const money = (n: number) => `${formatAmdAmount(n)} ${t("common.amd")}`;
 
@@ -248,7 +252,6 @@ export default function PosPage() {
         });
         setLines([]);
         setTenderInput("");
-        setCashPart(0);
         setMethod("cash");
         setSheetOpen(false);
         setQueues((prev) => ({ ...prev, [slot]: [] }));
@@ -270,7 +273,7 @@ export default function PosPage() {
 
   async function pay() {
     if (busy || cart.length === 0 || !till) return;
-    if (needsCash && tender.status === "short") {
+    if (!paid) {
       setSheetOpen(true);
       return;
     }
@@ -351,7 +354,7 @@ export default function PosPage() {
   );
 
   const offline = tills !== null && !till;
-  const canPay = Boolean(till?.shiftOpen) && cart.length > 0 && !busy && !(needsCash && tender.status === "short");
+  const canPay = Boolean(till?.shiftOpen) && cart.length > 0 && !busy && paid;
 
   const status = offline ? (
     <div className="till-offline">
@@ -530,7 +533,11 @@ export default function PosPage() {
                 type="button"
                 className={method === m.id ? "active" : ""}
                 aria-pressed={method === m.id}
-                onClick={() => setMethod(m.id)}
+                onClick={() => {
+                  // введённая сумма у наличных и у смешанной оплаты значит разное
+                  if (m.id !== method) setTenderInput("");
+                  setMethod(m.id);
+                }}
               >
                 <Icon name={m.icon} size={22} />
                 {t(m.key)}
@@ -539,28 +546,16 @@ export default function PosPage() {
           </div>
         )}
 
-        {!offline && method === "mixed" ? (
-          <label className="money-field">
-            <span>{t("pos.cashPart")}</span>
-            <input
-              inputMode="numeric"
-              value={cashPart || ""}
-              placeholder="0"
-              onChange={(e: any) => setCashPart(Math.min(total, parseTenderInput(String((e.target as HTMLInputElement).value))))}
-            />
-          </label>
-        ) : null}
-
         {!offline && needsCash ? (
           <>
             <div className="tender">
               <label className="money-field">
-                <span>{t("pos.tendered")}</span>
+                <span>{t(method === "mixed" ? "pos.byCash" : "pos.tendered")}</span>
                 <input
                   id="tendered-input"
                   inputMode="numeric"
                   autoComplete="off"
-                  placeholder={cashDue > 0 ? formatAmdAmount(cashDue) : "0"}
+                  placeholder={method === "cash" && total > 0 ? formatAmdAmount(total) : "0"}
                   value={tenderInput}
                   onChange={(e: any) =>
                     setTenderInput(
@@ -571,11 +566,19 @@ export default function PosPage() {
                   }
                 />
               </label>
-              <div className={`change ${tender.status === "short" ? "short" : tender.status === "change" ? "ok" : ""}`} aria-live="polite">
-                <span>{tender.status === "short" ? t("pos.remaining") : t("pos.changeLive")}</span>
-                <strong>{money(tender.status === "short" ? tender.remainingAmd : tender.changeAmd)}</strong>
-              </div>
+              {method === "mixed" ? (
+                <div className={`change ${mixedReady ? "ok" : ""}`} aria-live="polite">
+                  <span>{t("pos.byCard")}</span>
+                  <strong>{money(cardDue)}</strong>
+                </div>
+              ) : (
+                <div className={`change ${tender.status === "short" ? "short" : tender.status === "change" ? "ok" : ""}`} aria-live="polite">
+                  <span>{tender.status === "short" ? t("pos.remaining") : t("pos.changeLive")}</span>
+                  <strong>{money(tender.status === "short" ? tender.remainingAmd : tender.changeAmd)}</strong>
+                </div>
+              )}
             </div>
+            {method === "mixed" && total > 0 && !mixedReady ? <p className="hint mixed-hint">{t("pos.err.MIXED_SPLIT")}</p> : null}
             <div className="notes">
               {AMD_BANKNOTES.map((n) => (
                 <button key={n} type="button" onClick={() => setTenderInput(String(addBanknote(tendered, n)))}>
@@ -632,7 +635,13 @@ export default function PosPage() {
                   <Icon name={sale.method === "cash" ? "printer" : "card"} size={40} />
                 </div>
                 <h2>{sale.step === "sending" ? t("pos.sending") : sale.method === "cash" ? t("pos.printing") : t("pos.printingCard")}</h2>
-                <p className="sale-sum">{money(total)}</p>
+                <p className="sale-sum">{money(sale.method === "mixed" ? cardDue : total)}</p>
+                {sale.method === "mixed" ? (
+                  <p className="muted">
+                    {t("pos.byCash")}: {money(cashDue)} · {t("pos.total")}: {money(total)}
+                  </p>
+                ) : null}
+                {sale.method !== "cash" ? <p className="muted small">{t("pos.cancelOnDevice")}</p> : null}
               </>
             ) : sale.step === "done" ? (
               <>

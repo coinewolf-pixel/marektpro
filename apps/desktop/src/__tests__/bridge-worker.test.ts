@@ -75,6 +75,17 @@ describe("browser sale printed by the shop computer", () => {
     expect(db.listReceipts()).toHaveLength(0);
   });
 
+  it("never charges the whole receipt to the card when the cash part is empty or covers everything", async () => {
+    const db = tempDb();
+    const print = accepted();
+    for (const cashAmd of [0, 1040, 5000]) {
+      const outcome = await runBridgeJob({ db, getHdm: () => fakeHdm(print), job: saleJob({ paymentMethod: "mixed", cashAmd }) });
+      expect(outcome).toEqual({ ok: false, error: "MIXED_SPLIT" });
+    }
+    expect(print).not.toHaveBeenCalled();
+    expect(db.listReceipts()).toHaveLength(0);
+  });
+
   it("refuses goods this computer has not synced yet", async () => {
     const db = tempDb();
     const outcome = await runBridgeJob({

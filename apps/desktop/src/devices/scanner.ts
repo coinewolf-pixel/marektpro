@@ -93,9 +93,9 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
     }
   }
 
-  /** `code` и `shift` нужны при армянской раскладке: сканер жмёт те же клавиши, а Windows выдаёт буквы. */
-  handleKey(key: string, nowMs: number, code?: string, shift = false): void {
-    if (!this.handler) return;
+  /** true: это был конец скана, код отдан обработчику. `code` и `shift` нужны при армянской раскладке: сканер жмёт те же клавиши, а Windows выдаёт буквы. */
+  handleKey(key: string, nowMs: number, code?: string, shift = false): boolean {
+    if (!this.handler) return false;
     if (nowMs - this.lastKeyAt > this.config.maxInterKeyMs) {
       this.buffer = "";
     }
@@ -104,15 +104,15 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
     if (key === this.config.terminatorKey) {
       const scanned = this.buffer.trim();
       this.buffer = "";
-      if (scanned.length >= this.config.minLength) {
-        this.handler(scanned);
-      }
-      return;
+      if (scanned.length < this.config.minLength) return false;
+      this.handler(scanned);
+      return true;
     }
 
     if (key.length === 1) {
       this.buffer += /\d/.test(key) ? key : (physicalDigit(code, shift) ?? key);
     }
+    return false;
   }
 
   parseWeight(barcode: string) {
@@ -125,10 +125,14 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
       this.buffer = "";
       return;
     }
-    this.handleKey(event.key, Date.now(), event.code, event.shiftKey);
-    if (event.key === this.config.terminatorKey && this.buffer.length === 0) {
-      this.ensureFocus();
+    // курсор ушёл из поля: возвращаем его до того, как символ напечатается, чтобы и медленный сканер попал в поле
+    if (event.key.length === 1) this.ensureFocus();
+    if (this.handleKey(event.key, Date.now(), event.code, event.shiftKey)) {
+      // Enter от сканера не должен дойти до кассы: там Enter отправляет чек на ՀԴՄ
+      event.preventDefault();
+      event.stopPropagation();
     }
+    if (event.key === this.config.terminatorKey) this.ensureFocus();
   };
 
   private onFocusIn = (event: FocusEvent): void => {

@@ -77,6 +77,15 @@ export function fiscalPaymentSplit(
   return { cashAmd, cardAmd: total - cashAmd, idramAmd: 0 };
 }
 
+/**
+ * Смешанная оплата: кассир вводит одну сумму, наличные, остальное идёт на карту.
+ * Если наличных нет или они закрывают весь чек, это не смешанная оплата, и карту трогать нельзя.
+ */
+export function isMixedSplit(totalAmd: number, cashAmd: number): boolean {
+  const cash = normalizeAmd(cashAmd);
+  return cash > 0 && cash < normalizeAmd(totalAmd);
+}
+
 export function calculateCashTender(cashDueAmd: number, tenderedAmd: number): CashTenderResult {
   const due = normalizeAmd(cashDueAmd);
   const tendered = normalizeAmd(tenderedAmd);

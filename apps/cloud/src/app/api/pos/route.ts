@@ -1,4 +1,4 @@
-import { hasPermission } from "@marketpro/shared";
+import { hasPermission, isMixedSplit } from "@marketpro/shared";
 import {
   getQueues,
   listProducts,
@@ -82,6 +82,7 @@ export async function POST(request: Request) {
       // смену и ՀԴՄ проверяет сама касса: у неё самое свежее состояние; цены берём из каталога сервера, а не из браузера
       const preview = await previewSale(session.storeId, lines, { cash: 0, card: 0, idram: 0 }, till.branchId, till.terminalId);
       if (!preview.ok) return ok({ error: preview.error }, 400);
+      if (method === "mixed" && !isMixedSplit(preview.total, cash)) return ok({ error: "MIXED_SPLIT" }, 400);
       const job = enqueueJob({
         id: body.idempotencyKey,
         storeId: session.storeId,

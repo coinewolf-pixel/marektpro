@@ -28,8 +28,8 @@ function loadDraft(): Draft {
   return newDraft();
 }
 
-/** Поле количества: значение применяется по Enter или уходу из поля, а код сканера в него не попадает. */
-function QtyInput({ value, label, scanned, onCommit }: { value: number; label: string; scanned: { current: string }; onCommit: (qty: number) => void }) {
+/** Поле количества: значение применяется по Enter или уходу из поля. */
+function QtyInput({ value, label, onCommit }: { value: number; label: string; onCommit: (qty: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <input
@@ -42,9 +42,7 @@ function QtyInput({ value, label, scanned, onCommit }: { value: number; label: s
         if (e.key === "Enter") e.currentTarget.blur();
       }}
       onBlur={() => {
-        const code = scanned.current;
-        const text = draft !== null && code && draft.endsWith(code) ? draft.slice(0, -code.length) : (draft ?? "");
-        const qty = parseQty(text);
+        const qty = parseQty(draft ?? "");
         if (qty !== null) onCommit(qty);
         setDraft(null);
       }}
@@ -71,7 +69,6 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
   const [received, setReceived] = useState<Array<{ productId: string; qty: number; unit: string }> | null>(null);
   const { busy, error, run } = useDeviceAction(locale);
   const inputRef = useRef<HTMLInputElement>(null);
-  const scannedRef = useRef("");
 
   const byId = new Map(products.map((p) => [p.id, p]));
   const lines = settleReceive(draft.lines, products);
@@ -98,9 +95,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
 
   const scan = (code: string) => {
     // сначала закрываем поле количества, в котором стоял курсор: набранное до скана число сохраняется
-    scannedRef.current = code;
     (document.activeElement as HTMLElement | null)?.blur();
-    scannedRef.current = "";
     setQuery("");
     update((rows) => receiveScan(rows, code, products));
     inputRef.current?.focus();
@@ -224,7 +219,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
                   <td>
                     <span className="stepper">
                       <button aria-label="−" onClick={() => (line.qty > 1 ? patch(line, { qty: roundQty(line.qty - 1) }) : remove(line))}>−</button>
-                      <QtyInput value={line.qty} label={dt(locale, "receive.qty")} scanned={scannedRef} onCommit={(qty) => patch(line, { qty })} />
+                      <QtyInput value={line.qty} label={dt(locale, "receive.qty")} onCommit={(qty) => patch(line, { qty })} />
                       <button aria-label="+" onClick={() => patch(line, { qty: roundQty(line.qty + 1) })}>+</button>
                     </span>
                   </td>
@@ -235,7 +230,6 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
                           <QtyInput
                             value={line.costPriceAmd ?? product.costPriceAmd ?? 0}
                             label={dt(locale, "products.cost")}
-                            scanned={scannedRef}
                             onCommit={(cost) => patch(line, { costPriceAmd: Math.round(cost) })}
                           /> ֏
                         </span>
