@@ -1,4 +1,4 @@
-import { ADMIN_COOKIE, signAdminSession, verifySuperAdminPassword } from "@/lib/admin";
+import { adminCookieHeader, signAdminSession, verifySuperAdminPassword } from "@/lib/admin";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 
@@ -14,6 +14,6 @@ export async function POST(request: Request) {
   }
   const token = signAdminSession(body.email.trim().toLowerCase());
   const response = ok({ ok: true });
-  response.headers.append("set-cookie", `${ADMIN_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${12 * 3600}`);
+  response.headers.append("set-cookie", adminCookieHeader(token));
   return response;
 }

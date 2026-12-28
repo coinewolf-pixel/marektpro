@@ -16,6 +16,7 @@ import {
 } from "./catalog-import";
 import { MASTER_CATALOG_SEED } from "./master-catalog-seed";
 import { prismaEnabled } from "./db-mode";
+import { DomainError } from "./domain-error";
 import { newId, nowIso } from "./ids";
 import { getPrismaClient } from "./prisma-client";
 import { mutateDb, readDb } from "./persistence";
@@ -156,6 +157,8 @@ export async function lookupMasterCatalog(barcode: string): Promise<MasterCatalo
   return db.masterCatalog.find((item) => item.barcode === needle) ?? null;
 }
 
+const byArmenianName = new Intl.Collator("hy");
+
 export async function searchMasterCatalog(
   query?: string,
   limit = 40,
@@ -176,19 +179,19 @@ export async function searchMasterCatalog(
         .toLowerCase()
         .includes(q);
     })
-    .sort((a, b) => a.nameHy.localeCompare(b.nameHy, "hy"))
+    .sort((a, b) => byArmenianName.compare(a.nameHy, b.nameHy))
     .slice(0, q ? limit : Math.max(limit, db.masterCatalog.length));
 }
 
 export async function listMasterCatalog(query?: string, industry?: string): Promise<MasterCatalogItem[]> {
-  return searchMasterCatalog(query, 5000, { industry });
+  return searchMasterCatalog(query, Number.MAX_SAFE_INTEGER, { industry });
 }
 
 export async function upsertMasterCatalogItem(
   input: Partial<MasterCatalogItem> & { barcode?: string; nameHy: string; nameRu: string; unit: string; atgCode: string; category?: string }
 ): Promise<MasterCatalogItem> {
   if (!isOfficialAtgGoodsCode(input.atgCode)) {
-    throw new Error("invalid_classifier");
+    throw new DomainError("invalid_classifier");
   }
   const filled = fillCatalogItem(input);
   return mutateDb((db) => {
@@ -197,6 +200,9 @@ export async function upsertMasterCatalogItem(
       : filled.barcode
         ? db.masterCatalog.find((item) => item.barcode === filled.barcode)
         : db.masterCatalog.find((item) => !item.barcode && item.nameHy === filled.nameHy && item.nameRu === filled.nameRu);
+    if (filled.barcode && db.masterCatalog.some((item) => item.barcode === filled.barcode && item.id !== existing?.id)) {
+      throw new DomainError("barcode_taken", 409);
+    }
     if (existing) {
       Object.assign(existing, filled, { updatedAt: nowIso() });
       return existing;
@@ -225,25 +231,29 @@ export interface CatalogImportResult {
 }
 
 async function upsertCatalogRows(rows: CatalogImportRow[]): Promise<CatalogImportResult> {
-  let imported = 0;
-  let updated = 0;
-  await mutateDb((db) => {
+  return mutateDb((db) => {
     const stamp = nowIso();
+    const known = new Map(db.masterCatalog.map((item) => [catalogKey(item), item]));
+    let imported = 0;
+    let updated = 0;
     for (const row of rows) {
       const filled = fillCatalogItem(row);
-      const existing = filled.barcode
-        ? db.masterCatalog.find((item) => item.barcode === filled.barcode)
-        : db.masterCatalog.find((item) => !item.barcode && item.nameHy === filled.nameHy && item.nameRu === filled.nameRu);
+      const key = catalogKey(filled);
+      const existing = known.get(key);
       if (existing) {
-        Object.assign(existing, filled, { updatedAt: stamp });
+        const same = Object.entries(filled).every(([field, value]) => existing[field as keyof MasterCatalogItem] === value);
+        // повторная загрузка того же файла ничего не переписывает и не заставляет кассы качать базу заново
+        if (!same) Object.assign(existing, filled, { updatedAt: stamp });
         updated += 1;
-      } else {
-        db.masterCatalog.push({ id: newId(), ...filled, updatedAt: stamp });
-        imported += 1;
+        continue;
       }
+      const item = { id: newId(), ...filled, updatedAt: stamp };
+      db.masterCatalog.push(item);
+      known.set(key, item);
+      imported += 1;
     }
+    return { imported, updated, skipped: 0, errors: [] };
   });
-  return { imported, updated, skipped: 0, errors: [] };
 }
 
 export async function importMasterCatalogRows(rows: CatalogImportRow[], errors: CatalogImportIssue[] = []): Promise<CatalogImportResult> {

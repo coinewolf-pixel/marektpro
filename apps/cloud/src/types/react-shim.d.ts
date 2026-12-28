@@ -128,6 +128,7 @@ declare module "next/navigation" {
   export function redirect(url: string): never;
   export function useRouter(): { push(url: string): void; refresh(): void; replace(url: string): void };
   export function usePathname(): string;
+  export function useParams<T extends Record<string, string>>(): T;
 }
 
 declare module "next/headers" {

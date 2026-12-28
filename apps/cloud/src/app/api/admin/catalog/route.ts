@@ -8,6 +8,8 @@ import {
 } from "@/lib/master-catalog";
 import type { MasterCatalogItem } from "@/lib/types";
 
+const PAGE = 100;
+
 function deny() {
   return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
 }
@@ -15,9 +17,10 @@ function deny() {
 export async function GET(request: Request) {
   if (!adminFromRequest(request)) return deny();
   const url = new URL(request.url);
-  const q = url.searchParams.get("q") ?? undefined;
-  const industry = url.searchParams.get("industry") ?? undefined;
-  return ok({ items: await listMasterCatalog(q, industry) });
+  const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+  const all = await listMasterCatalog(url.searchParams.get("q") ?? undefined, url.searchParams.get("industry") ?? undefined);
+  if (url.searchParams.get("sort") === "new") all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return ok({ items: all.slice(offset, offset + PAGE), total: all.length });
 }
 
 export async function POST(request: Request) {

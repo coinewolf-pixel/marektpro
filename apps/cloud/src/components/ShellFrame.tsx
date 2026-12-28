@@ -1,0 +1,93 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { Icon, type IconName } from "./Icon";
+import { LanguageSwitcher, useLocale } from "./LocaleProvider";
+
+export interface ShellLink {
+  href: string;
+  label: string;
+  icon: IconName;
+}
+
+/** Разделы, которые на телефоне всегда под рукой; остальные в «Ещё». */
+const MOBILE_TABS = 4;
+
+/** Общий каркас кабинета магазина и панели владельца платформы: меню сбоку, на телефоне снизу. */
+export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
+  links: ShellLink[];
+  brand: string;
+  user: string;
+  foot?: ReactNode;
+  onLogout: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useLocale();
+  const pathname = usePathname();
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => setMenuOpen(false), [pathname]);
+
+  // самый длинный подходящий адрес: на странице магазина подсвечен раздел «Магазины», а не «Обзор»
+  const active = links
+    .filter((link) => pathname === link.href || pathname.startsWith(`${link.href}/`))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  const fits = links.length <= MOBILE_TABS + 1 && !foot;
+  const tabs = fits ? links : links.slice(0, MOBILE_TABS);
+  const rest = fits ? [] : links.slice(MOBILE_TABS);
+  const item = (link: ShellLink) => (
+    <Link key={link.href} href={link.href} className={active === link.href ? "active" : ""} aria-current={active === link.href ? "page" : undefined}>
+      <Icon name={link.icon} />
+      <span>{link.label}</span>
+    </Link>
+  );
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">MP</span>
+          <span>{brand}</span>
+        </div>
+        <nav>{links.map(item)}</nav>
+        {foot ? <div className="sidebar-foot">{foot}</div> : null}
+      </aside>
+      <div className="app-frame">
+        <header className="app-top">
+          <div className="brand only-mobile">
+            <span className="brand-mark">MP</span>
+          </div>
+          <div className="app-user">{user}</div>
+          <LanguageSwitcher />
+          <button className="icon-btn" type="button" aria-label={t("auth.logout")} title={t("auth.logout")} onClick={onLogout}>
+            <Icon name="logout" />
+          </button>
+        </header>
+        <main className="app-main">{children}</main>
+      </div>
+      {menuOpen ? (
+        <div className="sheet-back" onClick={() => setMenuOpen(false)}>
+          <nav className="sheet-menu">
+            {rest.map(item)}
+            {foot}
+          </nav>
+        </div>
+      ) : null}
+      <nav className="tabbar">
+        {tabs.map(item)}
+        {fits ? null : (
+          <button
+            type="button"
+            className={menuOpen || rest.some((l) => l.href === active) ? "active" : ""}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(!menuOpen)}
+          >
+            <Icon name="more" />
+            <span>{t("app.more")}</span>
+          </button>
+        )}
+      </nav>
+    </div>
+  );
+}

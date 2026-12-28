@@ -151,13 +151,13 @@ function toNumber(value: string | undefined): number | null {
 }
 
 /** Excel любит превращать код `0401` в число 401 и штрихкод в 4.85E+12: возвращаем 4-значный код, если это возможно. */
-function normalizeAtg(value: string): string {
+export function normalizeAtg(value: string): string {
   const v = value.trim().replace(/\.0+$/, "");
   if (/^\d{1,3}$/.test(v)) return v.padStart(4, "0");
   return v;
 }
 
-function normalizeBarcode(value: string | undefined): string {
+export function normalizeBarcode(value: string | undefined): string {
   const v = (value ?? "").trim();
   if (!v) return "";
   if (/^\d+(\.0+)?$/.test(v)) return v.replace(/\.0+$/, "");
@@ -232,8 +232,15 @@ export function mapTable(table: Table): ParsedImport {
   return { rows, errors };
 }
 
+export function readTable(fileName: string, buffer: Buffer): Table {
+  return fileName.toLowerCase().endsWith(".xlsx") ? readXlsx(buffer) : readDelimited(buffer.toString("utf8"));
+}
+
 export function parseProductFile(fileName: string, buffer: Buffer): ParsedImport {
-  const lower = fileName.toLowerCase();
-  const table = lower.endsWith(".xlsx") ? readXlsx(buffer) : readDelimited(buffer.toString("utf8"));
-  return mapTable(table);
+  return mapTable(readTable(fileName, buffer));
+}
+
+export function productTemplateCsv(): string {
+  const header = ["Անվանում", "Название RU", "ԱՏԳ ԱԱ", "Цена", "Штрихкод", "Количество", "Единица", "Себестоимость"];
+  return `\uFEFF${header.join(";")}\n${["Կաթ 1 լ", "Молоко 1 л", "0401", "620", "", "10", "հատ", "480"].join(";")}\n`;
 }
