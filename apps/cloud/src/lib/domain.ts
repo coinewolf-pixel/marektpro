@@ -35,6 +35,7 @@ import type { DbScope } from "./db-scope";
 import { mutateDb, readDb } from "./persistence";
 import { findBoundTill, findStoreByToken } from "./prisma-store";
 import { shiftSums } from "./shift-sums";
+import { limitsForStore } from "./normalize";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
 import type { Locale } from "./i18n";
@@ -278,6 +279,18 @@ export async function listStoreBranches(storeId: string): Promise<Branch[]> {
 
 export async function listStoreTerminals(storeId: string): Promise<Terminal[]> {
   return (await readDb({ store: storeId })).terminals.filter((t) => t.storeId === storeId);
+}
+
+/**
+ * Кассы, из которых программа выбирает при входе. Все заняты другими компьютерами, но место ещё оплачено:
+ * выбирать не из чего, и новое устройство без вопросов получает свою кассу (`bindDeviceToSeat`).
+ */
+export async function tillsForDevice(storeId: string, deviceId: string | undefined): Promise<Terminal[]> {
+  const db = await readDb({ store: storeId });
+  const tills = db.terminals.filter((t) => t.storeId === storeId);
+  const oneBranch = db.branches.filter((b) => b.storeId === storeId).length === 1;
+  const taken = tills.every((t) => t.deviceId && t.deviceId !== deviceId);
+  return oneBranch && taken && tills.length < limitsForStore(db, storeId).maxTerminals ? [] : tills;
 }
 
 async function pickProducts(storeId: string, branchId: string | null | undefined, products: DbScope["products"]): Promise<Product[]> {

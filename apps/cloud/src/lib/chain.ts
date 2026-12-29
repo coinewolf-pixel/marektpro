@@ -359,13 +359,14 @@ export function bindDeviceToSeat(
   const active = activeBoundTerminals(db, input.storeId);
 
   if (terminal?.deviceId && terminal.deviceId !== input.deviceId) {
-    if (input.terminalId || input.terminalToken) {
+    // программа сама называет единственную кассу магазина, поэтому занятая касса ещё не отказ: есть оплаченное место, даём его
+    if (input.terminalToken || (input.terminalId && active.length >= limit)) {
       throw new ChainError("terminal_bound", 409, LICENSE_ERRORS.terminal_bound.hy, LICENSE_ERRORS.terminal_bound.ru);
     }
     if (active.length >= limit) {
       throw new ChainError("seat_limit", 409, LICENSE_ERRORS.seat_limit.hy, LICENSE_ERRORS.seat_limit.ru);
     }
-    terminal = undefined;
+    terminal = db.terminals.find((t) => t.storeId === input.storeId && t.branchId === branch.id && !t.deviceId);
   }
 
   if (!terminal) {
