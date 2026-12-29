@@ -1,4 +1,4 @@
-import { getStore, listStoreBranches, listStoreTerminals, loginUser } from "@/lib/domain";
+import { getStore, listStoreBranches, loginUser, tillsForDevice } from "@/lib/domain";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { isValidEmail } from "@/lib/email";
 import { clientIp, rateLimit, rateLimitClear } from "@/lib/rate-limit";
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       terminalId: user.terminalId,
       exp: Date.now() + 14 * 86400000,
     });
-    const terminals = (await listStoreTerminals(store.id)).map((terminal) => ({
+    const terminals = (await tillsForDevice(store.id, body.deviceId)).map((terminal) => ({
       id: terminal.id,
       publicId: terminal.publicId,
       name: terminal.name,

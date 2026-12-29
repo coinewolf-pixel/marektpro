@@ -1,6 +1,7 @@
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetFileStoreForTestsAsync } from "../file-store";
+import { adminUpdateStore } from "../admin";
 import { addStaff, bindTerminal, listStoreBranches, listStoreTerminals, registerStore, setStaffPin } from "../domain";
 import { emptyDatabase } from "../types";
 import { POST as desktopLogin } from "../../app/api/desktop/login/route";
@@ -108,5 +109,33 @@ describe("Cloud desktop auth endpoints", () => {
       })
     );
     expect(bindRes.status).toBe(409);
+  });
+
+  it("gives every next phone or PC its own till while paid seats remain", async () => {
+    const { storeId } = await registerOwner();
+    await adminUpdateStore(storeId, { maxTerminals: 3 });
+    const branch = (await listStoreBranches(storeId))[0]!;
+    const only = (await listStoreTerminals(storeId))[0]!;
+    // как входит программа: единственную кассу называет сама, пустой список значит «новая касса»
+    const connect = async (deviceId: string) => {
+      const send = (url: string, body: object, token = "") =>
+        new Request(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+      const login = (await (await desktopLogin(send("http://localhost/api/desktop/login", { loginId: "owner@shop.am", password: "secret1", deviceId }))).json()) as { token: string; terminals: Array<{ id: string }> };
+      const terminalId = login.terminals.length === 1 ? login.terminals[0]!.id : undefined;
+      const res = await desktopBind(send("http://localhost/api/desktop/bind-terminal", { deviceId, branchId: branch.id, terminalId }, login.token));
+      return { asked: login.terminals.length > 1, status: res.status, till: ((await res.json()) as { terminal?: { id: string } }).terminal?.id };
+    };
+    const first = await connect("phone-1");
+    const second = await connect("phone-2");
+    const third = await connect("phone-3");
+    expect([first, second, third].map((d) => [d.asked, d.status])).toEqual([[false, 200], [false, 200], [false, 200]]);
+    expect(first.till).toBe(only.id);
+    expect(new Set([first.till, second.till, third.till]).size).toBe(3);
+    // программа постарше называет занятую кассу и всё равно получает свободное место
+    await adminUpdateStore(storeId, { maxTerminals: 4 });
+    expect((await bindTerminal({ storeId, deviceId: "phone-4", branchId: branch.id, terminalId: only.id })).id).not.toBe(only.id);
+    await expect(bindTerminal({ storeId, deviceId: "phone-5", branchId: branch.id, terminalId: only.id })).rejects.toThrow("terminal_bound");
+    // то же устройство возвращается на свою кассу
+    expect((await bindTerminal({ storeId, deviceId: "phone-2", branchId: branch.id })).id).toBe(second.till);
   });
 });
