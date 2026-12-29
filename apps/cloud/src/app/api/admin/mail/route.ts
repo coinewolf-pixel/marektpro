@@ -11,7 +11,7 @@ const MAX_REPLY = 20_000;
 
 /** Ящик поддержки: список писем или одно письмо (`?uid=`). Только владелец платформы. */
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   try {
     const uid = new URL(request.url).searchParams.get("uid");
     if (uid !== null) return ok({ letter: await readLetter(number(uid)) });
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
 
 /** Ответ уходит с адреса поддержки тому, кто написал. */
 export async function POST(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   try {
     const body = await readJson<{ uid?: number; text?: string }>(request);
     const uid = number(body.uid);

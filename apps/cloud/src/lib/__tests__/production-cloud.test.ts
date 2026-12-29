@@ -110,12 +110,12 @@ describe("Super-Admin RBAC, tariffs, catalog, OTP", () => {
     process.env.SUPER_ADMIN_PASSWORD = "admin-secret";
   });
 
-  it("rejects shop users and accepts configured super-admin credentials", () => {
-    expect(verifySuperAdminPassword("owner@shop.am", "admin-secret")).toBe(false);
-    expect(verifySuperAdminPassword("admin@marketpro.am", "wrong")).toBe(false);
-    expect(verifySuperAdminPassword("admin@marketpro.am", "admin-secret")).toBe(true);
+  it("rejects shop users and accepts configured super-admin credentials", async () => {
+    expect(await verifySuperAdminPassword("owner@shop.am", "admin-secret")).toBe(false);
+    expect(await verifySuperAdminPassword("admin@marketpro.am", "wrong")).toBe(false);
+    expect(await verifySuperAdminPassword("admin@marketpro.am", "admin-secret")).toBe(true);
     const shopReq = new Request("http://localhost/api/admin/stores");
-    expect(adminFromRequest(shopReq)).toBeNull();
+    expect(await adminFromRequest(shopReq)).toBeNull();
   });
 
   it("seeds default tariff plans and enforces maxBranches", async () => {

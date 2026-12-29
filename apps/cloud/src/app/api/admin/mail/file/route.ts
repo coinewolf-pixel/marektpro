@@ -5,7 +5,7 @@ import { jsonError } from "@/lib/rbac-http";
 
 /** Вложение письма. Всегда скачивается, а не открывается: файл прислал посторонний. */
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   try {
     const params = new URL(request.url).searchParams;
     const { name, content } = await letterFile(Number(params.get("uid")), Number(params.get("i")));

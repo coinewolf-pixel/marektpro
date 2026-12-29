@@ -6,12 +6,12 @@ import { confirmPayment, mailPaid } from "@/lib/payments";
 import { jsonError } from "@/lib/rbac-http";
 
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   return ok({ payments: await listAdminPayments() });
 }
 
 export async function POST(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   try {
     const body = await readJson<{
       action?: "record" | "confirm" | "cancel" | "send";

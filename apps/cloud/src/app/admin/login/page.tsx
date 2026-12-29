@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AuthCard } from "@/components/AuthCard";
 import { useLocale } from "@/components/LocaleProvider";
@@ -41,6 +42,9 @@ export default function AdminLoginPage() {
         <button className="btn btn-primary btn-wide" type="submit">
           {t("auth.submitLogin")}
         </button>
+        <p>
+          <Link href="/admin/forgot">{t("auth.forgotLink")}</Link>
+        </p>
       </form>
     </AuthCard>
   );

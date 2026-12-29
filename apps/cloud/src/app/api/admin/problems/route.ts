@@ -5,7 +5,7 @@ import { tillProblems } from "@/lib/till-problems";
 
 /** Ошибки касс всех магазинов: видно, кому помочь, раньше, чем он позвонит. */
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   const stores = new Map((await listAdminStores()).map((store) => [store.id, store]));
   return ok({
     problems: (await tillProblems()).map((row) => {

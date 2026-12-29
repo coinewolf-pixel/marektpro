@@ -7,7 +7,7 @@ const MAX_BYTES = 10 * 1024 * 1024;
 
 /** Выписка банка: оплаты засчитываются по номеру счёта и сумме. Сам файл нигде не сохраняется. */
 export async function POST(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   try {
     const file = (await request.formData()).get("file");
     if (!(file instanceof File) || file.size > MAX_BYTES) return jsonError("file_required", 400);

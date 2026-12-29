@@ -23,12 +23,12 @@ const everything = async () => ({
 });
 
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   return ok(await everything());
 }
 
 export async function POST(request: Request) {
-  const admin = adminFromRequest(request);
+  const admin = await adminFromRequest(request);
   if (!admin) return jsonError("forbidden", 403);
   try {
     const body = await readJson<{

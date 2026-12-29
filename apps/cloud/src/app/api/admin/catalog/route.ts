@@ -15,7 +15,7 @@ function deny() {
 }
 
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return deny();
+  if (!(await adminFromRequest(request))) return deny();
   const url = new URL(request.url);
   const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
   const all = await listMasterCatalog(url.searchParams.get("q") ?? undefined, url.searchParams.get("industry") ?? undefined);
@@ -24,7 +24,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!adminFromRequest(request)) return deny();
+  if (!(await adminFromRequest(request))) return deny();
   try {
     const contentType = request.headers.get("content-type") ?? "";
     if (contentType.includes("text/csv") || contentType.includes("text/plain")) {
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!adminFromRequest(request)) return deny();
+  if (!(await adminFromRequest(request))) return deny();
   const id = new URL(request.url).searchParams.get("id");
   if (!id) return deny();
   await deleteMasterCatalogItem(id);

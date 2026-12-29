@@ -58,6 +58,7 @@ enum OtpPurpose {
   verify_email
   login
   recovery
+  admin
 }
 
 model Organization {

@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 /** Состояние копий или сам файл (`?file=1`). В нём данные всех магазинов: только владелец платформы, и он узнаёт о каждом скачивании. */
 export async function GET(request: Request) {
-  const admin = adminFromRequest(request);
+  const admin = await adminFromRequest(request);
   if (!admin) return jsonError("forbidden", 403);
   if (!new URL(request.url).searchParams.get("file")) return ok(await backupStatus());
   const file = await backupDownload();

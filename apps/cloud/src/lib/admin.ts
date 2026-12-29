@@ -1,4 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { hashPassword, verifyPassword } from "./password";
+import { readSetting, writeSetting } from "./platform-settings";
 import { DomainError, yearInUse } from "./domain";
 import { prismaEnabled } from "./db-mode";
 import { mutateDb, readDb } from "./persistence";
@@ -29,22 +31,46 @@ export function isSuperAdminEmail(email: string | null | undefined): boolean {
   return superAdminEmails().includes(email.trim().toLowerCase());
 }
 
-export function verifySuperAdminPassword(email: string, password: string): boolean {
-  if (!isSuperAdminEmail(email)) return false;
-  const expected = process.env.SUPER_ADMIN_PASSWORD || "";
-  if (!expected) return false;
-  const a = Buffer.from(password);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+const PASSWORDS = "admin-passwords";
+/** `server`: отпечаток пароля из файла сервера на момент смены. */
+type OwnPasswords = Record<string, { hash: string; server: string }>;
+
+const mark = (value: string) => createHmac("sha256", adminSecret()).update(`admin-password:${value}`).digest("base64url").slice(0, 22);
+const serverPassword = () => process.env.SUPER_ADMIN_PASSWORD || "";
+
+/**
+ * Пароль, который владелец задал сам по коду из письма. Пока на сервере не сменили `SUPER_ADMIN_PASSWORD`, действует только он;
+ * новый пароль с сервера (`nexorum marketpro-admin`) снова главный, чтобы войти можно было и без почты.
+ */
+async function ownPassword(email: string): Promise<string | null> {
+  const own = (await readSetting<OwnPasswords>(PASSWORDS))?.[email.trim().toLowerCase()];
+  return own && own.server === mark(serverPassword()) ? own.hash : null;
 }
 
-export function signAdminSession(email: string): string {
-  const body = Buffer.from(JSON.stringify({ email, exp: Date.now() + SESSION_SECONDS * 1000 })).toString("base64url");
+export async function verifySuperAdminPassword(email: string, password: string): Promise<boolean> {
+  if (!isSuperAdminEmail(email)) return false;
+  const own = await ownPassword(email);
+  if (own) return verifyPassword(password, own);
+  const a = Buffer.from(mark(password));
+  const b = Buffer.from(mark(serverPassword()));
+  return serverPassword() !== "" && a.length === b.length && timingSafeEqual(a, b);
+}
+
+export async function setSuperAdminPassword(email: string, password: string): Promise<void> {
+  const own = { hash: hashPassword(password), server: mark(serverPassword()) };
+  await writeSetting(PASSWORDS, { ...(await readSetting<OwnPasswords>(PASSWORDS)), [email.trim().toLowerCase()]: own });
+}
+
+/** Отпечаток действующего пароля. Он записан в сессии: сменили пароль, и все прежние входы закрылись. */
+export const adminPasswordMark = async (email: string) => mark((await ownPassword(email)) ?? serverPassword());
+
+export function signAdminSession(email: string, pw = mark(serverPassword())): string {
+  const body = Buffer.from(JSON.stringify({ email, pw, exp: Date.now() + SESSION_SECONDS * 1000 })).toString("base64url");
   const sig = createHmac("sha256", adminSecret()).update(body).digest("base64url");
   return `${body}.${sig}`;
 }
 
-export function readAdminSession(token: string | undefined | null): { email: string } | null {
+export async function readAdminSession(token: string | undefined | null): Promise<{ email: string } | null> {
   if (!token) return null;
   const [body, sig] = token.split(".");
   if (!body || !sig) return null;
@@ -52,13 +78,14 @@ export function readAdminSession(token: string | undefined | null): { email: str
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  let payload: { email: string; pw?: string; exp: number };
   try {
-    const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { email: string; exp: number };
-    if (!payload.email || payload.exp < Date.now() || !isSuperAdminEmail(payload.email)) return null;
-    return { email: payload.email };
+    payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as typeof payload;
   } catch {
     return null;
   }
+  if (!payload.email || payload.exp < Date.now() || !isSuperAdminEmail(payload.email)) return null;
+  return payload.pw === (await adminPasswordMark(payload.email)) ? { email: payload.email } : null;
 }
 
 /** Пустой token стирает cookie. */
@@ -67,7 +94,7 @@ export function adminCookieHeader(token: string): string {
   return `${ADMIN_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? SESSION_SECONDS : 0}${secure}`;
 }
 
-export function adminFromRequest(request: Request): { email: string } | null {
+export async function adminFromRequest(request: Request): Promise<{ email: string } | null> {
   const cookie = request.headers.get("cookie") ?? "";
   const match = cookie.match(new RegExp(`(?:^|; )${ADMIN_COOKIE}=([^;]+)`));
   return readAdminSession(match?.[1] ? decodeURIComponent(match[1]) : null);
