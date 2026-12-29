@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatAmdAmount } from "@marketpro/shared";
+import { formatAmdAmount, tillName } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { PaymentLogos } from "@/components/PaymentLogos";
@@ -271,7 +271,7 @@ export default function BillingPage() {
               {bound.map((terminal) => (
                 <tr key={terminal.id}>
                   <td>
-                    <b>{terminal.name}</b> <span className="id-chip">{terminal.publicId}</span>
+                    <b>{tillName(terminal.name, locale)}</b> <span className="id-chip">{terminal.publicId}</span>
                   </td>
                   <td className="actions">
                     <ConfirmButton

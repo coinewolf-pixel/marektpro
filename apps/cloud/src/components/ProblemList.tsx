@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { problemAreaText, problemText } from "@marketpro/hdm-protocol";
-import { formatAmdAmount } from "@marketpro/shared";
+import { formatAmdAmount, tillName } from "@marketpro/shared";
 import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { useLocale } from "@/components/LocaleProvider";
 import { formatDateTime } from "@/lib/format";
@@ -38,7 +38,7 @@ export function ProblemList({ source }: { source: string }) {
               {problemAreaText(locale, row.area)}
               {row.amountAmd ? ` · ${formatAmdAmount(row.amountAmd)} ${t("common.amd")}` : ""}
             </b>
-            <span className="muted">{[formatDateTime(row.at), row.place, row.userName].filter(Boolean).join(" · ")}</span>
+            <span className="muted">{[formatDateTime(row.at), tillName(row.place, locale), row.userName].filter(Boolean).join(" · ")}</span>
           </header>
           <p>{problemText(locale, row.message)}</p>
           {row.phone ? <p className="muted">{row.phone}</p> : null}

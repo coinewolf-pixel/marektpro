@@ -1,5 +1,6 @@
 "use client";
 
+import { tillName } from "@marketpro/shared";
 import { FormEvent, useEffect, useState } from "react";
 import type { Role } from "@marketpro/shared";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -37,7 +38,7 @@ const EMPTY = { name: "", phone: "", email: "", password: "", pin: "", role: "ca
 const digits = (value: string) => value.replace(/\D/g, "").slice(0, 8);
 
 export default function StaffPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [me, setMe] = useState<{ id: string; role: Role } | null>(null);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [form, setForm] = useState(EMPTY);
@@ -269,7 +270,7 @@ export default function StaffPage() {
                     .filter((till) => !form.branchId || till.branchId === form.branchId)
                     .map((till) => (
                       <option key={till.id} value={till.id}>
-                        {till.name}
+                        {tillName(till.name, locale)}
                       </option>
                     ))}
                 </select>

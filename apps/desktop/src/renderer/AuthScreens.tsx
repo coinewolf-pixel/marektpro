@@ -1,3 +1,4 @@
+import { tillName } from "@marketpro/shared";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
 import { onPhone } from "./Camera";
@@ -173,7 +174,7 @@ export function ActivateScreen({
                   .filter((terminal) => !branchId || terminal.branchId === branchId)
                   .map((terminal) => (
                     <option key={terminal.id} value={terminal.id}>
-                      {terminal.name} · {terminal.publicId}
+                      {tillName(terminal.name, locale)} · {terminal.publicId}
                       {terminal.deviceId ? ` · ${dt(locale, "auth.occupied")}` : ""}
                     </option>
                   ))}
