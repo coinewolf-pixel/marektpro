@@ -23,6 +23,9 @@ let pendingLoginUserId: string | null = null;
 
 let staffDb: DesktopRuntime["db"] | null = null;
 
+/** Кто вошёл паролем и ещё не выбрал PIN: запись в базе кассы. */
+const PINLESS = "pinlessUserId";
+
 /** Владелец мог сменить роль или убрать сотрудника в кабинете, пока тот стоит за кассой: права берём свежие. */
 function activeUser(): UserRecord | null {
   const stored = currentUser && staffDb?.getUser(currentUser.id);
@@ -136,6 +139,17 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
   staffDb = db;
   const cloud = new CloudAuthClient({ db });
 
+  /**
+   * Человек вошёл паролем, но PIN ещё не выбрал. Если программу в этот момент закрыли, после запуска он выбирает PIN,
+   * а не вводит тот, которого никогда не было.
+   */
+  const rememberPinless = (user: UserRecord | null) => db.setMeta(PINLESS, user && !user.hasPin ? user.id : "");
+  const waiting = db.getMeta(PINLESS) ? db.getUser(db.getMeta(PINLESS)) : null;
+  if (waiting && !waiting.hasPin) {
+    currentUser = waiting;
+    pendingLoginUserId = waiting.id;
+  } else rememberPinless(null);
+
   ipcMain.handle("session:get", async () => sessionPayload(runtime));
 
   ipcMain.handle("session:login", async (_e, userId: string, pin: string) => {
@@ -143,6 +157,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     if (!user) throw new Error("Invalid PIN");
     currentUser = user;
     pendingLoginUserId = user.id;
+    rememberPinless(null);
     return user;
   });
 
@@ -151,6 +166,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     if (!user) throw new Error("Invalid PIN");
     currentUser = user;
     pendingLoginUserId = user.id;
+    rememberPinless(null);
     return user;
   });
 
@@ -158,11 +174,13 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     const userId = currentUser?.id ?? pendingLoginUserId;
     if (!userId) throw new Error("Not authenticated");
     currentUser = db.setUserPin(userId, pin);
+    rememberPinless(null);
     return currentUser;
   });
 
   ipcMain.handle("session:logout", async () => {
     currentUser = null;
+    rememberPinless(null);
     return sessionPayload(runtime);
   });
 
@@ -198,6 +216,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
   ipcMain.handle("session:unbind", async () => {
     currentUser = null;
     pendingLoginUserId = null;
+    rememberPinless(null);
     db.unbindAccount();
     return sessionPayload(runtime);
   });
@@ -232,6 +251,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
           hasPin: false,
         };
       }
+      rememberPinless(currentUser);
       return { ...sessionPayload(runtime), login: result.login, needsChoice: false };
     }
   );
@@ -243,6 +263,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     const userId = pendingLoginUserId;
     const staffUser = userId ? db.getUser(userId) : null;
     currentUser = staffUser;
+    rememberPinless(staffUser);
     return { ...sessionPayload(runtime), settings, needsChoice: false };
   });
 
