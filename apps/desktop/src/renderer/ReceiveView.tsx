@@ -103,6 +103,21 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
   const setDelivery = (values: Partial<DeliveryInfo>) => setDraft((prev) => ({ ...prev, delivery: { ...prev.delivery, ...values } }));
   const name = (p: ProductRecord) => (locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy;
 
+  // код без карточки: сразу показываем, что это за товар, чтобы не открывать карточку вслепую
+  const [names, setNames] = useState<Record<string, string>>({});
+  const nameless = lines.filter((line) => !line.productId && !line.isPlu && names[line.code] === undefined).map((line) => line.code).join(" ");
+  useEffect(() => {
+    for (const code of nameless.split(" ").filter(Boolean)) {
+      void window.marketpro
+        .lookupBarcode(code)
+        .catch(() => ({ hit: null, asked: false }))
+        .then(({ hit, asked }) => {
+          // спросить не удалось: попробуем ещё раз после следующего скана
+          if (asked) setNames((prev) => ({ ...prev, [code]: hit ? (locale === "hy" ? hit.nameHy : hit.nameRu) : "" }));
+        });
+    }
+  }, [nameless]);
+
   const loadPast = useCallback(async () => setPast(await window.marketpro.listDeliveries()), []);
   useEffect(() => {
     void loadPast().catch(() => undefined);
@@ -140,7 +155,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
     if (!lastCode || !lines[0]) return "";
     const { productId, qty } = lines[0];
     const product = productId ? byId.get(productId) : undefined;
-    return product ? `${name(product)} · ${qty} ${unitLabel(locale, product.unit)}` : `${lastCode} · ${dt(locale, "receive.unknown")}`;
+    return product ? `${name(product)} · ${qty} ${unitLabel(locale, product.unit)}` : `${names[lastCode] || lastCode} · ${dt(locale, names[lastCode] ? "receive.inBase" : "receive.unknown")}`;
   };
   const latest = useRef({ scan, blocked: false });
   latest.current = { scan, blocked: Boolean(form) || busy };
@@ -276,8 +291,8 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
               return (
                 <tr key={line.productId ?? line.code} className={`${product ? "" : "unknown"} ${index === 0 ? "last" : ""}`}>
                   <td className="cart-name">
-                    <b>{product ? name(product) : line.isPlu ? `PLU ${line.code}` : line.code}</b>
-                    <span>{product ? (product.barcodes[0] ?? product.sku) : dt(locale, "receive.unknown")}</span>
+                    <b>{product ? name(product) : line.isPlu ? `PLU ${line.code}` : names[line.code] || line.code}</b>
+                    <span>{product ? (product.barcodes[0] ?? product.sku) : names[line.code] ? `${line.code} · ${dt(locale, "receive.inBase")}` : dt(locale, "receive.unknown")}</span>
                   </td>
                   <td className="num muted" data-label={dt(locale, "receive.now")}>{product ? `${product.stockQty} ${unitLabel(locale, product.unit)}` : "—"}</td>
                   <td data-label={dt(locale, "receive.qty")}>

@@ -1,0 +1,66 @@
+name: Barcode base
+
+# Раз в месяц собирает открытую базу штрихкодов и кладёт её в выпуск «barcodes». Сайт забирает её оттуда сам.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 1 3 * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: barcodes
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download open sources
+        run: |
+          mkdir -p src/off src/cat
+          git clone -q --depth 1 https://github.com/papyrussolution/UhttBarcodeReference src/uhtt
+          git clone -q --depth 1 https://github.com/aioke/barcodes src/catalog-app
+          unzip -q src/catalog-app/barcodes_csv.zip -d src/cat
+          for s in food products beauty petfood; do
+            curl -fsSL --retry 5 --retry-all-errors -o "src/off/$s.csv.gz" "https://static.open${s}facts.org/data/en.open${s}facts.org.products.csv.gz"
+          done
+          rm -rf src/uhtt/.git src/catalog-app
+          df -h . | tail -1
+
+      - name: Build the base
+        run: node --no-warnings tools/barcodes/build.ts src barcodes.db
+
+      - name: Pack
+        run: |
+          FILE="barcodes-$(date -u +%Y%m%d%H%M).db.gz"
+          SHA=$(sha256sum barcodes.db | cut -d' ' -f1)
+          gzip -9 -c barcodes.db > "$FILE"
+          node --no-warnings -e '
+            const { DatabaseSync } = require("node:sqlite");
+            const meta = Object.fromEntries(new DatabaseSync("barcodes.db", { readOnly: true }).prepare("SELECT key, value FROM meta").all().map((r) => [r.key, r.value]));
+            const [file, sha256] = process.argv.slice(1);
+            require("node:fs").writeFileSync("barcodes.json", JSON.stringify({ file, sha256, bytes: require("node:fs").statSync("barcodes.db").size, products: Number(meta.products), builtAt: meta.builtAt, license: "ODbL-1.0" }, null, 2) + "\n");
+          ' "$FILE" "$SHA"
+          cat barcodes.json
+          echo "FILE=$FILE" >> "$GITHUB_ENV"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # предварительный выпуск: ссылка «последняя версия» должна вести на программу для Windows, а не сюда
+          gh release view barcodes >/dev/null 2>&1 || gh release create barcodes --prerelease --latest=false --title "Открытая база штрихкодов" --notes-file tools/barcodes/README.md
+          gh release upload barcodes "$FILE"
+          gh release upload barcodes barcodes.json --clobber
+          gh release edit barcodes --prerelease --latest=false --notes-file tools/barcodes/README.md
+          gh release view barcodes --json assets --jq '.assets[].name' | grep '^barcodes-.*\.db\.gz$' | grep -vx "$FILE" | while read -r old; do gh release delete-asset barcodes "$old" --yes; done

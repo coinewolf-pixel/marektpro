@@ -115,6 +115,8 @@ export interface Product {
   stockQty: number;
   minStockQty: number;
   weightPlu: string | null;
+  /** Фирма или марка. */
+  brand: string;
   isActive: boolean;
   isQuickTile: boolean;
   barcodes: string[];
@@ -324,6 +326,7 @@ export interface MasterCatalogItem {
   categoryRu: string;
   industry: string;
   defaultQuickTile: boolean;
+  brand: string;
   updatedAt: string;
 }
 
@@ -339,6 +342,9 @@ export interface PublicMasterCatalogItem {
   categoryRu: string;
   industry: string;
   defaultQuickTile: boolean;
+  brand: string;
+  /** Откуда данные: из общей базы магазинов или из открытой базы штрихкодов. */
+  source?: "shops" | import("./open-catalog").OpenCatalogSource;
 }
 
 export interface TariffPlan {

@@ -1,5 +1,6 @@
 import { unzipSync, strFromU8 } from "fflate";
 import { isOfficialClassifierCode, suggestForName } from "./classifiers";
+import { lookupOpenCatalog } from "./open-catalog";
 
 export interface ImportRow {
   /** Пусто, если в файле нет колонки артикула. */
@@ -12,6 +13,7 @@ export interface ImportRow {
   unit?: string;
   qty?: number;
   costPrice?: number | null;
+  brand?: string;
 }
 
 export interface ImportRowError {
@@ -66,6 +68,7 @@ const ALIASES: Record<string, string[]> = {
   cost: ["cost", "costprice", "себестоимость", "закупка", "закупочная цена", "ինքնարժեք"],
   barcode: ["barcode", "ean", "штрихкод", "штрих-код", "շտրիխկոդ"],
   unit: ["unit", "ед", "ед.", "ед изм", "единица", "միավոր"],
+  brand: ["brand", "фирма", "марка", "бренд", "производитель", "ֆիրմա", "ապրանքանիշ"],
   qty: ["qty", "stock", "quantity", "остаток", "количество", "кол-во", "кол", "քանակ"],
 };
 
@@ -216,6 +219,7 @@ export function mapTable(table: Table, codes: LineCodes = {}): ParsedImport {
     barcode: find("barcode"),
     unit: find("unit"),
     qty: find("qty"),
+    brand: find("brand"),
   };
   const rows: ImportRow[] = [];
   const errors: ImportRowError[] = [];
@@ -224,14 +228,16 @@ export function mapTable(table: Table, codes: LineCodes = {}): ParsedImport {
     if (cells.every((c) => !c || c.trim() === "")) continue;
     const line = r + 1;
     const pick = (i: number) => (i >= 0 ? (cells[i] ?? "").trim() : "");
-    const nameHy = pick(col.name) || pick(col.nameRu);
+    const barcode = normalizeBarcode(pick(col.barcode));
+    // в файле только штрихкод: название, фирму и код берём из открытой базы
+    const open = pick(col.name) || pick(col.nameRu) || !barcode ? null : lookupOpenCatalog(barcode);
+    const nameHy = pick(col.name) || pick(col.nameRu) || open?.name || "";
     const nameRu = pick(col.nameRu) || nameHy;
-    const given = normalizeAtg(pick(col.adg));
+    const given = normalizeAtg(pick(col.adg)) || open?.atgCode || "";
     const adgCode = codes[line] ?? given;
     const price = toNumber(pick(col.price));
     const qty = col.qty >= 0 ? toNumber(pick(col.qty)) : null;
     const cost = col.cost >= 0 ? toNumber(pick(col.cost)) : null;
-    const barcode = normalizeBarcode(pick(col.barcode));
     if (!nameHy) {
       errors.push({ line, reason: "name_required" });
       continue;
@@ -258,6 +264,7 @@ export function mapTable(table: Table, codes: LineCodes = {}): ParsedImport {
       unit: pick(col.unit) || undefined,
       qty: qty ?? undefined,
       costPrice: cost,
+      brand: pick(col.brand) || open?.brand || undefined,
     });
   }
   return { rows, errors };

@@ -253,6 +253,8 @@ table.receive .icon-btn { vertical-align: middle; font-size: 24px; padding: 0; }
 .modal.side { justify-content: flex-end; padding: 0; }
 .drawer { width: min(660px, 100%); height: 100%; display: flex; flex-direction: column; padding: 20px 24px; background: var(--surface); border-left: 1px solid var(--line); }
 .drawer-body { flex: 1; overflow-y: auto; margin: 18px -24px 0; padding: 0 24px; }
+.barcode-answer { padding: 10px 13px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
+.barcode-answer.ok { display: flex; flex-direction: column; gap: 2px; background: var(--ok-bg, var(--surface-3)); }
 .hits { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
 .hits button { text-align: left; font-weight: 400; font-size: 14px; }
 .atg { display: flex; flex-direction: column; gap: 7px; min-width: 0; }

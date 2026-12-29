@@ -11,11 +11,12 @@ import { customReportPeriod, shiftReportPeriod } from "./report-period.js";
 import { TEST_RECEIPT_AMD, executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnTestReceipt } from "./checkout.js";
 import { recheckPending, resolvePending } from "./fiscal.js";
 import { CloudAuthClient, DEFAULT_CLOUD_URL } from "./cloud-auth.js";
+import { lookupBarcodeOnline } from "./barcode-lookup.js";
 import { HELP_LINKS, remoteTools, startTool, supportContacts } from "./remote-help.js";
 import { cloudPageUrl } from "../shared/cloud-url.js";
 import { cartTotalAmd } from "../shared/money.js";
 import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
-import type { CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, PrintImage, RegisterInput, RemoteTool, ReturnInput, SlipTag, StockReceiveInput, UserRecord } from "../shared/types.js";
+import type { BarcodeAnswer, CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, PrintImage, RegisterInput, RemoteTool, ReturnInput, SlipTag, StockReceiveInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
 let pendingLoginUserId: string | null = null;
@@ -330,6 +331,16 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
       throw new Error("Forbidden");
     }
     return db.searchMasterCatalog(query, 20, Boolean(searchAll));
+  });
+
+  ipcMain.handle("catalog:barcode", async (_e, barcode: string): Promise<BarcodeAnswer> => {
+    requirePerm("stock");
+    const code = String(barcode ?? "").trim();
+    const local = db.searchMasterCatalog(code, 20, true).find((hit) => hit.barcode === code);
+    if (local) return { hit: local, asked: true };
+    // незнакомый штрихкод: на сайте база на миллионы товаров, держать её на каждой кассе незачем
+    const found = await lookupBarcodeOnline(db.getSettings(), code);
+    return { hit: found ?? null, asked: found !== undefined };
   });
 
   ipcMain.handle("queues:list", async () => {

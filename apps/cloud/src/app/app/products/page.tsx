@@ -41,7 +41,7 @@ export default function ProductsPage() {
     void load();
   }, []);
 
-  const filtered = products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(q.toLowerCase()));
+  const filtered = products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.brand ?? ""} ${p.barcodes.join(" ")}`.toLowerCase().includes(q.toLowerCase()));
   const rows = useMoreRows(filtered, q);
 
   const money = (n: number) => `${formatAmdAmount(n)} ${t("common.amd")}`;
@@ -91,6 +91,7 @@ export default function ProductsPage() {
                   <td data-label={t("products.name")}>
                     <b>{(locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy}</b>
                     <div className="muted small">
+                      {p.brand ? `${p.brand} · ` : ""}
                       {p.sku}
                       {p.barcodes[0] ? ` · ${p.barcodes[0]}` : ""}
                       {p.isQuickTile ? ` · ★` : ""}

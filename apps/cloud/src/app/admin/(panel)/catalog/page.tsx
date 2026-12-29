@@ -5,6 +5,7 @@ import { RETAIL_INDUSTRIES, formatAmdAmount } from "@marketpro/shared";
 import { AtgField } from "@/components/AtgField";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
+import { OpenCatalogCard } from "@/components/admin/OpenCatalogCard";
 import { GoodsUpload } from "@/components/admin/GoodsUpload";
 import { useAdminData } from "@/components/admin/useAdminData";
 import { useLocale } from "@/components/LocaleProvider";
@@ -21,6 +22,7 @@ interface Item {
   categoryRu: string;
   industry: string;
   defaultQuickTile: boolean;
+  brand: string;
 }
 
 const NEW_ITEM: Item = {
@@ -34,6 +36,7 @@ const NEW_ITEM: Item = {
   categoryRu: "",
   industry: "grocery",
   defaultQuickTile: false,
+  brand: "",
 };
 
 export default function AdminCatalogPage() {
@@ -109,7 +112,7 @@ export default function AdminCatalogPage() {
     const row = RETAIL_INDUSTRIES.find((x) => x.id === id);
     return row ? (locale === "hy" ? row.nameHy : row.nameRu) : id;
   };
-  const text = (key: "barcode" | "nameHy" | "nameRu" | "categoryHy" | "categoryRu", label: string, required = false) => (
+  const text = (key: "barcode" | "brand" | "nameHy" | "nameRu" | "categoryHy" | "categoryRu", label: string, required = false) => (
     <label className="field">
       {label}
       <input required={required} value={form![key]} onChange={(e: any) => setForm({ ...form!, [key]: e.target.value })} />
@@ -133,6 +136,7 @@ export default function AdminCatalogPage() {
           <Icon name="plus" size={18} /> {t("products.add")}
         </button>
       </div>
+      <OpenCatalogCard api={api} />
       <GoodsUpload
         stores={stores}
         api={api}
@@ -180,7 +184,7 @@ export default function AdminCatalogPage() {
                 <tr key={item.id}>
                   <td>
                     <b>{(locale === "hy" ? item.nameHy : item.nameRu) || item.nameHy}</b>
-                    <div className="muted small">{locale === "hy" ? item.nameRu : item.nameHy}</div>
+                    <div className="muted small">{[item.brand, locale === "hy" ? item.nameRu : item.nameHy].filter(Boolean).join(" · ")}</div>
                   </td>
                   <td data-label={t("admin.barcode")}>{item.barcode || <span className="muted">—</span>}</td>
                   <td data-label={t("products.adg")}>{item.atgCode}</td>
@@ -230,6 +234,7 @@ export default function AdminCatalogPage() {
                 {text("nameHy", t("products.nameHy"), true)}
                 {text("nameRu", t("products.nameRu"), true)}
                 {text("barcode", t("admin.barcode"))}
+                {text("brand", t("products.brand"))}
                 <label className="field">
                   {t("products.unit")}
                   <select value={form.unit} onChange={(e: any) => setForm({ ...form, unit: e.target.value })}>

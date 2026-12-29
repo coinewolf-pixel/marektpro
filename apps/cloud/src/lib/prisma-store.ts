@@ -68,6 +68,7 @@ const catalogRow = (row: Prisma.MasterCatalogItemGetPayload<object>): MasterCata
   categoryRu: row.categoryRu || row.category,
   industry: row.industry || "grocery",
   defaultQuickTile: Boolean(row.defaultQuickTile),
+  brand: row.brand,
   updatedAt: isoReq(row.updatedAt),
 });
 
@@ -424,6 +425,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     stockQty: num(row.stockQty),
     minStockQty: num(row.minStockQty),
     weightPlu: row.weightPlu,
+    brand: row.brand,
     isActive: row.isActive,
     isQuickTile: Boolean(row.isQuickTile),
     barcodes: (barcodesByProduct.get(row.id) ?? []).map((b) => b.barcode),
@@ -897,6 +899,7 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
     stockQty: row.stockQty,
     minStockQty: row.minStockQty,
     weightPlu: row.weightPlu,
+    brand: row.brand,
     isActive: row.isActive,
     isQuickTile: Boolean(row.isQuickTile),
     updatedAt: new Date(row.updatedAt),
@@ -1167,6 +1170,7 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
     categoryRu: row.categoryRu,
     industry: row.industry || "grocery",
     defaultQuickTile: Boolean(row.defaultQuickTile),
+    brand: row.brand ?? "",
     updatedAt: new Date(row.updatedAt),
   });
   for (const rows of chunks(snapshot.masterCatalog.filter((row) => !before.masterCatalog.has(row.id)))) {

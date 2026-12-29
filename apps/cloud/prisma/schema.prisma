@@ -205,6 +205,8 @@ model Product {
   stockQty     Decimal          @default(0) @db.Decimal(12, 3)
   minStockQty  Decimal          @default(0) @db.Decimal(12, 3)
   weightPlu    String?
+  /// Фирма или марка: «Джермук», «Coca-Cola».
+  brand        String           @default("")
   isActive     Boolean          @default(true)
   isQuickTile  Boolean          @default(false)
   updatedAt    DateTime         @updatedAt
@@ -458,6 +460,7 @@ model MasterCatalogItem {
   categoryRu       String   @default("")
   industry         String   @default("grocery")
   defaultQuickTile Boolean  @default(false)
+  brand            String   @default("")
   updatedAt        DateTime @updatedAt
 
   @@index([industry])

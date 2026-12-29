@@ -12,6 +12,7 @@ export const CATALOG_TEMPLATE_HEADER = [
   "categoryRu",
   "industry",
   "defaultQuickTile",
+  "brand",
 ] as const;
 
 export interface CatalogImportRow {
@@ -24,6 +25,7 @@ export interface CatalogImportRow {
   categoryRu: string;
   industry: string;
   defaultQuickTile: boolean;
+  brand: string;
   line: number;
 }
 
@@ -50,6 +52,7 @@ const HEADER_ALIASES: Record<string, string[]> = {
   categoryRu: ["categoryru", "category_ru", "категория"],
   defaultQuickTile: ["defaultquicktile", "default_quick_tile", "quicktile", "isquicktile"],
   industry: ["industry", "ոլորտ", "сфера", "vertical"],
+  brand: ["brand", "ֆիրմա", "ապրանքանիշ", "фирма", "марка", "бренд", "производитель"],
 };
 
 export function catalogTemplateCsv(): string {
@@ -63,6 +66,7 @@ export function catalogTemplateCsv(): string {
     "Молочные продукты",
     "grocery",
     "false",
+    "",
   ];
   return `\uFEFF${CATALOG_TEMPLATE_HEADER.join(",")}\n${example.join(",")}\n`;
 }
@@ -94,6 +98,7 @@ export function parseCatalogTable(table: string[][], codes: LineCodes = {}): Cat
     categoryRu: headerIndex(header, "categoryRu"),
     industry: headerIndex(header, "industry"),
     defaultQuickTile: headerIndex(header, "defaultQuickTile"),
+    brand: headerIndex(header, "brand"),
   };
   // код классификатора узнаём и по словам внутри заголовка: «Код ԱՏԳ ԱԱ», «ATG code»
   if (idx.atgCode < 0) idx.atgCode = header.findIndex((h) => /(атг|ատգ|atg|adg)/.test(h));
@@ -129,7 +134,7 @@ export function parseCatalogTable(table: string[][], codes: LineCodes = {}): Cat
       errors.push({ line, field: "atgCode", message: atgCode ? "invalid_atg" : "required" });
       return;
     }
-    rows.push({ barcode, nameHy, nameRu, atgCode, unit, categoryHy, categoryRu, industry, defaultQuickTile, line });
+    rows.push({ barcode, nameHy, nameRu, atgCode, unit, categoryHy, categoryRu, industry, defaultQuickTile, brand: cell(cols, idx.brand), line });
   });
   return { rows, errors, needCode };
 }

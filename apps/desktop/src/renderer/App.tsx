@@ -979,7 +979,7 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
   useEffect(() => setLimit(ROWS_FIRST), [search]);
   const needle = search.trim().toLowerCase();
   const pool = onlyLow ? products.filter((p) => alerts.has(p.id)) : products;
-  const shown = needle ? pool.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)) : pool;
+  const shown = needle ? pool.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.brand} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)) : pool;
   const totalUnits = products.reduce((sum, p) => sum + (p.stockQty > 0 ? p.stockQty : 0), 0);
   const outOfStock = products.filter((p) => p.stockQty <= 0).length;
 
@@ -1032,7 +1032,7 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
           <tbody>
             {shown.slice(0, limit).map((p) => (
               <tr key={p.id}>
-                <td className="cart-name"><b>{productName(locale, p)}</b><span>{p.sku}{p.barcodes[0] ? ` · ${p.barcodes[0]}` : ""}{p.isQuickTile ? " · ★" : ""}</span></td>
+                <td className="cart-name"><b>{productName(locale, p)}</b><span>{p.brand ? `${p.brand} · ` : ""}{p.sku}{p.barcodes[0] ? ` · ${p.barcodes[0]}` : ""}{p.isQuickTile ? " · ★" : ""}</span></td>
                 <td data-label={dt(locale, "products.adg")}><span className="badge">{p.adgCode}</span></td>
                 <td className="num" data-label={dt(locale, "products.price")}><b>{formatAmdAmount(p.salePriceAmd)} ֏</b></td>
                 {canCost && <td className="num muted" data-label={dt(locale, "products.cost")}>{p.costPriceAmd == null ? "—" : `${formatAmdAmount(p.costPriceAmd)} ֏`}</td>}

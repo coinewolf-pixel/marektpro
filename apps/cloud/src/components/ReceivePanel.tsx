@@ -25,7 +25,7 @@ import { useLocale } from "@/components/LocaleProvider";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon } from "@/components/Icon";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { EMPTY_PRODUCT, ProductDrawer, type CabinetProduct, type ProductForm } from "@/components/ProductDrawer";
+import { EMPTY_PRODUCT, ProductDrawer, findBarcode, type CabinetProduct, type ProductForm } from "@/components/ProductDrawer";
 import type { BranchOption } from "@/components/BranchFilter";
 import { fetchDeliveries, type DeliveryRow } from "@/components/DeliveryLog";
 import { labelSize, printLabels, rememberLabelSize } from "@/lib/print-labels";
@@ -123,6 +123,18 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
     }
   }, [draft]);
 
+  // код без карточки: сразу показываем, что это за товар, чтобы не открывать карточку вслепую
+  const [names, setNames] = useState<Record<string, string>>({});
+  const nameless = lines.filter((line) => !line.productId && !line.isPlu && names[line.code] === undefined).map((line) => line.code).join(" ");
+  useEffect(() => {
+    for (const code of nameless.split(" ").filter(Boolean)) {
+      void findBarcode(code).then((hit) => {
+        // спросить не удалось: попробуем ещё раз после следующего скана
+        if (hit !== undefined) setNames((prev) => ({ ...prev, [code]: hit ? (locale === "hy" ? hit.nameHy : hit.nameRu) : "" }));
+      });
+    }
+  }, [nameless]);
+
   async function loadPast() {
     const rows = await fetchDeliveries("all");
     if (rows) setPast(rows);
@@ -155,7 +167,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
     if (!lastCode || !lines[0]) return "";
     const { productId, qty } = lines[0];
     const product = productId ? byId.get(productId) : undefined;
-    return product ? `${name(product)} · ${qty} ${unitLabel(product.unit, t)}` : `${lastCode} · ${t("receive.unknown")}`;
+    return product ? `${name(product)} · ${qty} ${unitLabel(product.unit, t)}` : `${names[lastCode] || lastCode} · ${t(names[lastCode] ? "receive.inBase" : "receive.unknown")}`;
   };
   const latest = useRef({ scan, blocked: false });
   latest.current = { scan, blocked: Boolean(form) || busy };
@@ -363,8 +375,8 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
                 return (
                   <tr key={line.productId ?? line.code} className={!product ? "unknown" : index === 0 ? "picked" : ""}>
                     <td>
-                      <b>{product ? name(product) : line.isPlu ? `PLU ${line.code}` : line.code}</b>
-                      <div className="muted small">{product ? (product.barcodes[0] ?? product.sku) : t("receive.unknown")}</div>
+                      <b>{product ? name(product) : line.isPlu ? `PLU ${line.code}` : names[line.code] || line.code}</b>
+                      <div className="muted small">{product ? (product.barcodes[0] ?? product.sku) : names[line.code] ? `${line.code} · ${t("receive.inBase")}` : t("receive.unknown")}</div>
                       {!product ? (
                         <button
                           type="button"
