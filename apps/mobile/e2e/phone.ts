@@ -83,7 +83,7 @@ async function main(): Promise<void> {
   await shot("1-login");
   await page.locator("#login-email").fill("a@b.am");
   await page.locator("#login-password").fill("secret1");
-  await page.locator(".auth-form .ghost").first().click();
+  await page.locator(".auth-links .ghost").last().click();
   await page.locator("#login-server").fill(cloudUrl);
   await page.locator(".auth-form .primary").click();
   await page.locator("#pin-confirm").waitFor({ timeout: 60_000 });
