@@ -29,6 +29,24 @@ afterEach(() => {
 });
 
 describe("SQLite offline data layer", () => {
+  it("removes the scales port and the printer the program used to invent, once", () => {
+    const dbPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "marketpro-devices-")), "till.sqlite");
+    const reopen = () => openDatabase({ dbPath, schemaPath, classifiersDir });
+    let db = reopen();
+    expect(db.getSettings()).toMatchObject({ scalesComPort: "", printerHost: "" });
+    db.setMeta("devicesCleaned", "");
+    db.saveSettings({ scalesComPort: "COM3", printerHost: "192.168.1.60" });
+    db.close();
+    db = reopen();
+    expect(db.getSettings()).toMatchObject({ scalesComPort: "", printerHost: "" });
+    // а выбранное человеком остаётся, даже если совпало
+    db.saveSettings({ scalesComPort: "COM3" });
+    db.close();
+    db = reopen();
+    expect(db.getSettings().scalesComPort).toBe("COM3");
+    db.close();
+  });
+
   it("does not seed demo cashiers or fake products on a fresh terminal", () => {
     const db = tempDb();
     expect(db.listProducts()).toHaveLength(0);

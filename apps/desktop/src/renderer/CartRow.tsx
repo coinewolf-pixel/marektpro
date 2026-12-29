@@ -4,7 +4,7 @@ import type { CartLine } from "../shared/types";
 import { dt, unitLabel } from "./i18n";
 import { Icon } from "./Icon";
 
-const WEIGHT_UNIT = "կգ";
+export const WEIGHT_UNIT = "կգ";
 
 /** Количество можно набрать: 24 бутылки не нужно прощёлкивать плюсом. В корзину уходит, когда кассир закончил ввод. */
 function QtyField({ value, weighed, label, onCommit }: { value: number; weighed: boolean; label: string; onCommit: (qty: number) => void }) {

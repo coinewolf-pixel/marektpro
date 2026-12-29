@@ -161,10 +161,9 @@ export interface DesktopSettings {
   cashViaPartial: boolean;
   scalesComPort: string;
   scalesBaudRate: number;
-  scalesSimulation: boolean;
+  /** Чековый принтер и денежный ящик в сети магазина. Пусто: их нет. */
   printerHost: string;
   printerPort: number;
-  printerSimulation: boolean;
   /** Принтер этикеток, установленный в Windows (USB или сеть). Пусто: ценники печатает чековый принтер. */
   labelPrinter: string;
   labelSize: string;
@@ -187,10 +186,24 @@ export interface SyncStatus {
 }
 
 export interface HardwareStatus {
-  scanner: "ready" | "idle";
-  scales: "ready" | "simulation" | "offline";
   hdm: "ready" | "idle" | "offline" | "missing";
-  printer: "ready" | "simulation" | "offline";
+}
+
+/** Чёрно-белая картинка для чекового принтера: один бит на точку, base64. */
+export interface PrintImage {
+  width: number;
+  height: number;
+  bits: string;
+}
+
+/** Ценник, который печатает чековый принтер: текст рисует экран. */
+export interface SlipTag {
+  name: string;
+  priceAmd: number;
+  unit: string;
+  adgCode: string;
+  barcode: string;
+  copies: number;
 }
 
 export interface LocalIpv4InterfaceInfo {
@@ -213,7 +226,7 @@ export interface HdmDiscoverHit {
   latencyMs: number;
 }
 
-export type HdmTestCode = "ok" | "simulation" | "empty_host" | "timeout" | "error";
+export type HdmTestCode = "ok" | "empty_host" | "timeout" | "error";
 
 export interface HdmTestResult {
   ok: boolean;

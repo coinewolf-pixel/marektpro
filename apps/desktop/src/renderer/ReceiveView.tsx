@@ -18,6 +18,7 @@ import {
 import { listenForScans } from "../devices/scanner";
 import type { DeliveryRecord, ProductRecord } from "../shared/types";
 import { CameraButton, CameraScan, onPhone } from "./Camera";
+import { printTags } from "./slips";
 import { DeliveryList } from "./DeliveryList";
 import { EMPTY_PRODUCT, ProductDrawer, type ProductForm } from "./ProductDrawer";
 import { dt, unitLabel } from "./i18n";
@@ -243,11 +244,11 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
       {received && (
         <div className="success-banner row">
           <span className="grow">{dt(locale, "receive.done")} {received.length}</span>
-          <button disabled={busy} onClick={() => void run(() => window.marketpro.printLabels(received.map((row) => ({ productId: row.productId, copies: 1 }))))}>
+          <button disabled={busy} onClick={() => void run(() => printTags(received.map((row) => ({ productId: row.productId, copies: 1 }))))}>
             {dt(locale, "receive.printTags")} ({received.length})
           </button>
           {pieceCount > received.length && (
-            <button disabled={busy} onClick={() => void run(() => window.marketpro.printLabels(perPiece))}>
+            <button disabled={busy} onClick={() => void run(() => printTags(perPiece))}>
               {dt(locale, "receive.printAll")} ({pieceCount})
             </button>
           )}

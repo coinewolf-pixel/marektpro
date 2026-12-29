@@ -1,125 +1,122 @@
-import { parseWeightBarcode, type ParsedWeightBarcode } from "@marketpro/shared";
+import type { SerialPort } from "serialport";
 
 /**
- * Electronic Scales Driver.
- *
- * Supports two standard Armenian retail workflows:
- * 1. Live weight polling over RS-232 / USB-Serial COM port (CAS, Shtrih-M, Massa-K).
- * 2. Pre-weighed EAN-13 prefix 20–29 barcode labels parsed via @marketpro/shared.
+ * Весы на COM-порту (RS-232 или USB-переходник). Поддерживаются два распространённых способа:
+ * 1. Весы отвечают на запрос: касса шлёт ENQ, весы ACK, касса DC1, весы присылают блок
+ *    SOH STX статус знак вес единица BCC ETX EOT (CAS и совместимые).
+ * 2. Весы сами шлют строки с весом: «ST,GS,+  0.500kg». Без отметки «ST» вес считается устойчивым,
+ *    когда две строки подряд одинаковые.
+ * Весы с этикетками (EAN-13, префикс 20–29) порт не используют: их этикетку читает сканер.
  */
-export type ScaleProtocol = "cas-er" | "shtrih-m" | "massa-k" | "generic-ascii";
-
-export interface ScalesConfig {
-  comPort: string; // e.g. 'COM3' on Windows
-  baudRate: number; // e.g. 9600
-  protocol: ScaleProtocol;
-  simulation?: boolean;
-}
-
 export interface WeightReading {
   weightKg: number;
   stable: boolean;
-  tareKg: number;
-  measuredAt: string;
 }
 
-export interface ElectronicScalesDriver {
-  connect(): Promise<void>;
-  disconnect(): Promise<void>;
-  readWeight(): Promise<WeightReading>;
-  parseLabelBarcode(barcode: string): ParsedWeightBarcode | null;
-  isSimulation(): boolean;
+export const SCALE_SPEEDS = [1200, 2400, 4800, 9600, 19200] as const;
+
+const ENQ = 0x05;
+const ACK = 0x06;
+const DC1 = 0x11;
+const SOH = 0x01;
+const STX = 0x02;
+const ETX = 0x03;
+const EOT = 0x04;
+const STABLE = 0x53;
+const ANSWER_MS = 700;
+const BUFFER_LIMIT = 512;
+
+/** Граммы и килограммы; остальные единицы (фунты, цзини) в магазине не нужны, и вес в них не принимаем. */
+function toKg(value: number, unit: string): number | null {
+  const name = unit.trim().toLowerCase();
+  if (name === "kg" || name === "") return value;
+  return name === "g" ? value / 1000 : null;
 }
 
-function parseAsciiWeight(frame: string): number | null {
-  const match = frame.replace(",", ".").match(/(-?\d+(?:\.\d+)?)/);
-  if (!match?.[1]) return null;
-  const value = Number.parseFloat(match[1]);
-  if (!Number.isFinite(value)) return null;
-  if (/g\b/i.test(frame) && !/kg/i.test(frame)) {
-    return value / 1000;
-  }
-  return value;
+function parseBlock(buffer: Buffer): WeightReading | null {
+  const end = buffer.lastIndexOf(EOT);
+  const start = end < 0 ? -1 : buffer.lastIndexOf(SOH, end);
+  if (start < 0 || buffer[start + 1] !== STX || buffer[end - 1] !== ETX) return null;
+  const body = buffer.subarray(start + 2, end - 2);
+  // контрольная сумма: вес с помехой на линии не должен попасть в чек
+  if (body.length < 7 || body.reduce((sum, byte) => sum ^ byte, 0) !== buffer[end - 2]) return null;
+  const match = /^(.)([- +]?)\s*(\d+(?:\.\d+)?)\s*([a-z]*)\s*$/i.exec(body.toString("latin1"));
+  const kg = match && toKg(Number(match[3]), match[4]!);
+  if (!match || kg === null) return null;
+  return { weightKg: match[2] === "-" ? -kg : kg, stable: body[0] === STABLE };
 }
 
-export class SerialScales implements ElectronicScalesDriver {
-  private port: { close: () => void; on: (ev: string, cb: (data: Buffer) => void) => void; write?: (data: Buffer) => void } | null =
-    null;
-  private lastFrame = "";
+function parseLine(line: string): (WeightReading & { marked: boolean }) | null {
+  if (/\bOL\b/.test(line)) return null;
+  const match = /([-+]?)\s*(\d+(?:\.\d+)?)\s*(kg|g|lb)?\b/i.exec(line.replace(/^\s*(ST|US)\s*,?\s*(GS|NT|TR)?\s*,?/i, "").replace(",", "."));
+  const kg = match && toKg(Number(match[2]), match[3] ?? "");
+  if (!match || kg === null) return null;
+  return { weightKg: match[1] === "-" ? -kg : kg, stable: /^\s*ST\b/i.test(line), marked: /^\s*(ST|US)\b/i.test(line) };
+}
 
-  constructor(private readonly config: ScalesConfig) {}
+/** Последнее целое показание в том, что пришло с порта; недописанный хвост не считается. */
+export function parseReading(buffer: Buffer): WeightReading | null {
+  const block = parseBlock(buffer);
+  if (block) return block;
+  const text = buffer.toString("latin1");
+  // первая строка могла прийти с середины, последняя ещё не дописана
+  const lines = text.slice(0, Math.max(0, text.search(/[\r\n][^\r\n]*$/) + 1)).split(/[\r\n]+/).filter((line) => /\d/.test(line)).slice(1);
+  const [before, last] = [lines.at(-2), lines.at(-1)].map((line) => (line ? parseLine(line) : null));
+  if (!last) return null;
+  return { weightKg: last.weightKg, stable: last.marked ? last.stable : before?.weightKg === last.weightKg };
+}
 
-  /** Весы не подключены (нет рабочего COM-порта). Вес в этом случае не выдумывается. */
-  isSimulation(): boolean {
-    return Boolean(this.config.simulation) || !this.port;
+export class SerialScales {
+  private port: SerialPort | null = null;
+  private buffer = Buffer.alloc(0);
+
+  constructor(private readonly config: { comPort: string; baudRate: number }) {}
+
+  /** Порт открывается при первом взвешивании: весы, которых нет, не мешают кассе запуститься. */
+  private async open(): Promise<SerialPort> {
+    if (this.port?.isOpen) return this.port;
+    if (!this.config.comPort.trim()) throw new Error("SCALES_NOT_SET");
+    const { SerialPort: Port } = await import("serialport");
+    const port = new Port({ path: this.config.comPort.trim(), baudRate: this.config.baudRate, autoOpen: false });
+    await new Promise<void>((resolve, reject) => port.open((err) => (err ? reject(new Error(`SCALES_PORT ${err.message}`)) : resolve())));
+    port.on("data", (data: Buffer) => {
+      this.buffer = Buffer.concat([this.buffer, data]).subarray(-BUFFER_LIMIT);
+    });
+    port.on("close", () => (this.port = null));
+    port.on("error", () => (this.port = null));
+    this.port = port;
+    return port;
   }
 
-  async connect(): Promise<void> {
-    if (this.config.simulation) {
-      this.port = null;
-      return;
-    }
-    try {
-      const serial = await import("serialport");
-      const SerialPort = serial.SerialPort;
-      const port = new SerialPort({
-        path: this.config.comPort,
-        baudRate: this.config.baudRate,
-        autoOpen: false,
-      });
-      await new Promise<void>((resolve, reject) => {
-        port.open((err) => (err ? reject(err) : resolve()));
-      });
-      port.on("data", (data: Buffer) => {
-        this.lastFrame += data.toString("ascii");
-        if (this.lastFrame.length > 256) {
-          this.lastFrame = this.lastFrame.slice(-128);
-        }
-      });
-      this.port = port;
-      this.requestWeight();
-    } catch {
-      this.port = null;
-    }
+  disconnect(): void {
+    if (this.port?.isOpen) this.port.close();
+    this.port = null;
   }
 
-  async disconnect(): Promise<void> {
-    if (this.port) {
-      this.port.close();
-      this.port = null;
-    }
-  }
-
+  /** Вес, который лежит на весах сейчас. Старые показания в расчёт не берутся. */
   async readWeight(): Promise<WeightReading> {
-    if (!this.port) {
-      // весов нет: никогда не подставляем придуманный вес, иначе товар продастся не по факту
-      return { weightKg: 0, stable: false, tareKg: 0, measuredAt: new Date().toISOString() };
+    const port = await this.open();
+    this.buffer = Buffer.alloc(0);
+    port.write(Buffer.from([ENQ]));
+    let asked = false;
+    for (const until = Date.now() + ANSWER_MS; Date.now() < until; await new Promise((done) => setTimeout(done, 20))) {
+      if (!asked && this.buffer.includes(ACK)) {
+        asked = true;
+        this.buffer = Buffer.alloc(0);
+        port.write(Buffer.from([DC1]));
+      }
+      const reading = parseReading(this.buffer);
+      // поток строк: одной мало, чтобы судить об устойчивости
+      if (reading?.stable) return reading;
     }
-    this.requestWeight();
-    await new Promise((r) => setTimeout(r, 120));
-    const parsed = parseAsciiWeight(this.lastFrame) ?? 0;
-    return {
-      weightKg: parsed,
-      stable: parsed > 0,
-      tareKg: 0,
-      measuredAt: new Date().toISOString(),
-    };
-  }
-
-  parseLabelBarcode(barcode: string): ParsedWeightBarcode | null {
-    return parseWeightBarcode(barcode);
-  }
-
-  private requestWeight(): void {
-    if (!this.port?.write) return;
-    if (this.config.protocol === "cas-er") {
-      this.port.write(Buffer.from([0x05]));
-    } else if (this.config.protocol === "massa-k") {
-      this.port.write(Buffer.from([0x4a]));
-    } else {
-      this.port.write(Buffer.from("W\r\n", "ascii"));
-    }
+    const reading = parseReading(this.buffer);
+    if (!reading) throw new Error("SCALES_SILENT");
+    return reading;
   }
 }
 
-export class SerialScalesStub extends SerialScales {}
+/** Порты этого компьютера, чтобы не угадывать номер. */
+export async function listSerialPorts(): Promise<Array<{ path: string; name: string }>> {
+  const { SerialPort: Port } = await import("serialport");
+  return (await Port.list()).map((port) => ({ path: port.path, name: (port as { friendlyName?: string }).friendlyName ?? port.manufacturer ?? "" }));
+}
