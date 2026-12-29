@@ -94,6 +94,10 @@ export async function runBillingCycle(now = Date.now()): Promise<CycleResult> {
       const end = periodEnd(sub);
       const left = end - now;
       if (!Number.isFinite(end) || left > INVOICE_DAYS * DAY || left < -FORGET_DAYS * DAY) continue;
+      // магазин отказался и получил деньги назад: новых счетов и напоминаний ему не шлём
+      const own = db.invoices.filter((i) => i.organizationId === sub.organizationId);
+      const quit = own.reduce((last, i) => (i.refundedAt && i.refundedAt > last ? i.refundedAt : last), "");
+      if (quit && !own.some((i) => i.paidAt && i.paidAt > quit)) continue;
 
       const { invoice, created } = await ensureInvoice(sub.organizationId, plan.code);
       if (created) {

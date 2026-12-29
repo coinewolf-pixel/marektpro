@@ -32,6 +32,8 @@ export interface InvoiceDoc {
   purposeTitle: string;
   purposeHint: string;
   validUntil: string;
+  /** Условие отказа от года; у счёта за месяц его нет. */
+  terms: string;
 }
 
 export async function invoiceDoc(invoice: Invoice, locale: Locale): Promise<InvoiceDoc> {
@@ -66,6 +68,7 @@ export async function invoiceDoc(invoice: Invoice, locale: Locale): Promise<Invo
     purposeTitle: t("invoice.purpose"),
     purposeHint: t("invoice.purposeHint"),
     validUntil: open && invoice.validUntil ? `${t("billing.payUntil")} ${formatDate(invoice.validUntil)}.` : "",
+    terms: invoice.months === 12 && invoice.amountAmd > 0 ? t("billing.yearQuit") : "",
   };
 }
 
@@ -98,6 +101,7 @@ th, td { padding: 8px 0; text-align: left; vertical-align: top; font-weight: 400
 .purpose { margin-top: 22px; padding: 14px 18px; border: 2px solid #1f6bff; border-radius: 9px; }
 .purpose b { display: block; font-size: 24px; letter-spacing: .04em; }
 .purpose p { margin: 4px 0 0; color: #374151; }
+.terms { margin: 18px 0 0; font-size: 13px; color: #4b5563; }
 .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
 .buttons > * { padding: 11px 22px; font: inherit; font-weight: 600; color: #fff; background: #1f6bff; border: 1px solid #1f6bff; border-radius: 9px; cursor: pointer; text-decoration: none; }
 .buttons > * + * { color: #1f6bff; background: #fff; }
@@ -113,6 +117,7 @@ ${facts(doc.payer)}
 <tr><td>${e(doc.service)}<br>${e(doc.details)}</td><td class="num">${e(doc.total)}</td></tr>
 <tr class="total"><td>${e(doc.toPay)}</td><td class="num">${e(doc.total)}</td></tr></tbody></table>
 ${doc.open ? `<div class="purpose">${e(doc.purposeTitle)}<b>${e(doc.billNo)}</b><p>${e(doc.purposeHint)} ${e(doc.validUntil)}</p></div>` : ""}
+${doc.terms ? `<p class="terms">${e(doc.terms)}</p>` : ""}
 <div class="buttons"><a href="?no=${e(doc.billNo)}&amp;lang=${doc.locale}&amp;format=pdf" download>${t("invoice.pdf")}</a><button type="button" onclick="print()">${t("invoice.print")}</button></div>
 </body></html>`;
 }

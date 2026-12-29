@@ -1,6 +1,6 @@
 "use client";
 
-import { tillName } from "@marketpro/shared";
+import { formatAmdAmount, tillName } from "@marketpro/shared";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
@@ -209,6 +209,42 @@ export default function AdminStorePage() {
           <div className="card empty">{t("admin.noPayments")}</div>
         )}
       </section>
+
+      {store.year ? (
+        <section className="card">
+          <h3>{t("admin.yearQuit")}</h3>
+          <p className="muted">{t("admin.yearQuitHint")}</p>
+          <dl className="facts">
+            <dt>{t("admin.bill")}</dt>
+            <dd>{store.year.billNo}</dd>
+            <dt>{t("admin.yearFrom")}</dt>
+            <dd>{formatDate(store.year.startsAt)}</dd>
+            <dt>{t("admin.yearPaid")}</dt>
+            <dd>
+              {formatAmdAmount(store.year.paidAmd)} {t("common.amd")}
+            </dd>
+            <dt>{t("admin.yearUsed")}</dt>
+            <dd>
+              {store.year.usedMonths} × {formatAmdAmount(store.year.monthlyAmd)} = {formatAmdAmount(store.year.usedAmd)} {t("common.amd")}
+            </dd>
+            <dt>{t("admin.yearBack")}</dt>
+            <dd>
+              <b>
+                {formatAmdAmount(store.year.refundAmd)} {t("common.amd")}
+              </b>
+            </dd>
+          </dl>
+          <ConfirmButton
+            className="btn btn-ghost"
+            disabled={busy}
+            label={t("admin.yearQuitDo")}
+            sure={t("admin.yearQuitSure")}
+            onConfirm={() => void act({ action: "refundYear", refundAmd: store.year?.refundAmd })}
+          >
+            {t("admin.yearQuitDo")}
+          </ConfirmButton>
+        </section>
+      ) : null}
 
       <section className="card">
         <h3>{t("admin.access")}</h3>

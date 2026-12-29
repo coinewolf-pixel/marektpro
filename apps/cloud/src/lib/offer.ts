@@ -81,6 +81,24 @@ export function quote(plan: PlanPrice, months: number, extraTills: number, offer
   };
 }
 
+export interface YearRefund {
+  /** Начатый месяц считается полным. */
+  usedMonths: number;
+  usedAmd: number;
+  refundAmd: number;
+}
+
+/**
+ * Отказ от года раньше срока. Скидка дана за весь год, поэтому прошедшие месяцы считаются по обычной
+ * месячной цене, а остаток возвращается. Доплачивать магазин не должен никогда.
+ */
+export function yearRefund(year: { paidAmd: number; monthlyAmd: number; startsAt: string }, now = Date.now()): YearRefund {
+  const passed = now - Date.parse(year.startsAt);
+  const usedMonths = passed < 0 ? 0 : Math.min(12, Math.floor(passed / (periodDays(1) * DAY)) + 1);
+  const usedAmd = usedMonths * year.monthlyAmd;
+  return { usedMonths, usedAmd, refundAmd: Math.max(0, year.paidAmd - usedAmd) };
+}
+
 /** Сколько это в день: год делится на 365 дней. */
 export function perDayAmd(amountAmd: number, months: number): number {
   return Math.round(amountAmd / periodDays(months));

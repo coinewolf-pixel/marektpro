@@ -236,7 +236,7 @@ fieldset.field { border: 1px solid var(--line); border-radius: var(--radius-s); 
 .app-user { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card > p + .btn, .card > p + form { margin-top: 14px; }
 .table .actions .btn + .btn { margin-left: 8px; }
-.facts + p { margin-top: 12px; }
+.facts + p, .card > p + .facts { margin-top: 12px; }
 .warn-text { color: var(--warn-text); }
 .back { color: var(--muted); }
 a.stat { color: inherit; }

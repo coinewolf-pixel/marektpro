@@ -27,7 +27,10 @@ export default function AdminOverviewPage() {
   if (!stores) return <p className={error ? "error" : "muted"}>{error || t("common.loading")}</p>;
 
   const thisMonth = month(new Date().toISOString());
-  const received = payments.filter((p) => p.status === "paid" && p.paidAt && month(p.paidAt) === thisMonth).reduce((sum, p) => sum + p.amountAmd, 0);
+  const received = payments.reduce(
+    (sum, p) => sum + (p.status === "paid" && p.paidAt && month(p.paidAt) === thisMonth ? p.amountAmd : 0) - (p.refundedAt && month(p.refundedAt) === thisMonth ? (p.refundAmd ?? 0) : 0),
+    0
+  );
   const pending = payments.filter((p) => p.status === "pending");
   const attention = stores
     .filter((s) => s.status === "active" && daysLeft(s.subscription.endsAt) <= SOON_DAYS)

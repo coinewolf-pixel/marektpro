@@ -37,7 +37,7 @@ import { findBoundTill, findStoreByToken } from "./prisma-store";
 import { shiftSums } from "./shift-sums";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
-import { PAY_MONTHS, periodDays, promoEnd, quote, type YearOffer } from "./offer";
+import { PAY_MONTHS, periodDays, promoEnd, quote, yearRefund, type YearOffer, type YearRefund } from "./offer";
 import { yearOffer } from "./offer-store";
 import { raiseFor } from "./price-change";
 import { hashPassword, verifyPassword } from "./password";
@@ -1405,6 +1405,7 @@ function openInvoice(db: DatabaseShape, organizationId: string, order: Order, me
     idramTransId: null,
     createdAt: nowIso(),
     paidAt: null,
+    monthlyAmd: price.monthlyAmd,
   };
   db.invoices.push(invoice);
   return { invoice, created: true };
@@ -1435,7 +1436,7 @@ export async function ensureInvoice(organizationId: string, planId: PlanId): Pro
   const own = db.invoices.filter((i) => i.organizationId === organizationId);
   const open = own.filter((i) => invoiceCurrent(db, i, offer)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   if (open) return { invoice: open, created: false };
-  const last = own.filter((i) => i.status === "paid" && i.planId === planId).sort((a, b) => (b.paidAt ?? "").localeCompare(a.paidAt ?? ""))[0];
+  const last = own.filter((i) => i.status === "paid" && !i.refundedAt && i.planId === planId).sort((a, b) => (b.paidAt ?? "").localeCompare(a.paidAt ?? ""))[0];
   const extraTills = db.subscriptions.find((s) => s.organizationId === organizationId)?.extraTills ?? 0;
   const order = { planId, months: last?.months === 12 ? 12 : 1, extraTills };
   const billNo = await freeBillNo();
@@ -1458,7 +1459,8 @@ async function freeBillNo(): Promise<string> {
 }
 
 /** Оплачено: тариф и лимиты включаются только теперь, а оставшиеся дни прошлого периода сохраняются. */
-function activateSubscription(db: DatabaseShape, organizationId: string, { planId, months, extraTills }: Order): void {
+function activateSubscription(db: DatabaseShape, organizationId: string, invoice: Invoice): void {
+  const { planId, months, extraTills } = invoice;
   const sub = db.subscriptions.find((s) => s.organizationId === organizationId);
   if (!sub) return;
   if (sub.planId !== planId) {
@@ -1469,7 +1471,8 @@ function activateSubscription(db: DatabaseShape, organizationId: string, { planI
   }
   sub.extraTills = extraTills;
   const end = Date.parse(sub.currentPeriodEnd);
-  sub.currentPeriodEnd = addDays(new Date(Math.max(Date.now(), Number.isFinite(end) ? end : 0)).toISOString(), periodDays(months));
+  invoice.startsAt = new Date(Math.max(Date.now(), Number.isFinite(end) ? end : 0)).toISOString();
+  sub.currentPeriodEnd = addDays(invoice.startsAt, periodDays(months));
   sub.status = "active";
   sub.graceEndsAt = null;
   // остальные открытые счета за тот же срок больше не нужны
@@ -1495,7 +1498,8 @@ export async function recordPayment(input: { storeId: string; planId: string; mo
   return mutateDb({ store: input.storeId }, (db) => {
     const store = db.stores.find((s) => s.id === input.storeId);
     if (!store) throw new DomainError("not_found", 404);
-    if (!db.tariffPlans.some((p) => p.code === input.planId)) throw new DomainError("invalid_plan");
+    const plan = db.tariffPlans.find((p) => p.code === input.planId);
+    if (!plan) throw new DomainError("invalid_plan");
     const sub = db.subscriptions.find((s) => s.organizationId === store.organizationId);
     const extraTills = input.extraTills ?? (sub?.planId === input.planId ? sub.extraTills : 0);
     const stamp = nowIso();
@@ -1514,10 +1518,47 @@ export async function recordPayment(input: { storeId: string; planId: string; mo
       idramTransId: null,
       createdAt: stamp,
       paidAt: stamp,
+      monthlyAmd: plan.priceAmd + plan.extraTillAmd * extraTills,
     };
     db.invoices.push(invoice);
     activateSubscription(db, store.organizationId, invoice);
     return invoice;
+  });
+}
+
+/** Оплаченный год, который ещё идёт, и сколько вернуть, если магазин откажется сегодня. */
+export function yearInUse(
+  db: Pick<DatabaseShape, "invoices" | "tariffPlans">,
+  organizationId: string,
+  now = Date.now()
+): (YearRefund & { invoice: Invoice; paidAmd: number; monthlyAmd: number; startsAt: string }) | null {
+  const invoice = db.invoices
+    .filter((i) => i.organizationId === organizationId && i.status === "paid" && i.months === 12 && i.amountAmd > 0 && !i.refundedAt && i.paidAt)
+    .sort((a, b) => b.paidAt!.localeCompare(a.paidAt!))[0];
+  if (!invoice) return null;
+  const startsAt = invoice.startsAt ?? invoice.paidAt!;
+  if (Date.parse(startsAt) + periodDays(12) * 86_400_000 <= now) return null;
+  const plan = db.tariffPlans.find((p) => p.code === invoice.planId);
+  const monthlyAmd = invoice.monthlyAmd ?? (plan ? plan.priceAmd + plan.extraTillAmd * invoice.extraTills : null);
+  if (!monthlyAmd) return null;
+  return { invoice, paidAmd: invoice.amountAmd, monthlyAmd, startsAt, ...yearRefund({ paidAmd: invoice.amountAmd, monthlyAmd, startsAt }, now) };
+}
+
+/** Магазин отказался от года: срок заканчивается сегодня, а в платеже остаётся, сколько ему вернули. Сами деньги переводит владелец платформы. */
+export async function refundYear(storeId: string, expectedAmd: number, now = Date.now()): Promise<Invoice> {
+  return mutateDb({ store: storeId }, (db) => {
+    const store = db.stores.find((s) => s.id === storeId);
+    const year = store && yearInUse(db, store.organizationId, now);
+    const sub = store && db.subscriptions.find((s) => s.organizationId === store.organizationId);
+    if (!year || !sub) throw new DomainError("not_found", 404);
+    // пока страница была открыта, начался следующий месяц: человек должен увидеть новую сумму
+    if (year.refundAmd !== expectedAmd) throw new DomainError("refund_changed", 409);
+    const start = Date.parse(year.startsAt);
+    const unused = start + periodDays(12) * 86_400_000 - Math.max(now, start);
+    sub.currentPeriodEnd = new Date(Math.max(Math.min(now, start), Date.parse(sub.currentPeriodEnd) - unused)).toISOString();
+    year.invoice.refundAmd = year.refundAmd;
+    year.invoice.refundedAt = new Date(now).toISOString();
+    return year.invoice;
   });
 }
 

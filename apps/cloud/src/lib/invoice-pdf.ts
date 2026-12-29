@@ -111,6 +111,11 @@ export async function invoicePdf(doc: InvoiceDoc): Promise<Uint8Array> {
     text(doc.billNo, inside, { size: 20, font: bold });
     y -= 20;
     text(hint, inside, { size: 10, width: RIGHT - inside - 16 });
+    y -= height - 66 + 12;
+  }
+  if (doc.terms) {
+    y -= 26;
+    text(doc.terms, LEFT, { size: 9, color: GRAY });
   }
 
   y = 40;

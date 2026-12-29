@@ -423,6 +423,12 @@ model BillingPayment {
   idramTransId   String?
   createdAt      DateTime      @default(now())
   paidAt         DateTime?
+  /// Месячная цена с кассами в день счёта: по ней считаются месяцы при отказе от года.
+  monthlyAmd     Int?
+  /// С какого дня идёт оплаченный срок.
+  startsAt       DateTime?
+  refundAmd      Int?
+  refundedAt     DateTime?
 
   @@index([organizationId])
   @@map("Invoice")
