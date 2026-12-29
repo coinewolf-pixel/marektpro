@@ -211,10 +211,19 @@ MarketPro POS: apps/desktop/src/main/bridge-worker.ts → executeFiscalSale() �
 
 ## Резервные копии базы
 
-Служба `backup` (`deploy/backup.sh`) раз в сутки сохраняет базу в том `marketpro_backups` и хранит последние 14 копий; каждая проверяется чтением.
-Возраст копии виден в `/admin/settings`, там же её скачивают. Если новой копии нет двое суток, об этом говорит обзор админки.
+**Наш сервер** запускает сайт командой `nexorum` (репозиторий AYVIA, `nexorum-server`), а не `deploy/docker-compose.yml`. Каждую ночь в 03:45
+и перед каждым обновлением `nexorum marketpro-backup` складывает зашифрованную копию в `/srv/nexorum/backups-marketpro` и хранит 14 дней.
+Папка видна сайту только на чтение (`BACKUP_DIR`), ключа внутри сайта нет. Возраст копии виден в `/admin/settings`, там же её скачивают.
+Если новой копии нет двое суток, об этом говорит обзор админки.
 
-Восстановление на сервере, из папки `deploy` (текущие данные будут заменены):
+```bash
+nexorum marketpro-backup-key                 # ключ: хранить отдельно от копий
+nexorum marketpro-restore /srv/nexorum/backups-marketpro/<файл>.dump.enc
+nexorum marketpro-admin                      # новый пароль для /admin
+```
+
+**Отдельная установка** через `deploy/docker-compose.yml`: служба `backup` (`deploy/backup.sh`) делает то же раз в сутки без шифрования,
+последние 14 копий; каждая проверяется чтением. Восстановление из папки `deploy` (текущие данные будут заменены):
 
 ```bash
 docker compose stop marketpro-cloud

@@ -30,6 +30,13 @@ it("shows the newest finished copy and warns when copies stop", async () => {
   expect(await backupStatus()).toMatchObject({ last: { name: "marketpro-20261229-0400.dump", bytes: 6 }, stale: false });
 });
 
+it("sees the encrypted copies our server makes and skips the unfinished one", async () => {
+  await save("marketpro-2026-12-29_0345.dump.enc", 5, "sealed");
+  await save("marketpro-2026-12-29_0845.dump.enc.part", 0);
+  await save("other.dump.enc", 0);
+  expect(await backupStatus()).toMatchObject({ last: { name: "marketpro-2026-12-29_0345.dump.enc", encrypted: true }, stale: false });
+});
+
 it("gives the file to the platform owner only", async () => {
   await save("marketpro-20261229-0400.dump", 5, "newest");
   expect((await GET(request("?file=1"))).status).toBe(403);
