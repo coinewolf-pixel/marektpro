@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Locale, TillAccess } from "@marketpro/shared";
 import type { SyncStatus } from "../shared/types";
+import { onPhone } from "./Camera";
 import { HelpButton } from "./HelpPanel";
 import { dt, type DesktopI18nKey } from "./i18n";
 import { useDeviceAction } from "./useDeviceAction";
@@ -40,7 +41,8 @@ export function AccessClosed({ locale, access, onStatus }: { locale: Locale; acc
         {access.billNo ? <strong>{access.billNo}</strong> : null}
         <div className="row">
           <button className="primary" disabled={busy} onClick={() => void run(check)}>{dt(locale, busy ? "access.checking" : "access.check")}</button>
-          <button onClick={() => void run(async () => window.marketpro.openCloudPage("billing", (await window.marketpro.getSettings()).cloudUrl))}>{dt(locale, "access.openBill")}</button>
+          {/* в приложении из Google Play ссылки на оплату запрещены: там только номер счёта */}
+          {onPhone() ? null : <button onClick={() => void run(async () => window.marketpro.openCloudPage("billing", (await window.marketpro.getSettings()).cloudUrl))}>{dt(locale, "access.openBill")}</button>}
           <HelpButton locale={locale} />
         </div>
         {still ? <p className="hint" role="status">{dt(locale, "access.still")}</p> : null}

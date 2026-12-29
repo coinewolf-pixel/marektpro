@@ -20,7 +20,7 @@ export const LEGAL = {
   bankNameRu: "ЗАО «Америабанк»",
   bankAccount: "1570096460664600",
   /** Дата последней правки текста документов. */
-  textUpdated: "2026-12-28",
+  textUpdated: "2026-12-29",
   trialDays: 14,
   graceDays: 3,
   plans: {

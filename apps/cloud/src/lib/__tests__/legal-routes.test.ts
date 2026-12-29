@@ -2,10 +2,10 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import next from "next";
-import { offerCopy, personalDataCopy, privacyCopy, refundCopy, termsCopy } from "../legal-copy";
+import { deleteAccountCopy, offerCopy, personalDataCopy, privacyCopy, refundCopy, termsCopy } from "../legal-copy";
 import { LEGAL } from "../legal-config";
 
-const LEGAL_PATHS = ["/legal/privacy", "/legal/personal-data", "/legal/refund", "/legal/terms", "/legal/offer"] as const;
+const LEGAL_PATHS = ["/legal/privacy", "/legal/personal-data", "/legal/refund", "/legal/terms", "/legal/offer", "/legal/delete-account"] as const;
 
 describe("Legal copy completeness", () => {
   it("publishes identical HY and RU coverage with company identity and refund rules", () => {
@@ -18,6 +18,12 @@ describe("Legal copy completeness", () => {
         expect(page.body.join(" ")).toContain(LEGAL.email);
       }
     }
+    for (const locale of ["hy", "ru"] as const) {
+      const { title, body } = deleteAccountCopy(locale);
+      expect(title).toContain("MarketPro");
+      expect(body.join(" ")).toContain("support@marketpro.am");
+    }
+    expect(deleteAccountCopy("hy").body).toHaveLength(deleteAccountCopy("ru").body.length);
     expect(privacyCopy("hy").title).toBe("Գաղտնիության քաղաքականություն");
     expect(personalDataCopy("hy").title).toBe("Անձնական տվյալների մշակման քաղաքականություն");
     expect(refundCopy("hy").title).toBe("Չեղարկման և վերադարձի քաղաքականություն");
