@@ -105,6 +105,7 @@ interface ProductRow {
   cost_price_amd: number | null;
   stock_qty: number;
   weight_plu: string | null;
+  brand: string;
   is_active: number;
   is_quick_tile: number;
   min_stock_qty: number;
@@ -389,6 +390,8 @@ export class MarketProDb {
     /** Не указан: остаётся прежним. */
     minStockQty?: number;
     weightPlu?: string | null;
+    /** Не указана: остаётся прежней. */
+    brand?: string;
     barcodes: string[];
     isQuickTile?: boolean;
     isActive?: boolean;
@@ -406,12 +409,12 @@ export class MarketProDb {
     const tx = this.sqlite.transaction(() => {
       this.sqlite
         .prepare(
-          `INSERT INTO products (id, sku, name_hy, name_ru, adg_code, dep, unit, sale_price_amd, cost_price_amd, stock_qty, min_stock_qty, weight_plu, is_active, is_quick_tile, updated_at)
-           VALUES (@id, @sku, @name_hy, @name_ru, @adg_code, @dep, @unit, @sale_price_amd, @cost_price_amd, @stock_qty, @min_stock_qty, @weight_plu, @is_active, @is_quick_tile, @updated_at)
+          `INSERT INTO products (id, sku, name_hy, name_ru, adg_code, dep, unit, sale_price_amd, cost_price_amd, stock_qty, min_stock_qty, weight_plu, brand, is_active, is_quick_tile, updated_at)
+           VALUES (@id, @sku, @name_hy, @name_ru, @adg_code, @dep, @unit, @sale_price_amd, @cost_price_amd, @stock_qty, @min_stock_qty, @weight_plu, @brand, @is_active, @is_quick_tile, @updated_at)
            ON CONFLICT(id) DO UPDATE SET
              sku=excluded.sku, name_hy=excluded.name_hy, name_ru=excluded.name_ru, adg_code=excluded.adg_code,
              dep=excluded.dep, unit=excluded.unit, sale_price_amd=excluded.sale_price_amd, cost_price_amd=excluded.cost_price_amd,
-             min_stock_qty=excluded.min_stock_qty, weight_plu=excluded.weight_plu, is_active=excluded.is_active,
+             min_stock_qty=excluded.min_stock_qty, weight_plu=excluded.weight_plu, brand=excluded.brand, is_active=excluded.is_active,
              is_quick_tile=excluded.is_quick_tile, updated_at=excluded.updated_at`
         )
         .run({
@@ -427,6 +430,7 @@ export class MarketProDb {
           stock_qty: input.stockQty ?? 0,
           min_stock_qty: Math.max(0, roundQty(Number(input.minStockQty ?? known?.minStockQty ?? 0) || 0)),
           weight_plu: input.weightPlu ?? null,
+          brand: (input.brand ?? known?.brand ?? "").trim().slice(0, 80),
           is_active: input.isActive === false ? 0 : 1,
           is_quick_tile: isQuickTile ? 1 : 0,
           updated_at: updatedAt,
@@ -581,6 +585,7 @@ export class MarketProDb {
           stockQty: remote.stockQty ?? 0,
           minStockQty: remote.minStockQty ?? existing?.minStockQty ?? 0,
           weightPlu: remote.weightPlu ?? existing?.weightPlu ?? null,
+          brand: remote.brand ?? existing?.brand ?? "",
           barcodes: remote.barcodes ?? existing?.barcodes ?? [],
           isQuickTile: remote.isQuickTile ?? existing?.isQuickTile ?? false,
           isActive: remote.isActive ?? true,
@@ -602,8 +607,8 @@ export class MarketProDb {
     const tx = this.sqlite.transaction(() => {
       this.sqlite.prepare("DELETE FROM master_catalog").run();
       const insert = this.sqlite.prepare(
-        `INSERT INTO master_catalog (id, barcode, name_hy, name_ru, unit, atg_code, category_hy, category_ru, industry, default_quick_tile, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO master_catalog (id, barcode, name_hy, name_ru, unit, atg_code, category_hy, category_ru, industry, default_quick_tile, brand, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const item of items) {
         insert.run(
@@ -617,6 +622,7 @@ export class MarketProDb {
           item.categoryRu ?? "",
           item.industry || "grocery",
           item.defaultQuickTile ? 1 : 0,
+          item.brand ?? "",
           new Date().toISOString()
         );
       }
@@ -644,6 +650,7 @@ export class MarketProDb {
       category_ru: string;
       industry: string;
       default_quick_tile: number;
+      brand: string;
     }>;
     return rows
       .filter((row) => searchAll || settings.allIndustries || settings.industries.includes(row.industry || "grocery"))
@@ -659,6 +666,7 @@ export class MarketProDb {
         categoryRu: row.category_ru,
         industry: row.industry || "grocery",
         defaultQuickTile: row.default_quick_tile === 1,
+        brand: row.brand,
       }));
   }
 
@@ -1396,6 +1404,7 @@ export class MarketProDb {
       costPriceAmd: row.cost_price_amd,
       stockQty: row.stock_qty,
       weightPlu: row.weight_plu,
+      brand: row.brand,
       isActive: row.is_active === 1,
       isQuickTile: row.is_quick_tile === 1,
       minStockQty: row.min_stock_qty,
@@ -1434,6 +1443,15 @@ export class MarketProDb {
     const catalogColumns = this.sqlite.prepare("PRAGMA table_info(master_catalog)").all() as Array<{ name: string }>;
     if (catalogColumns.length > 0 && !catalogColumns.some((c) => c.name === "industry")) {
       this.sqlite.exec("ALTER TABLE master_catalog ADD COLUMN industry TEXT NOT NULL DEFAULT 'grocery'");
+    }
+    if (!productColumns.some((c) => c.name === "brand")) {
+      this.sqlite.exec("ALTER TABLE products ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
+      // фирмы, записанные в кабинете до обновления кассы, приедут при следующей сверке
+      this.setMeta("catalogCursor", "");
+    }
+    if (catalogColumns.length > 0 && !catalogColumns.some((c) => c.name === "brand")) {
+      this.sqlite.exec("ALTER TABLE master_catalog ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
+      this.setMeta("masterCatalogVersion", "");
     }
   }
 

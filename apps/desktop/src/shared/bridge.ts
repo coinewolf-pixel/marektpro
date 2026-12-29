@@ -63,6 +63,7 @@ export interface MarketProBridge {
   receiveStock(input: StockReceiveInput): Promise<ProductRecord[]>;
   searchClassifiers(query: string): Promise<ClassifierHit[]>;
   suggestClassifiers(nameHy: string, nameRu: string): Promise<ClassifierHit[]>;
+  lookupBarcode(barcode: string): Promise<import("./types.js").BarcodeAnswer>;
   searchMasterCatalog(query: string, searchAll?: boolean): Promise<import("./types.js").MasterCatalogHit[]>;
   listQueues(): Promise<HeldQueueRecord[]>;
   saveQueue(slot: number, items: CartLine[]): Promise<HeldQueueRecord>;

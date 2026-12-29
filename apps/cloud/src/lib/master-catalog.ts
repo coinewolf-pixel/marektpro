@@ -22,6 +22,7 @@ import { DomainError } from "./domain-error";
 import { newId, nowIso } from "./ids";
 import { getPrismaClient } from "./prisma-client";
 import { catalogStamp } from "./prisma-store";
+import { lookupOpenCatalog, type OpenProduct } from "./open-catalog";
 import { mutateDb, readDb } from "./persistence";
 import type { StoreIndustryProfile } from "@marketpro/shared";
 import type { DatabaseShape, MasterCatalogItem, Product, PublicMasterCatalogItem, Store } from "./types";
@@ -67,6 +68,7 @@ function fillCatalogItem(
     categoryRu,
     industry: resolveIndustry({ industry: input.industry, category: input.category, categoryHy }),
     defaultQuickTile: Boolean(input.defaultQuickTile),
+    brand: (input.brand ?? "").trim(),
   };
 }
 
@@ -83,7 +85,36 @@ export function toPublicCatalogItem(item: MasterCatalogItem): PublicMasterCatalo
     categoryRu: item.categoryRu,
     industry: item.industry || "grocery",
     defaultQuickTile: Boolean(item.defaultQuickTile),
+    brand: item.brand ?? "",
+    source: "shops",
   };
+}
+
+/** Товар из открытой базы в том же виде, что и из общей: экрану всё равно, откуда он пришёл. */
+export function openToPublicItem(item: OpenProduct): PublicMasterCatalogItem {
+  return {
+    id: `open:${item.barcode}`,
+    barcode: item.barcode,
+    nameHy: item.name,
+    nameRu: item.name,
+    unit: "հատ",
+    atgCode: item.atgCode,
+    category: item.category,
+    categoryHy: item.category,
+    categoryRu: item.category,
+    industry: inferIndustryFromCategory(item.category),
+    defaultQuickTile: false,
+    brand: item.brand,
+    source: item.source,
+  };
+}
+
+/** Что известно о штрихкоде: сначала то, что проверили магазины, потом открытая база. */
+export async function lookupBarcode(barcode: string): Promise<PublicMasterCatalogItem | null> {
+  const known = await lookupMasterCatalog(barcode);
+  if (known) return toPublicCatalogItem(known);
+  const open = lookupOpenCatalog(barcode);
+  return open ? openToPublicItem(open) : null;
 }
 
 export function catalogResponseHasPrivateFields(payload: unknown): boolean {
@@ -279,7 +310,7 @@ export async function importMasterCatalogFile(filename: string, buffer: Buffer, 
 function contributeIntoDb(
   db: DatabaseShape,
   store: Store | undefined,
-  product: Pick<Product, "nameHy" | "nameRu" | "adgCode" | "unit" | "barcodes"> & { industry?: string; category?: string }
+  product: Pick<Product, "nameHy" | "nameRu" | "adgCode" | "unit" | "barcodes"> & { brand?: string; industry?: string; category?: string }
 ): number {
   if (!isOfficialAtgGoodsCode(product.adgCode)) return 0;
   let added = 0;
@@ -291,6 +322,9 @@ function contributeIntoDb(
     const barcode = String(raw ?? "").trim();
     if (!isCrowdCatalogBarcode(barcode)) continue;
     if (db.masterCatalog.some((item) => item.barcode === barcode)) continue;
+    // дословное название из Open Food Facts в общую базу не переписываем: у той базы своя лицензия, и товар в ней уже есть
+    const open = lookupOpenCatalog(barcode);
+    if (open?.source === "open_food_facts" && open.name === product.nameHy.trim()) continue;
     db.masterCatalog.push({
       id: newId(),
       barcode,
@@ -303,6 +337,7 @@ function contributeIntoDb(
       categoryRu: product.category?.trim() || industry,
       industry,
       defaultQuickTile: false,
+      brand: product.brand?.trim() ?? "",
       updatedAt: stamp,
     });
     added += 1;
@@ -313,7 +348,7 @@ function contributeIntoDb(
 export function contributeAnonymousCatalogInDb(
   db: DatabaseShape,
   storeId: string,
-  product: Pick<Product, "nameHy" | "nameRu" | "adgCode" | "unit" | "barcodes"> & { industry?: string; category?: string }
+  product: Pick<Product, "nameHy" | "nameRu" | "adgCode" | "unit" | "barcodes"> & { brand?: string; industry?: string; category?: string }
 ): number {
   return contributeIntoDb(db, db.stores.find((s) => s.id === storeId), product);
 }

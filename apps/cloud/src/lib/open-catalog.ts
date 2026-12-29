@@ -1,0 +1,198 @@
+import { createHash } from "node:crypto";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, statfsSync } from "node:fs";
+import path from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { createGunzip } from "node:zlib";
+import { dataPath } from "./data-path";
+import { isOfficialAtgGoodsCode } from "./classifiers";
+
+/**
+ * Открытая база штрихкодов: миллионы товаров с названием, фирмой и разделом (откуда она берётся, написано в tools/barcodes/README.md).
+ * Это отдельный файл рядом с сайтом, а не таблица Postgres: ночная копия базы магазинов из-за неё не растёт,
+ * а потерянный файл сайт скачивает заново сам.
+ */
+
+const RELEASE = "https://github.com/coinewolf-pixel/marektpro/releases/download/barcodes";
+const HOUR = 3_600_000;
+/** Столько места на диске остаётся базе магазинов: подсказки не стоят остановившейся кассы. */
+const KEEP_FREE_BYTES = 2_000_000_000;
+
+export type OpenCatalogSource = "uhtt" | "catalog_app" | "open_food_facts";
+const SOURCES: Record<number, OpenCatalogSource> = { 1: "uhtt", 2: "catalog_app", 3: "open_food_facts" };
+
+export interface OpenProduct {
+  barcode: string;
+  name: string;
+  brand: string;
+  category: string;
+  /** Код ԱՏԳ ԱԱ, если у всех товаров раздела он один. Иначе пусто: человек выберет по названию. */
+  atgCode: string;
+  source: OpenCatalogSource;
+}
+
+interface Manifest {
+  file: string;
+  sha256: string;
+  bytes: number;
+  products: number;
+  builtAt: string;
+}
+
+export interface OpenCatalogStatus {
+  ready: boolean;
+  products: number;
+  armenian: number;
+  builtAt: string | null;
+  bytes: number;
+  loading: boolean;
+  error: string | null;
+}
+
+interface State {
+  db: DatabaseSync | null;
+  find: StatementSync | null;
+  openedFor: string;
+  loading: Promise<boolean> | null;
+  error: string | null;
+  scheduled: boolean;
+}
+
+const scope = globalThis as { __mpOpenCatalog?: State };
+const state: State = (scope.__mpOpenCatalog ??= { db: null, find: null, openedFor: "", loading: null, error: null, scheduled: false });
+
+const folder = () => process.env.STORAGE_DIR || path.join(process.cwd(), ".storage");
+const dbFile = () => process.env.OPEN_CATALOG_FILE || path.join(folder(), "barcodes.db");
+
+function sqlite(): typeof import("node:sqlite") {
+  // сборщик сайта не знает этот встроенный модуль Node и не должен его искать
+  return process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+}
+
+function connection(): State | null {
+  const file = dbFile();
+  if (state.db && state.openedFor === file) return state;
+  if (!existsSync(file)) return null;
+  try {
+    const db = new (sqlite().DatabaseSync)(file, { readOnly: true });
+    state.find = db.prepare(
+      `SELECT p.name AS name, b.name AS brand, c.name AS category, p.source AS source
+       FROM product p LEFT JOIN brand b ON b.id = p.brand LEFT JOIN category c ON c.id = p.category WHERE p.gtin = ?`
+    );
+    state.db = db;
+    state.openedFor = file;
+    return state;
+  } catch (error) {
+    state.error = (error as Error).message;
+    return null;
+  }
+}
+
+function disconnect(): void {
+  state.db?.close();
+  state.db = null;
+  state.find = null;
+  state.openedFor = "";
+}
+
+let categoryCodes: Record<string, string> | null = null;
+
+export function atgForCategory(category: string): string {
+  categoryCodes ??= (JSON.parse(readFileSync(dataPath("classifiers", "category_atg.json"), "utf8")) as { items: Record<string, string> }).items;
+  const code = categoryCodes[category] ?? "";
+  return code && isOfficialAtgGoodsCode(code) ? code : "";
+}
+
+/** Один и тот же товар сканер отдаёт с ведущими нулями и без них, поэтому ищем по числу. */
+function gtin(barcode: string): number | null {
+  const digits = barcode.trim();
+  return /^\d{8}$|^\d{12,14}$/.test(digits) ? Number(digits) : null;
+}
+
+export function lookupOpenCatalog(barcode: string): OpenProduct | null {
+  const code = gtin(barcode);
+  if (code === null) return null;
+  const find = connection()?.find;
+  if (!find) return null;
+  const row = find.get(code) as { name: string; brand: string | null; category: string | null; source: number } | undefined;
+  if (!row) return null;
+  const category = row.category ?? "";
+  return { barcode: barcode.trim(), name: row.name, brand: row.brand ?? "", category, atgCode: atgForCategory(category), source: SOURCES[row.source] ?? "uhtt" };
+}
+
+export function openCatalogStatus(): OpenCatalogStatus {
+  const live = connection();
+  const meta = new Map<string, string>();
+  if (live?.db) for (const row of live.db.prepare("SELECT key, value FROM meta").all() as Array<{ key: string; value: string }>) meta.set(row.key, row.value);
+  return {
+    ready: Boolean(live),
+    products: Number(meta.get("products") ?? 0),
+    armenian: Number(meta.get("armenian") ?? 0),
+    builtAt: meta.get("builtAt") ?? null,
+    bytes: live ? statSync(dbFile()).size : 0,
+    loading: state.loading !== null,
+    error: state.error,
+  };
+}
+
+async function download(base: string): Promise<boolean> {
+  const answer = await fetch(`${base}/barcodes.json`, { signal: AbortSignal.timeout(30_000) });
+  // сборки ещё не было: это не поломка
+  if (answer.status === 404) return false;
+  if (!answer.ok) throw new Error(`barcodes.json HTTP ${answer.status}`);
+  const manifest = (await answer.json()) as Manifest;
+  const have = connection() ? openCatalogStatus().builtAt : null;
+  if (have && have >= manifest.builtAt) return false;
+
+  const target = dbFile();
+  const draft = `${target}.part`;
+  mkdirSync(path.dirname(target), { recursive: true });
+  rmSync(draft, { force: true });
+  const disk = statfsSync(path.dirname(target));
+  if (disk.bavail * disk.bsize < manifest.bytes + KEEP_FREE_BYTES) throw new Error("not enough disk space");
+  try {
+    const res = await fetch(`${base}/${path.basename(manifest.file)}`, { signal: AbortSignal.timeout(HOUR) });
+    if (!res.ok || !res.body) throw new Error(`barcodes HTTP ${res.status}`);
+    const hash = createHash("sha256");
+    const measure = new Transform({
+      transform(chunk: Buffer, _encoding, done) {
+        hash.update(chunk);
+        done(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), createGunzip(), measure, createWriteStream(draft));
+    if (hash.digest("hex") !== manifest.sha256) throw new Error("barcodes checksum mismatch");
+    // старая база работает до этой строки, а новая открывается первым же запросом
+    disconnect();
+    renameSync(draft, target);
+    return true;
+  } finally {
+    rmSync(draft, { force: true });
+  }
+}
+
+/** Скачивает новую базу, если она вышла. Второй вызов во время загрузки ждёт первый. */
+export function refreshOpenCatalog(base = process.env.OPEN_CATALOG_URL || RELEASE): Promise<boolean> {
+  state.loading ??= download(base)
+    .then((changed) => {
+      state.error = null;
+      return changed;
+    })
+    .catch((error: Error) => {
+      state.error = error.message;
+      throw error;
+    })
+    .finally(() => {
+      state.loading = null;
+    });
+  return state.loading;
+}
+
+export function startOpenCatalogSchedule(): void {
+  if (state.scheduled) return;
+  state.scheduled = true;
+  const tick = () => void refreshOpenCatalog().catch((error: Error) => console.error("open barcode base not updated:", error.message));
+  setTimeout(tick, 20_000).unref();
+  setInterval(tick, 6 * HOUR).unref();
+}

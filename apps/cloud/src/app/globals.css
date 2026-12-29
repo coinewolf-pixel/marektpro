@@ -345,6 +345,9 @@ a.stat:hover { border-color: var(--blue); }
 .drawer footer .error { margin-right: auto; }
 .drawer-body { flex: 1; overflow-y: auto; padding: 20px 22px; }
 .drawer-body .grid-2 { gap: 0 16px; }
+.drawer-body .grid-2 > .wide, .barcode-answer { grid-column: 1 / -1; }
+.barcode-answer { margin: 0 0 16px; padding: 11px 14px; border-radius: var(--radius-s); background: var(--surface-2); font-size: 14px; }
+.barcode-answer.ok { display: flex; flex-direction: column; gap: 2px; background: var(--ok-bg); color: var(--ok-text); }
 .hits { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 .hits button { display: flex; flex-direction: column; gap: 2px; padding: 10px 13px; text-align: left; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--surface-2); }
 .hits button:hover { border-color: var(--blue); }

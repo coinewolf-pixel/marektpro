@@ -7,5 +7,7 @@ export async function register() {
     await warmAccess().catch(() => undefined);
     const { startBillingSchedule } = await import("./lib/billing-auto");
     startBillingSchedule();
+    const { startOpenCatalogSchedule } = await import("./lib/open-catalog");
+    startOpenCatalogSchedule();
   }
 }

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS products (
   stock_qty REAL NOT NULL DEFAULT 0,
   min_stock_qty REAL NOT NULL DEFAULT 0, -- ниже этого остатка товар считается заканчивающимся
   weight_plu TEXT,                  -- 5-digit PLU for EAN-13 prefix 20-29 scales
+  brand TEXT NOT NULL DEFAULT '',   -- фирма или марка
   is_active INTEGER NOT NULL DEFAULT 1,
   is_quick_tile INTEGER NOT NULL DEFAULT 0, -- POS bottom quick-access tile
   updated_at TEXT NOT NULL
@@ -132,6 +133,7 @@ CREATE TABLE IF NOT EXISTS master_catalog (
   category_ru TEXT NOT NULL DEFAULT '',
   industry TEXT NOT NULL DEFAULT 'grocery',
   default_quick_tile INTEGER NOT NULL DEFAULT 0,
+  brand TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_master_catalog_barcode ON master_catalog(barcode);

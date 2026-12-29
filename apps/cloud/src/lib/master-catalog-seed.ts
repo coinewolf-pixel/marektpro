@@ -31,6 +31,7 @@ function item(
     categoryRu,
     industry,
     defaultQuickTile,
+    brand: "",
   };
 }
 

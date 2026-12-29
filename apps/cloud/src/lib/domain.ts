@@ -328,6 +328,11 @@ function claimBarcodes(db: DatabaseShape, storeId: string, ownerId: string | nul
   return codes;
 }
 
+/** Фирма: одна строка разумной длины, что бы ни прислали. */
+function cleanBrand(value: unknown): string {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+}
+
 type ProductInput = Partial<Product> & {
   sku: string;
   nameHy: string;
@@ -373,6 +378,7 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
       if (input.costPriceAmd !== undefined) existing.costPriceAmd = input.costPriceAmd;
       existing.minStockQty = input.minStockQty ?? existing.minStockQty;
       existing.weightPlu = input.weightPlu ?? existing.weightPlu;
+      if (input.brand !== undefined) existing.brand = cleanBrand(input.brand);
       if (barcodes) existing.barcodes = barcodes;
       if (input.isQuickTile !== undefined) existing.isQuickTile = Boolean(input.isQuickTile);
       existing.updatedAt = nowIso();
@@ -399,6 +405,7 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
       stockQty: input.stockQty ?? 0,
       minStockQty: input.minStockQty ?? 0,
       weightPlu: input.weightPlu ?? null,
+      brand: cleanBrand(input.brand),
       isActive: true,
       isQuickTile: input.isQuickTile ?? suggestQuickTile(barcodes ?? []),
       barcodes: barcodes ?? [],
@@ -415,6 +422,7 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
     nameRu: product.nameRu,
     adgCode: product.adgCode,
     unit: product.unit,
+    brand: product.brand,
     barcodes: product.barcodes,
     industry: input.industry,
     category: input.category,
@@ -1985,6 +1993,7 @@ function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: 
     existing.salePriceAmd = Number(payload.salePriceAmd ?? existing.salePriceAmd);
     if (payload.costPriceAmd !== undefined) existing.costPriceAmd = payload.costPriceAmd == null ? null : Number(payload.costPriceAmd);
     if (payload.weightPlu !== undefined) existing.weightPlu = payload.weightPlu == null ? null : String(payload.weightPlu);
+    if (payload.brand !== undefined) existing.brand = cleanBrand(payload.brand);
     existing.barcodes = barcodes.length ? barcodes : existing.barcodes;
     existing.isQuickTile = payload.isQuickTile === undefined ? existing.isQuickTile : Boolean(payload.isQuickTile);
     existing.isActive = payload.isActive === undefined ? true : Boolean(payload.isActive);
@@ -2009,6 +2018,7 @@ function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: 
     stockQty: Number(payload.stockQty ?? 0),
     minStockQty: Number(payload.minStockQty ?? 0),
     weightPlu: payload.weightPlu == null ? null : String(payload.weightPlu),
+    brand: cleanBrand(payload.brand),
     isActive: true,
     isQuickTile: payload.isQuickTile === undefined ? suggestQuickTile(barcodes) : Boolean(payload.isQuickTile),
     barcodes,
@@ -2073,6 +2083,7 @@ export async function pullCatalog(
       categoryRu: item.categoryRu,
       industry: item.industry,
       defaultQuickTile: item.defaultQuickTile,
+      brand: item.brand,
     })),
     /** Новые поставщики с прошлой сверки: касса подсказывает их при приёмке. */
     suppliers: [...new Set(db.deliveries.map((d) => d.supplier).filter(Boolean))],
@@ -2140,6 +2151,7 @@ export async function importProducts(
           adgCode: row.adgCode,
           salePriceAmd: row.price,
           ...(row.unit || !known ? { unit: row.unit ?? "հատ" } : {}),
+          ...(row.brand ? { brand: row.brand } : {}),
           ...(row.barcode ? { barcodes: [...new Set([...(known?.barcodes ?? []), row.barcode])] } : {}),
           stockQty: row.qty ?? 0,
           ...(row.costPrice != null ? { costPriceAmd: row.costPrice } : {}),

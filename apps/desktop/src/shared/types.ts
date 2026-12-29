@@ -29,6 +29,8 @@ export interface ProductRecord {
   stockQty: number;
   minStockQty: number;
   weightPlu: string | null;
+  /** Фирма или марка. */
+  brand: string;
   isActive: boolean;
   isQuickTile: boolean;
   barcodes: string[];
@@ -64,6 +66,15 @@ export interface MasterCatalogHit {
   categoryRu: string;
   industry: string;
   defaultQuickTile: boolean;
+  brand?: string;
+  /** Откуда данные: из базы магазинов или из открытой базы штрихкодов (приходит только с сайта). */
+  source?: string;
+}
+
+/** Ответ на штрихкод. `asked: false`: на кассе кода нет, а сайт спросить не удалось. */
+export interface BarcodeAnswer {
+  hit: MasterCatalogHit | null;
+  asked: boolean;
 }
 
 export interface UserRecord {

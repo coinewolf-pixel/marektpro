@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { generateInternalBarcode, suggestQuickTile } from "@marketpro/shared";
 import { AtgField } from "@/components/AtgField";
 import { useLocale } from "@/components/LocaleProvider";
-import { CameraButton, CameraScan } from "@/components/CameraScan";
+import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon } from "@/components/Icon";
 
 export interface CabinetProduct {
@@ -21,17 +21,28 @@ export interface CabinetProduct {
   minStockQty: number;
   barcodes: string[];
   weightPlu?: string | null;
+  brand?: string;
   isQuickTile?: boolean;
 }
 
-interface CatalogHit {
+export interface CatalogHit {
   barcode: string;
   nameHy: string;
   nameRu: string;
   unit: string;
   atgCode: string;
   defaultQuickTile?: boolean;
+  brand?: string;
+  categoryRu?: string;
+  source?: string;
 }
+
+/** Что сайт знает о штрихкоде: база магазинов, затем открытая база. null: такого кода нет, undefined: спросить не удалось. */
+export const findBarcode = (code: string): Promise<CatalogHit | null | undefined> =>
+  fetch(`/api/catalog/lookup?barcode=${encodeURIComponent(code)}`)
+    .then((r) => (r.ok ? (r.json() as Promise<{ item?: CatalogHit | null }>) : undefined))
+    .then((data) => data && (data.item ?? null))
+    .catch(() => undefined);
 
 export const EMPTY_PRODUCT = {
   id: "",
@@ -46,6 +57,7 @@ export const EMPTY_PRODUCT = {
   minStockQty: 0,
   barcodes: "",
   weightPlu: "",
+  brand: "",
   isQuickTile: false,
 };
 
@@ -65,11 +77,28 @@ export function productToForm(product: CabinetProduct): ProductForm {
     minStockQty: product.minStockQty,
     barcodes: product.barcodes.join(", "),
     weightPlu: product.weightPlu ?? "",
+    brand: product.brand ?? "",
     isQuickTile: Boolean(product.isQuickTile),
   };
 }
 
 const splitCodes = (value: string) => value.split(/[,\s]+/).filter(Boolean);
+
+/** Ответ на введённый штрихкод: нашли товар или его придётся вписать. */
+function BarcodeAnswer({ hit, busy }: { hit: CatalogHit | null | undefined; busy: boolean }) {
+  const { t } = useLocale();
+  if (busy) return <p className="barcode-answer muted" role="status">{t("products.barcodeSearching")}</p>;
+  if (!hit) return <p className="barcode-answer" role="status">{t(hit === null ? "products.barcodeNew" : "products.barcodeOffline")}</p>;
+  return (
+    <div className="barcode-answer ok" role="status">
+      <b>{t("products.barcodeFound")}</b>
+      <span>
+        {hit.atgCode ? t("products.barcodeCheck") : t("products.barcodeCheckAtg")}
+        {hit.source === "open_food_facts" ? ` ${t("products.sourceOff")}` : ""}
+      </span>
+    </div>
+  );
+}
 
 /** Карточка товара: новая (со штрихкодом из приёмки или пустая) либо правка существующей. */
 export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
@@ -86,6 +115,10 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
   const [catalogHits, setCatalogHits] = useState<CatalogHit[]>([]);
   const [searchAllVerticals, setSearchAllVerticals] = useState(false);
   const catalogSearchSeq = useRef(0);
+  /** Чем закончился поиск последнего штрихкода. */
+  const [found, setFound] = useState<{ hit: CatalogHit | null | undefined; busy: boolean } | null>(null);
+  /** Название, которое подставили мы: набранное человеком новый скан не затирает. */
+  const filledName = useRef("");
 
   async function searchCatalog(value: string) {
     const seq = ++catalogSearchSeq.current;
@@ -93,11 +126,8 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
       setCatalogHits([]);
       return;
     }
-    const barcodeLike = /^\d{8,14}$/.test(value.trim());
     const all = searchAllVerticals ? "&all=1" : "";
-    const url = barcodeLike
-      ? `/api/catalog/lookup?barcode=${encodeURIComponent(value.trim())}`
-      : `/api/catalog/search?q=${encodeURIComponent(value.trim())}${all}`;
+    const url = `/api/catalog/search?q=${encodeURIComponent(value.trim())}${all}`;
     const data = (await fetch(url).then((r) => r.json())) as { items?: CatalogHit[]; item?: CatalogHit | null };
     if (seq !== catalogSearchSeq.current) return;
     setCatalogHits(data.items ?? (data.item ? [data.item] : []));
@@ -106,7 +136,26 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
   function setBarcodes(value: string) {
     const barcodes = splitCodes(value);
     setForm({ ...form, barcodes: value, isQuickTile: form.id ? form.isQuickTile : suggestQuickTile(barcodes) });
-    void searchCatalog(barcodes[0] ?? value);
+    if (!form.id) void fillByBarcode(barcodes[0] ?? "");
+  }
+
+  /** Новый товар: по штрихкоду название, фирма и ԱՏԳ подставляются сами. */
+  async function fillByBarcode(code: string) {
+    const seq = ++catalogSearchSeq.current;
+    if (!/^\d{8}$|^\d{12,14}$/.test(code)) {
+      setFound(null);
+      return;
+    }
+    setFound({ hit: null, busy: true });
+    // код набирают по цифре: спрашиваем, когда закончили
+    await new Promise((done) => setTimeout(done, 200));
+    if (seq !== catalogSearchSeq.current) return;
+    const hit = await findBarcode(code);
+    if (seq !== catalogSearchSeq.current) return;
+    setFound({ hit, busy: false });
+    if (hit) return applyCatalog(hit, true);
+    // данные прошлого кода к новому не относятся
+    setForm((prev) => (filledName.current && prev.nameHy === filledName.current ? { ...prev, nameHy: "", nameRu: "", brand: "", adgCode: "" } : prev));
   }
 
   /** У товара может быть несколько кодов: следующий скан добавляется к прежним. */
@@ -115,8 +164,11 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
     setBarcodes([...new Set([...splitCodes(form.barcodes), code])].join(", "));
   }
 
-  function applyCatalog(item: CatalogHit) {
+  function applyCatalog(item: CatalogHit, automatic = false) {
     setForm((prev) => {
+      // человек уже вписал своё название: сами его не меняем
+      if (automatic && prev.nameHy.trim() && prev.nameHy !== filledName.current) return prev;
+      filledName.current = item.nameHy;
       const barcodes = prev.barcodes || item.barcode;
       return {
         ...prev,
@@ -124,6 +176,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
         nameRu: item.nameRu,
         unit: item.unit || prev.unit,
         adgCode: item.atgCode,
+        brand: item.brand || "",
         sku: prev.sku || item.barcode || item.nameHy,
         barcodes,
         isQuickTile: item.defaultQuickTile ?? suggestQuickTile(splitCodes(barcodes)),
@@ -134,14 +187,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
 
   // новый товар по отсканированному коду: если он есть в общем каталоге, название и ԱՏԳ подставятся сами
   useEffect(() => {
-    const code = initial.id ? "" : (splitCodes(initial.barcodes)[0] ?? "");
-    if (!code) return;
-    void fetch(`/api/catalog/lookup?barcode=${encodeURIComponent(code)}`)
-      .then((r) => r.json())
-      .then((data: { item?: CatalogHit | null }) => {
-        if (data.item?.barcode === code) applyCatalog(data.item);
-      })
-      .catch(() => undefined);
+    if (!initial.id) void fillByBarcode(splitCodes(initial.barcodes)[0] ?? "");
   }, [initial]);
 
   async function onSave(event: FormEvent) {
@@ -192,6 +238,80 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
         </header>
         <div className="drawer-body">
           <div className="grid-2">
+            {camera ? (
+              <div className="wide">
+                <CameraScan onScan={addBarcode} onClose={() => setCamera(false)} />
+              </div>
+            ) : null}
+            <label className="field wide">
+              {t("products.barcodes")}
+              <span className="with-camera">
+                <input value={form.barcodes} inputMode="numeric" autoFocus={!initial.id && !initial.barcodes && !isTouch()} placeholder={t("products.barcodePlaceholder")} onChange={(e: { target: HTMLInputElement }) => setBarcodes(e.target.value)} />
+                <CameraButton active={camera} onClick={() => setCamera(!camera)} />
+              </span>
+              {!form.barcodes.trim() && !form.weightPlu.trim() ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  title={t("products.internalBarcodeHint")}
+                  onClick={() => setForm({ ...form, barcodes: generateInternalBarcode() })}
+                >
+                  {t("products.internalBarcode")}
+                </button>
+              ) : null}
+            </label>
+            {found ? <BarcodeAnswer {...found} /> : null}
+            <label className="field">
+              {t("products.nameHy")}
+              <input
+                value={form.nameHy}
+                onChange={(e: { target: HTMLInputElement }) => {
+                  const value = e.target.value;
+                  setForm({ ...form, nameHy: value });
+                  void searchCatalog(value);
+                }}
+                required
+              />
+            </label>
+            <label className="field">
+              {t("products.nameRu")}
+              <input
+                value={form.nameRu}
+                onChange={(e: { target: HTMLInputElement }) => {
+                  const value = e.target.value;
+                  setForm({ ...form, nameRu: value });
+                  void searchCatalog(value);
+                }}
+                required
+              />
+            </label>
+            <label className="field">
+              {t("products.brand")}
+              <input value={form.brand} maxLength={80} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, brand: e.target.value })} />
+            </label>
+            <AtgField value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
+            <label className="field">
+              {t("products.price")}
+              <input
+                type="number"
+                value={form.salePriceAmd || ""}
+                min={form.id ? 0 : 1}
+                required
+                onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, salePriceAmd: Number(e.target.value) })}
+              />
+            </label>
+            {canCost ? (
+              <label className="field">
+                {t("products.cost")}
+                <input
+                  type="number"
+                  value={form.costPriceAmd ?? ""}
+                  min={0}
+                  step="0.01"
+                  onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, costPriceAmd: e.target.value === "" ? null : Number(e.target.value) })}
+                />
+              </label>
+            ) : null}
             <label className="field">
               {t("products.sku")}
               <input value={form.sku} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, sku: e.target.value })} />
@@ -218,71 +338,6 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                 <option value="լ">{t("unit.l")}</option>
                 <option value="մ">{t("unit.m")}</option>
               </select>
-            </label>
-            <label className="field">
-              {t("products.nameHy")}
-              <input
-                value={form.nameHy}
-                onChange={(e: { target: HTMLInputElement }) => {
-                  const value = e.target.value;
-                  setForm({ ...form, nameHy: value });
-                  void searchCatalog(value);
-                }}
-                required
-              />
-            </label>
-            <label className="field">
-              {t("products.nameRu")}
-              <input
-                value={form.nameRu}
-                onChange={(e: { target: HTMLInputElement }) => {
-                  const value = e.target.value;
-                  setForm({ ...form, nameRu: value });
-                  void searchCatalog(value);
-                }}
-                required
-              />
-            </label>
-            <AtgField value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
-            <label className="field">
-              {t("products.price")}
-              <input
-                type="number"
-                value={form.salePriceAmd || ""}
-                min={form.id ? 0 : 1}
-                required
-                onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, salePriceAmd: Number(e.target.value) })}
-              />
-            </label>
-            {canCost ? (
-              <label className="field">
-                {t("products.cost")}
-                <input
-                  type="number"
-                  value={form.costPriceAmd ?? ""}
-                  min={0}
-                  step="0.01"
-                  onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, costPriceAmd: e.target.value === "" ? null : Number(e.target.value) })}
-                />
-              </label>
-            ) : null}
-            {camera ? <CameraScan onScan={addBarcode} onClose={() => setCamera(false)} /> : null}
-            <label className="field">
-              {t("products.barcodes")}
-              <span className="with-camera">
-                <input value={form.barcodes} onChange={(e: { target: HTMLInputElement }) => setBarcodes(e.target.value)} />
-                <CameraButton active={camera} onClick={() => setCamera(!camera)} />
-              </span>
-              {!form.barcodes.trim() && !form.weightPlu.trim() ? (
-                <button
-                  type="button"
-                  className="link-btn"
-                  title={t("products.internalBarcodeHint")}
-                  onClick={() => setForm({ ...form, barcodes: generateInternalBarcode() })}
-                >
-                  {t("products.internalBarcode")}
-                </button>
-              ) : null}
             </label>
             <label className="check">
               <input

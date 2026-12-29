@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { generateInternalBarcode, parsePrice, suggestQuickTile, type Locale } from "@marketpro/shared";
-import type { MasterCatalogHit, ProductRecord } from "../shared/types";
+import type { BarcodeAnswer, MasterCatalogHit, ProductRecord } from "../shared/types";
 import { AtgField } from "./AtgField";
 import { CameraButton, CameraScan } from "./Camera";
 import { dt } from "./i18n";
@@ -16,6 +16,7 @@ export interface ProductForm {
   costPriceAmd: number | null;
   barcodes: string;
   weightPlu: string;
+  brand: string;
   unit: string;
   dep: number;
   minStockQty: number;
@@ -32,6 +33,7 @@ export const EMPTY_PRODUCT: ProductForm = {
   costPriceAmd: null,
   barcodes: "",
   weightPlu: "",
+  brand: "",
   unit: "հատ",
   dep: 1,
   minStockQty: 0,
@@ -49,6 +51,7 @@ export function productToForm(p: ProductRecord): ProductForm {
     costPriceAmd: p.costPriceAmd,
     barcodes: p.barcodes.join(", "),
     weightPlu: p.weightPlu ?? "",
+    brand: p.brand ?? "",
     unit: p.unit,
     dep: p.dep,
     minStockQty: p.minStockQty,
@@ -72,6 +75,11 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
   const [catalogHits, setCatalogHits] = useState<MasterCatalogHit[]>([]);
   const [codeOk, setCodeOk] = useState(false);
   const [searchAllVerticals, setSearchAllVerticals] = useState(false);
+  /** Чем закончился поиск последнего штрихкода. */
+  const [found, setFound] = useState<(BarcodeAnswer & { busy: boolean }) | null>(null);
+  /** Название, которое подставили мы: набранное человеком новый скан не затирает. */
+  const filledName = useRef("");
+  const turn = useRef(0);
   const { busy, error, run } = useDeviceAction(locale);
   const ready = Boolean((form.nameHy.trim() || form.nameRu.trim()) && codeOk) && (Boolean(form.id) || form.salePriceAmd > 0);
 
@@ -79,8 +87,27 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
     setCatalogHits(value.trim().length < 2 ? [] : await window.marketpro.searchMasterCatalog(value.trim(), searchAll));
   }
 
-  function applyHit(hit: MasterCatalogHit) {
+  /** Новый товар: по штрихкоду название, фирма и ԱՏԳ подставляются сами. Без интернета ищем только на этой кассе. */
+  async function fillByBarcode(code: string) {
+    const mine = ++turn.current;
+    if (!/^\d{8}$|^\d{12,14}$/.test(code)) return setFound(null);
+    setFound({ hit: null, asked: true, busy: true });
+    // код набирают по цифре: спрашиваем, когда закончили
+    await new Promise((done) => setTimeout(done, 200));
+    if (mine !== turn.current) return;
+    const { hit, asked } = await window.marketpro.lookupBarcode(code).catch(() => ({ hit: null, asked: false }));
+    if (mine !== turn.current) return;
+    setFound({ hit, asked, busy: false });
+    if (hit) return applyHit(hit, true);
+    // данные прошлого кода к новому не относятся
+    setForm((prev) => (filledName.current && prev.nameHy === filledName.current ? { ...prev, nameHy: "", nameRu: "", brand: "", adgCode: "" } : prev));
+  }
+
+  function applyHit(hit: MasterCatalogHit, automatic = false) {
     setForm((prev) => {
+      // человек уже вписал своё название: сами его не меняем
+      if (automatic && prev.nameHy.trim() && prev.nameHy !== filledName.current) return prev;
+      filledName.current = hit.nameHy;
       const barcodes = prev.barcodes || hit.barcode;
       return {
         ...prev,
@@ -88,6 +115,7 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
         nameRu: hit.nameRu,
         unit: hit.unit,
         adgCode: hit.atgCode,
+        brand: hit.brand ?? "",
         sku: prev.sku || hit.barcode || hit.nameHy,
         barcodes,
         isQuickTile: hit.defaultQuickTile || suggestQuickTile(splitCodes(barcodes)),
@@ -99,17 +127,13 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
   const setBarcodes = (barcodes: string) => {
     const list = splitCodes(barcodes);
     setForm({ ...form, barcodes, isQuickTile: form.id ? form.isQuickTile : suggestQuickTile(list) });
-    void lookupCatalog(list[0] ?? barcodes);
+    setCatalogHits([]);
+    if (!form.id) void fillByBarcode(list[0] ?? "");
   };
 
   // новый товар по отсканированному коду: если он есть в общем каталоге, название и ԱՏԳ подставятся сами
   useEffect(() => {
-    const code = initial.id ? "" : (splitCodes(initial.barcodes)[0] ?? "");
-    if (!code) return;
-    void window.marketpro.searchMasterCatalog(code, true).then((hits) => {
-      const exact = hits.find((hit) => hit.barcode === code);
-      if (exact) applyHit(exact);
-    });
+    if (!initial.id) void fillByBarcode(splitCodes(initial.barcodes)[0] ?? "");
   }, [initial]);
 
   const save = () =>
@@ -152,7 +176,7 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
             )}
             <label className="span2">{dt(locale, "products.barcodes")}
               <span className="with-button">
-                <input value={form.barcodes} onChange={(e) => setBarcodes(e.target.value)} />
+                <input value={form.barcodes} inputMode="numeric" placeholder={dt(locale, "products.barcodePlaceholder")} onChange={(e) => setBarcodes(e.target.value)} />
                 <CameraButton locale={locale} active={camera} onClick={() => setCamera(!camera)} />
                 {!form.barcodes.trim() && !form.weightPlu.trim() && (
                   <button
@@ -166,8 +190,24 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
                 )}
               </span>
             </label>
+            {found && (
+              <div className={`span2 barcode-answer ${found.hit ? "ok" : ""}`} role="status">
+                {found.busy && dt(locale, "products.barcodeSearching")}
+                {!found.busy && !found.hit && dt(locale, found.asked ? "products.barcodeNew" : "products.barcodeOffline")}
+                {found.hit && (
+                  <>
+                    <b>{dt(locale, "products.barcodeFound")}</b>
+                    <span>
+                      {dt(locale, found.hit.atgCode ? "products.barcodeCheck" : "products.barcodeCheckAtg")}
+                      {found.hit.source === "open_food_facts" ? ` ${dt(locale, "products.sourceOff")}` : ""}
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
             <label>{dt(locale, "products.nameHy")}<input value={form.nameHy} onChange={(e) => { const nameHy = e.target.value; setForm({ ...form, nameHy }); void lookupCatalog(nameHy); }} /></label>
             <label>{dt(locale, "products.nameRu")}<input value={form.nameRu} onChange={(e) => { const nameRu = e.target.value; setForm({ ...form, nameRu }); void lookupCatalog(nameRu); }} /></label>
+            <label>{dt(locale, "products.brand")}<input value={form.brand} maxLength={80} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></label>
             <AtgField locale={locale} value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} onValid={setCodeOk} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
             <label>{dt(locale, "products.price")}<input type="number" min={0} value={form.salePriceAmd || ""} onChange={(e) => setForm({ ...form, salePriceAmd: toInt(e.target.value) })} /></label>
             {canCost && (
