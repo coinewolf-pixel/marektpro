@@ -8,7 +8,7 @@ function deny() {
 }
 
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return deny();
+  if (!(await adminFromRequest(request))) return deny();
   const csv = catalogTemplateCsv();
   return new Response(csv, {
     status: 200,
@@ -20,7 +20,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!adminFromRequest(request)) return deny();
+  if (!(await adminFromRequest(request))) return deny();
   try {
     const contentType = request.headers.get("content-type") ?? "";
     if (contentType.includes("multipart/form-data")) {

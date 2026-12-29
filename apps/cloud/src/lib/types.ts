@@ -10,7 +10,8 @@ export type ReceiptKind = "sale" | "return";
 export type BranchFilter = string | "all";
 export type StoreStatus = "active" | "suspended";
 export type TerminalStatus = "unbound" | "bound" | "disabled";
-export type OtpPurpose = "verify_email" | "login" | "recovery";
+/** `admin`: новый пароль для /admin. Код магазина с той же почты сюда не подходит, и наоборот. */
+export type OtpPurpose = "verify_email" | "login" | "recovery" | "admin";
 
 export interface Organization {
   id: string;

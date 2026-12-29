@@ -8,7 +8,7 @@ import { adminDeleteStore } from "@/lib/store-delete";
 import { jsonError } from "@/lib/rbac-http";
 
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   return ok({ stores: await listAdminStores(), plans: await listTariffPlans(), offer: await yearOffer() });
 }
 
@@ -20,7 +20,7 @@ function limit(value: number | null | undefined): number | null {
 }
 
 export async function POST(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   try {
     const body = await readJson<{
       action?: "suspend" | "activate" | "limits" | "unlink" | "passwordLink" | "delete" | "refundYear";

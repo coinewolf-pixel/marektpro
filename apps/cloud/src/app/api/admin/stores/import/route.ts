@@ -5,7 +5,7 @@ import { importProblems, parseProductFile, productTemplateCsv, readLineCodes } f
 import { jsonError } from "@/lib/rbac-http";
 
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   return new Response(productTemplateCsv(), {
     headers: {
       "content-type": "text/csv; charset=utf-8",
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
 
 /** Товары с ценами сразу в один магазин. Файл с ошибкой не загружается наполовину. */
 export async function POST(request: Request) {
-  if (!adminFromRequest(request)) return jsonError("forbidden", 403);
+  if (!(await adminFromRequest(request))) return jsonError("forbidden", 403);
   try {
     const form = await request.formData();
     const file = form.get("file");

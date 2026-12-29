@@ -14,6 +14,8 @@ export async function POST(request: Request) {
     }
     rateLimit(`otp-verify-ip:${clientIp(request)}`, 40, 10 * 60 * 1000);
     const purpose = body.purpose ?? "login";
+    // код для /admin обменивается только на новый пароль админки
+    if (purpose !== "login" && purpose !== "verify_email" && purpose !== "recovery") return new Response(JSON.stringify({ error: "invalid_purpose" }), { status: 400 });
     if (purpose === "login") {
       const existing = await findUserByEmail(body.email!);
       if (!existing) return new Response(JSON.stringify({ error: "email_not_registered" }), { status: 404 });

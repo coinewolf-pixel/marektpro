@@ -1,13 +1,28 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { isSuperAdminEmail, setSuperAdminPassword } from "./admin";
 import { DomainError } from "./domain";
 import { appUrl, findUserByEmail } from "./google-oauth";
 import { requireEmail, EmailValidationError } from "./email";
 import { hashPassword } from "./password";
-import { verifyEmailOtp } from "./otp";
+import { sendEmailOtp, verifyEmailOtp } from "./otp";
 import { mutateDb, readDb } from "./persistence";
 import { sessionSecret } from "./session";
 
 export const MIN_PASSWORD_LENGTH = 6;
+/** За этим паролем данные всех магазинов. */
+export const MIN_ADMIN_PASSWORD_LENGTH = 10;
+
+/** Чужой адрес получает такой же ответ, но без письма: по форме не узнать, чья почта у админки. */
+export async function sendAdminCode(email: string): Promise<void> {
+  if (isSuperAdminEmail(email)) await sendEmailOtp(email, "admin");
+}
+
+export async function resetAdminPassword(email: string, code: string, password: string): Promise<void> {
+  if (password.length < MIN_ADMIN_PASSWORD_LENGTH) throw new DomainError("weak_password");
+  if (!isSuperAdminEmail(email)) throw new DomainError("otp_invalid", 401);
+  await verifyEmailOtp(email, code, "admin");
+  await setSuperAdminPassword(email, password);
+}
 
 /**
  * Сброс пароля по коду из письма. Один и тот же аккаунт входит и на сайте, и в Windows-программе,

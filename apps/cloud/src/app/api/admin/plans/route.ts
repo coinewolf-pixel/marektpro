@@ -10,12 +10,12 @@ function deny() {
 }
 
 export async function GET(request: Request) {
-  if (!adminFromRequest(request)) return deny();
+  if (!(await adminFromRequest(request))) return deny();
   return ok({ plans: await listTariffPlans(false), offer: await yearOffer() });
 }
 
 export async function POST(request: Request) {
-  if (!adminFromRequest(request)) return deny();
+  if (!(await adminFromRequest(request))) return deny();
   try {
     const body = await readJson<Partial<TariffPlan> & { code: string; nameHy: string; nameRu: string; priceAmd: number; maxBranches: number; maxTerminals: number; offer?: Partial<YearOffer>; cancelRaise?: boolean }>(request);
     if (body.offer) return ok({ offer: await saveYearOffer(body.offer) });
