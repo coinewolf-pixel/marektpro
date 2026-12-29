@@ -129,7 +129,7 @@ export async function runBillingCycle(now = Date.now()): Promise<CycleResult> {
       const year = invoice.months === 1 ? quote(plan, 12, invoice.extraTills, offer, now) : null;
       if (!stage || !canMail || !owner?.email || notice.sent.includes(stage) || notice.tries >= MAIL_TRIES) continue;
       try {
-        await sendInvoiceMail(owner.email, stage, { invoice, storeName: store.name, planHy: plan.nameHy, planRu: plan.nameRu, end, contacts, idram, year: year?.promo ? { ...year, until: promoEnd(offer) } : null });
+        await sendInvoiceMail(owner.email, stage, { invoice, store, owner, planHy: plan.nameHy, planRu: plan.nameRu, end, contacts, idram, year: year?.promo ? { ...year, until: promoEnd(offer) } : null });
         notices[key] = { ...notice, sent: [...notice.sent, stage], tries: 0 };
         result.mailed += 1;
       } catch (error) {

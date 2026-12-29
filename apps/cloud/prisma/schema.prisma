@@ -170,6 +170,8 @@ model User {
   pinHash        String?
   googleId       String?      @unique
   emailVerified  Boolean      @default(false)
+  /// Язык писем: тот, на котором человек пользуется кабинетом.
+  locale         String?
   createdAt      DateTime     @default(now())
 
   @@index([organizationId])

@@ -5,6 +5,7 @@ import { companyAddress, companyBank, companyName } from "./contacts";
 import { getStore } from "./domain";
 import { formatDate } from "./format";
 import { ct, type CloudI18nKey, type Locale } from "./i18n";
+import { LEGAL } from "./legal-config";
 import { siteContacts } from "./site-contacts";
 import type { Invoice } from "./types";
 
@@ -34,6 +35,8 @@ export interface InvoiceDoc {
   validUntil: string;
   /** Условие отказа от года; у счёта за месяц его нет. */
   terms: string;
+  /** Куда обратиться: сайт, почта, телефон, Telegram. */
+  footer: string;
 }
 
 export async function invoiceDoc(invoice: Invoice, locale: Locale): Promise<InvoiceDoc> {
@@ -69,6 +72,7 @@ export async function invoiceDoc(invoice: Invoice, locale: Locale): Promise<Invo
     purposeHint: t("invoice.purposeHint"),
     validUntil: open && invoice.validUntil ? `${t("billing.payUntil")} ${formatDate(invoice.validUntil)}.` : "",
     terms: invoice.months === 12 && invoice.amountAmd > 0 ? t("billing.yearQuit") : "",
+    footer: ["MarketPro", LEGAL.domain, contacts.supportEmail || contacts.email, contacts.phone, contacts.telegram && `Telegram ${contacts.telegram}`].filter(Boolean).join(" · "),
   };
 }
 
@@ -86,6 +90,9 @@ export function invoiceHtml(doc: InvoiceDoc): string {
 * { box-sizing: border-box; }
 body { margin: 0 auto; max-width: 760px; padding: 32px 20px; font: 15px/1.5 "Noto Sans Armenian", "Segoe UI", system-ui, sans-serif; color: #111827; background: #fff; }
 h1 { margin: 0; font-size: 24px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; font-size: 20px; font-weight: 700; }
+.brand b { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; background: #1f6bff; color: #fff; font-size: 14px; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.foot { margin: 34px 0 0; padding-top: 12px; border-top: 1px solid #e5e7eb; font-size: 13px; color: #4b5563; }
 .head { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; padding-bottom: 18px; border-bottom: 2px solid #111827; }
 .head p { margin: 4px 0 0; color: #4b5563; }
 .status { padding: 5px 12px; border: 1px solid #111827; border-radius: 6px; font-weight: 600; white-space: nowrap; }
@@ -108,6 +115,7 @@ th, td { padding: 8px 0; text-align: left; vertical-align: top; font-weight: 400
 @media print { body { padding: 0; } .buttons { display: none; } }
 @media (max-width: 520px) { .facts th { width: 42%; padding-right: 12px; } }
 </style></head><body>
+<div class="brand"><b>MP</b>MarketPro</div>
 <div class="head"><div><h1>${e(doc.title)}</h1><p>${e(doc.date)}</p></div><span class="status">${e(doc.status)}</span></div>
 <h2>${e(doc.receiverTitle)}</h2>
 ${facts(doc.receiver)}
@@ -119,5 +127,6 @@ ${facts(doc.payer)}
 ${doc.open ? `<div class="purpose">${e(doc.purposeTitle)}<b>${e(doc.billNo)}</b><p>${e(doc.purposeHint)} ${e(doc.validUntil)}</p></div>` : ""}
 ${doc.terms ? `<p class="terms">${e(doc.terms)}</p>` : ""}
 <div class="buttons"><a href="?no=${e(doc.billNo)}&amp;lang=${doc.locale}&amp;format=pdf" download>${t("invoice.pdf")}</a><button type="button" onclick="print()">${t("invoice.print")}</button></div>
+<p class="foot">${e(doc.footer)}</p>
 </body></html>`;
 }

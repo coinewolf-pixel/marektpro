@@ -1,14 +1,16 @@
 import { formatAmdAmount } from "@marketpro/shared";
 import { periodEnd } from "./billing";
+import type { SiteContacts } from "./contacts";
 import { formatDay } from "./format";
-import { appUrl } from "./google-oauth";
 import { ct, type CloudI18nKey, type Locale } from "./i18n";
+import { greeting } from "./invoice-mail";
+import { brandMail, mailLocales, siteUrl, type MailPart } from "./mail-layout";
 import { mailConfigured, sendMail } from "./mailer";
 import { readDb } from "./persistence";
 import { readSetting, writeSetting } from "./platform-settings";
 import { raiseFor } from "./price-change";
 import { siteContacts } from "./site-contacts";
-import type { TariffPlan } from "./types";
+import type { Store, TariffPlan, User } from "./types";
 
 const KEY = "price-notices";
 const TRIES = 5;
@@ -18,18 +20,32 @@ const FORGET_MS = 30 * 86_400_000;
 /** Кому уже написали об объявленном повышении; ключ это тариф, а новая дата начинает рассылку заново. */
 type Sent = Record<string, { at: string; done: string[]; tries: Record<string, number> }>;
 
-export function renderPriceMail(input: { storeName: string; plan: Pick<TariffPlan, "nameHy" | "nameRu">; at: string; oldAmd: number; newAmd: number; support: string }) {
-  const part = (locale: Locale) => {
+export function renderPriceMail(input: {
+  store: Pick<Store, "name">;
+  owner: Pick<User, "name" | "locale">;
+  plan: Pick<TariffPlan, "nameHy" | "nameRu">;
+  at: string;
+  oldAmd: number;
+  newAmd: number;
+  contacts: SiteContacts;
+}) {
+  const locales = mailLocales(input.owner.locale);
+  const part = (locale: Locale): MailPart => {
+    const t = (key: CloudI18nKey) => ct(locale, key);
+    const plan = locale === "hy" ? input.plan.nameHy : input.plan.nameRu;
+    const day = formatDay(input.at, locale);
     const fill = (key: CloudI18nKey) =>
-      ct(locale, key)
-        .replace("{date}", formatDay(input.at, locale))
-        .replace("{plan}", locale === "hy" ? input.plan.nameHy : input.plan.nameRu)
-        .replace("{new}", formatAmdAmount(input.newAmd))
-        .replace("{old}", formatAmdAmount(input.oldAmd));
-    return [input.storeName, "", fill("price.mail"), fill("price.mailKeep"), "", `${fill("price.payNow")}: ${appUrl().replace(/\/+$/, "")}/app/billing`].join("\n");
+      t(key).replace("{date}", day).replace("{plan}", plan).replace("{new}", formatAmdAmount(input.newAmd)).replace("{old}", formatAmdAmount(input.oldAmd));
+    return {
+      locale,
+      greeting: greeting(locale, input.owner.name, input.store.name),
+      text: [fill("price.mail"), fill("price.mailKeep")],
+      button: { label: t("price.payNow"), url: siteUrl("/app/billing") },
+      after: [t("mail.questions"), t("mail.regards")],
+    };
   };
   const subject = (locale: Locale) => ct(locale, "price.mailSubject").replace("{date}", formatDay(input.at, locale));
-  return { subject: `${subject("hy")} / ${subject("ru")}`, text: `${part("hy")}\n\n— — —\n\n${part("ru")}\n\nMarketPro · ${input.support}` };
+  return brandMail({ subject: locales.map(subject).join(" / "), preview: `${formatAmdAmount(input.oldAmd)} ֏ → ${formatAmdAmount(input.newAmd)} ֏`, parts: locales.map(part) }, input.contacts);
 }
 
 let running = false;
@@ -56,7 +72,7 @@ export async function sendPriceNotices(now = Date.now()): Promise<number> {
         const owner = store && db.users.find((u) => u.storeId === store.id && u.role === "owner");
         if (!store || !owner?.email) continue;
         try {
-          await sendMail({ to: owner.email, ...renderPriceMail({ storeName: store.name, plan, ...raise, support: contacts.supportEmail || contacts.email }) });
+          await sendMail({ to: owner.email, ...renderPriceMail({ store, owner, plan, ...raise, contacts }) });
           log.done.push(sub.organizationId);
           mailed += 1;
         } catch (error) {

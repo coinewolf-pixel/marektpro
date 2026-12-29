@@ -54,7 +54,7 @@ export async function invoicePdf(doc: InvoiceDoc): Promise<Uint8Array> {
   // знак, которого нет в шрифте (смайлик в названии магазина), не должен сломать весь счёт
   const clean = (text: string) => [...text].filter((ch) => known.has(ch.codePointAt(0)!)).join("");
   const page = pdf.addPage(A4);
-  let y = A4[1] - 70;
+  let y = A4[1] - 112;
 
   const text = (value: string, x: number, options: { size?: number; font?: PDFFont; color?: typeof INK; width?: number; gap?: number } = {}) => {
     const { size = 10.5, font = regular, color = INK, width = RIGHT - x, gap = 1.45 } = options;
@@ -64,6 +64,12 @@ export async function invoicePdf(doc: InvoiceDoc): Promise<Uint8Array> {
   };
   const atRight = (value: string, size: number, font: PDFFont, color = INK) => page.drawText(clean(value), { x: RIGHT - font.widthOfTextAtSize(clean(value), size), y, size, font, color });
   const rule = (color = RULE, thickness = 0.7) => page.drawLine({ start: { x: LEFT, y }, end: { x: RIGHT, y }, color, thickness });
+
+  // тот же знак, что на сайте и в письме
+  const top = A4[1] - 50;
+  page.drawRectangle({ x: LEFT, y: top - 18, width: 30, height: 30, color: BLUE });
+  page.drawText("MP", { x: LEFT + (30 - bold.widthOfTextAtSize("MP", 12)) / 2, y: top - 7.5, size: 12, font: bold, color: rgb(1, 1, 1) });
+  page.drawText("MarketPro", { x: LEFT + 40, y: top - 9, size: 16, font: bold, color: INK });
 
   text(doc.title, LEFT, { size: 20, font: bold, width: 320 });
   const status = clean(doc.status);
@@ -118,7 +124,9 @@ export async function invoicePdf(doc: InvoiceDoc): Promise<Uint8Array> {
     text(doc.terms, LEFT, { size: 9, color: GRAY });
   }
 
-  y = 40;
-  text("MarketPro · marketpro.am", LEFT, { size: 9, color: GRAY });
+  y = 58;
+  rule();
+  y = 42;
+  text(doc.footer, LEFT, { size: 9, color: GRAY });
   return pdf.save();
 }

@@ -5,10 +5,11 @@ import { billingAuto, runBillingCycle, saveBillingAuto } from "@/lib/billing-aut
 import { appUrl } from "@/lib/google-oauth";
 import { ct, isLocale } from "@/lib/i18n";
 import { idramStatus, removeIdram, saveIdram } from "@/lib/idram";
+import { brandMail, mailLocales } from "@/lib/mail-layout";
 import { mailConfigured, mailStatus, removeMail, saveMail, sendMail } from "@/lib/mailer";
 import { newYearEnabled, saveNewYear } from "@/lib/new-year-store";
 import { jsonError } from "@/lib/rbac-http";
-import { saveContacts, storedContacts } from "@/lib/site-contacts";
+import { saveContacts, siteContacts, storedContacts } from "@/lib/site-contacts";
 import { botStatus, connectBot, disconnectBot, notifyOwner, sendTest, updateBot, type BotEvent } from "@/lib/telegram-bot";
 
 /** Контакты сайта, Telegram-бот, автосчета и ключи Idram: только владелец платформы. */
@@ -65,8 +66,15 @@ export async function POST(request: Request) {
       await notifyOwner((text) => `⚠️ ${text("bot.mailChanged")}\n${admin.email}`);
     } else if (body.action === "mail.remove") await removeMail();
     else if (body.action === "mail.test") {
-      const line = (key: "mail.testSubject" | "mail.testText") => `${ct("hy", key)} / ${ct("ru", key)}`;
-      await sendMail({ to: admin.email, subject: line("mail.testSubject"), text: line("mail.testText") }).catch((error: Error) => {
+      const letter = brandMail(
+        {
+          subject: `${ct("hy", "mail.testSubject")} / ${ct("ru", "mail.testSubject")}`,
+          preview: ct("hy", "mail.testText"),
+          parts: mailLocales(null).map((locale) => ({ locale, text: [ct(locale, "mail.testText")] })),
+        },
+        await siteContacts()
+      );
+      await sendMail({ to: admin.email, ...letter }).catch((error: Error) => {
         console.error("test mail failed", error.message);
         throw new DomainError("mail_connect");
       });

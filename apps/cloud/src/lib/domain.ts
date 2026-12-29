@@ -37,6 +37,7 @@ import { findBoundTill, findStoreByToken } from "./prisma-store";
 import { shiftSums } from "./shift-sums";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
+import type { Locale } from "./i18n";
 import { PAY_MONTHS, periodDays, promoEnd, quote, yearRefund, type YearOffer, type YearRefund } from "./offer";
 import { yearOffer } from "./offer-store";
 import { raiseFor } from "./price-change";
@@ -108,6 +109,7 @@ export async function registerStore(input: {
   allIndustries?: boolean;
   googleId?: string | null;
   emailVerified?: boolean;
+  locale?: Locale | null;
 }) {
   if (!input.consent) throw new DomainError("consent_required");
   const email = input.email?.trim().toLowerCase() || "";
@@ -171,6 +173,7 @@ export async function registerStore(input: {
       pinHash: null,
       googleId: input.googleId ?? null,
       emailVerified: input.emailVerified ?? true,
+      locale: input.locale ?? null,
       createdAt,
     };
     db.users.push(user);
@@ -221,6 +224,15 @@ export async function loginUser(loginId: string, password: string) {
     throw new DomainError("invalid_credentials", 401);
   }
   return publicUser(user);
+}
+
+/** Язык, на котором человеку писать письма. */
+export async function rememberLocale(userId: string, locale: Locale): Promise<void> {
+  if ((await getUserById(userId))?.locale === locale) return;
+  await mutateDb({ who: { userId } }, (db) => {
+    const user = db.users.find((u) => u.id === userId);
+    if (user) user.locale = locale;
+  });
 }
 
 export async function getUserById(id: string) {
@@ -1412,7 +1424,12 @@ function openInvoice(db: DatabaseShape, organizationId: string, order: Order, me
 }
 
 /** Счёт по выбору магазина. */
-export async function createInvoice(organizationId: string, order: PlanId | (Pick<Order, "planId"> & Partial<Order>), method: string) {
+export async function createInvoice(organizationId: string, order: PlanId | (Pick<Order, "planId"> & Partial<Order>), method: string): Promise<Invoice> {
+  return (await orderInvoice(organizationId, order, method)).invoice;
+}
+
+/** Заказ из кабинета. Повторное нажатие возвращает тот же счёт с `created: false`: о нём уже написали. */
+export async function orderInvoice(organizationId: string, order: PlanId | (Pick<Order, "planId"> & Partial<Order>), method: string): Promise<{ invoice: Invoice; created: boolean }> {
   const offer = await yearOffer();
   const billNo = await freeBillNo();
   const wanted = typeof order === "string" ? { planId: order } : order;
@@ -1422,7 +1439,7 @@ export async function createInvoice(organizationId: string, order: PlanId | (Pic
     if (!(PAY_MONTHS as readonly number[]).includes(full.months)) throw new DomainError("invalid_months");
     if (!Number.isInteger(full.extraTills) || full.extraTills < 0 || full.extraTills > MAX_EXTRA_TILLS || (full.extraTills > 0 && !plan.extraTillAmd)) throw new DomainError("invalid_tills");
     assertFits(db, organizationId, plan, full.extraTills);
-    return openInvoice(db, organizationId, full, method, offer, billNo).invoice;
+    return openInvoice(db, organizationId, full, method, offer, billNo);
   });
 }
 
