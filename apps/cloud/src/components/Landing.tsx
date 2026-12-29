@@ -8,7 +8,7 @@ import { formatDay } from "@/lib/format";
 import type { NewYearSeason } from "@/lib/new-year";
 import type { YearOffer } from "@/lib/offer";
 import { companyAddress, companyName, telHref, whatsappHref } from "@/lib/contacts";
-import { PaymentLogos } from "@/components/PaymentLogos";
+import { PayWays } from "@/components/PaymentLogos";
 import { NewYearHero } from "@/components/NewYearHero";
 import { PlanCards, type PublicPlan } from "@/components/PlanCards";
 import { PromoBand } from "@/components/PromoBand";
@@ -56,7 +56,7 @@ function ContactsBlock() {
       </article>
       <article className="card">
         <h3>{t("footer.payments")}</h3>
-        <PaymentLogos />
+        <PayWays />
       </article>
     </div>
   );

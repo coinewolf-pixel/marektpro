@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { LanguageSwitcher, useLocale } from "./LocaleProvider";
-import { PaymentLogos } from "./PaymentLogos";
+import { PayWays } from "./PaymentLogos";
 import { FloatingSupport, SupportButton } from "./SupportButton";
 import { ThemeToggle, useUi } from "./UiProvider";
 import { companyAddress, companyName, telHref, whatsappHref } from "@/lib/contacts";
@@ -91,7 +91,7 @@ export function PublicFooter() {
         </div>
         <div>
           <div>{t("footer.payments")}</div>
-          <PaymentLogos compact />
+          <PayWays compact />
           <div className="footer-rights">
             © {new Date().getFullYear()} {LEGAL.domain}. {t("footer.rights")}
           </div>

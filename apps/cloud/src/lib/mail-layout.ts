@@ -1,6 +1,6 @@
 import { companyAddress, companyName, telHref, telegramUrl, type SiteContacts } from "./contacts";
-import { appUrl } from "./google-oauth";
 import { ct, type CloudI18nKey, type Locale } from "./i18n";
+import { siteUrl } from "./site-url";
 
 /**
  * Одно оформление для всех писем: знак MarketPro сверху, обращение, таблица с деталями, кнопка и подвал с
@@ -43,10 +43,6 @@ const e = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt
 const table = (rows: string, style = "") => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"${style ? ` style="${style}"` : ""}>${rows}</table>`;
 const paragraph = (text: string, style = "") => `<p style="margin:0 0 14px;font:400 15px/23px ${FONT};color:${INK};${style}">${e(text).replaceAll("\n", "<br>")}</p>`;
 const link = (label: string, url: string) => `<a href="${e(url)}" style="color:${BLUE};text-decoration:none;">${e(label)}</a>`;
-
-export function siteUrl(path = ""): string {
-  return `${appUrl().replace(/\/+$/, "")}${path}`;
-}
 
 function partHtml(part: MailPart): string {
   const out: string[] = [];

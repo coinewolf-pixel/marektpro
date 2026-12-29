@@ -1,3 +1,15 @@
+"use client";
+
+import { useLocale } from "./LocaleProvider";
+import { useUi } from "./UiProvider";
+
+/** Чем можно заплатить сейчас: перевод по счёту всегда, карты и Idram после подключения. */
+export function PayWays({ compact }: { compact?: boolean }) {
+  const { payOnline } = useUi();
+  const { t } = useLocale();
+  return payOnline ? <PaymentLogos compact={compact} /> : <p>{t("footer.transfer")}</p>;
+}
+
 export function PaymentLogos({ compact = false }: { compact?: boolean }) {
   const height = compact ? 28 : 36;
   return (
