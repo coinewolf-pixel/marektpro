@@ -81,8 +81,8 @@ Bundled directly into both desktop SQLite seed and cloud database so offline cla
 | Peripheral | Module | Transport / Protocol | Purpose |
 |---|---|---|---|
 | **Barcode Scanner** | `src/devices/scanner.ts` | USB HID keyboard-wedge (global listener + auto-focus) | Fast SKU & weight label scanning without losing focus |
-| **Electronic Scales** | `src/devices/scales.ts` | RS-232 / USB-Serial COM port (`serialport`) + EAN-13 `20–29` labels | Live weight reading at till + pre-weighed barcode labels |
-| **Thermal Printer** | `src/devices/thermal-printer.ts` | ESC/POS over USB or LAN TCP (`:9100`) | Non-fiscal slips, shift summaries, shelf price tags |
+| **Electronic Scales** | `src/devices/scales.ts` | RS-232 / USB-Serial COM port (`serialport`): ENQ/ACK/DC1 block or continuous lines + EAN-13 `20–29` labels | Live weight reading at till + pre-weighed barcode labels |
+| **Thermal Printer** | `src/devices/thermal-printer.ts` | ESC/POS over LAN TCP (`:9100`), text is drawn by the screen and sent as a picture | Customer slip, shelf price tags, cash drawer |
 | **Label Printer** | `src/devices/label-printer.ts` | Любой принтер, установленный в Windows (USB/LAN), печатает драйвер | Ценники и этикетки со штрихкодом, 58×40 … 30×20 мм |
 | **ՀԴՄ Fiscal Printer** | `src/devices/hdm-client.ts` | Local LAN TCP, `3DES/ECB/PKCS7`, Ops `4/6/9/10/11` | Armenia 2027 itemized fiscal receipts, returns, X/Z reports |
 | **Bank POS Terminal** | `HdmTerminalConfig.useExtPOS` | Built-in ՀԴՄ (`useExtPOS: false`) or External Bank POS (`useExtPOS: true`) | Cashless card payments per terminal configuration |
