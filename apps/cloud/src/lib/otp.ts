@@ -7,6 +7,7 @@ import { OTP_EMAIL_TTL_MINUTES, renderOtpEmail } from "./otp-email";
 import { mutateDb } from "./persistence";
 import { rateLimit, rateLimitClear, rateLimitFail, rateLimitPeek } from "./rate-limit";
 import { sessionSecret } from "./session";
+import { siteContacts } from "./site-contacts";
 import type { EmailOtp, OtpPurpose } from "./types";
 
 const OTP_TTL_MS = OTP_EMAIL_TTL_MINUTES * 60 * 1000;
@@ -81,8 +82,7 @@ export async function sendEmailOtp(emailRaw: string, purpose: OtpPurpose): Promi
   });
   if (skipMail) return { ok: true };
   lastTestCode = { email, code, purpose };
-  const message = renderOtpEmail(code);
-  await sendMail({ to: email, subject: message.subject, text: message.text, html: message.html }).catch((error: Error) => {
+  await sendMail({ to: email, ...renderOtpEmail(code, await siteContacts()) }).catch((error: Error) => {
     console.error("otp mail failed", error.message);
     throw new DomainError("mail_unavailable", 503);
   });

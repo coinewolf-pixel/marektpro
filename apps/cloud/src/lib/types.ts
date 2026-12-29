@@ -1,4 +1,5 @@
 import type { Role } from "@marketpro/shared";
+import type { Locale } from "./i18n";
 import type { PlanId } from "./legal-config";
 
 export type TaxRegime = "turnover" | "vat" | "micro";
@@ -94,6 +95,8 @@ export interface User {
   pinHash: string | null;
   googleId: string | null;
   emailVerified: boolean;
+  /** Язык писем: тот, на котором человек пользуется кабинетом. Пока неизвестен, пишем на обоих. */
+  locale?: Locale | null;
   createdAt: string;
 }
 

@@ -1,4 +1,6 @@
-import { createInvoice, getSettingsBundle, getStore, getSubscription, listInvoices, unlinkTerminal } from "@/lib/domain";
+import { getSettingsBundle, getStore, getSubscription, listInvoices, orderInvoice, rememberLocale, unlinkTerminal } from "@/lib/domain";
+import { isLocale } from "@/lib/i18n";
+import { mailInvoice } from "@/lib/invoice-mail";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { isPlanId } from "@/lib/billing";
 import { requireOwner } from "@/lib/rbac-http";
@@ -39,11 +41,13 @@ export async function POST(request: Request) {
     const cfg = await idramConfig();
     const method = body.method === "bank" ? "bank" : "idram";
     if (method === "idram" && !cfg.enabled) return new Response(JSON.stringify({ error: "idram_disabled" }), { status: 409 });
-    const invoice = await createInvoice(session.organizationId, { planId: body.planId, months: body.months ?? 1, extraTills: body.extraTills ?? 0 }, method);
-    // повторное нажатие возвращает тот же счёт: о нём уже написали
-    if (method === "bank" && Date.now() - Date.parse(invoice.createdAt) < 5000) {
+    const { invoice, created } = await orderInvoice(session.organizationId, { planId: body.planId, months: body.months ?? 1, extraTills: body.extraTills ?? 0 }, method);
+    if (method === "bank" && created) {
       const store = await getStore(session.storeId);
       void notifyInvoice(invoice, store?.name ?? "");
+      if (isLocale(body.locale)) await rememberLocale(session.userId, body.locale);
+      // счёт виден на странице и без письма: почта может быть выключена
+      void mailInvoice(invoice.billNo, true).catch((error: Error) => console.error("order mail skipped", invoice.billNo, error.message));
     }
     return ok({
       invoice,

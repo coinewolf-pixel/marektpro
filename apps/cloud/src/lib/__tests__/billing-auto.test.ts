@@ -10,8 +10,8 @@ vi.mock("../mailer", async (original) => ({
   mailConfigured: async () => true,
   sendMail: vi.fn(async (m: Mail) => {
     if (mailFails) throw new Error("smtp down");
-    if (m.subject.includes("Счёт")) mails.push(m);
     if (m.subject.includes("Оплачен")) paidMails.push(m);
+    else if (/счёт/i.test(m.subject)) mails.push(m);
   }),
 }));
 
@@ -30,7 +30,8 @@ const { buildIdramChecksum, idramConfig } = await import("../idram");
 const { mutateDb, readDb } = await import("../persistence");
 const { readSetting, resetPlatformSettingsForTests } = await import("../platform-settings");
 const { DEFAULT_CONTACTS } = await import("../contacts");
-const { signSession } = await import("../session");
+const { SESSION_COOKIE, signSession } = await import("../session");
+const { POST: orderFromCabinet } = await import("../../app/api/billing/route");
 const { emptyDatabase } = await import("../types");
 
 const DAY = 86_400_000;
@@ -172,13 +173,24 @@ describe("automatic invoices", () => {
   });
 
   it("writes the letter in both languages without empty places", () => {
-    const invoice = { billNo: "MP1", amountAmd: 4900, months: 1, extraTills: 0 } as never;
-    for (const stage of ["invoice", "last", "grace", "closed", "paid"] as const) {
-      const { text, subject } = renderInvoiceMail(stage, { invoice, storeName: "Shop", planHy: "Սկիզբ", planRu: "Старт", end: Date.UTC(2027, 0, 10), contacts: DEFAULT_CONTACTS, idram: false });
+    const invoice = { billNo: "MP1", amountAmd: 4900, months: 1, extraTills: 0, createdAt: "2026-12-29T08:00:00Z" } as never;
+    const input = { invoice, store: { name: "Shop <b>", publicId: "MP-ST-1" }, planHy: "Սկիզբ", planRu: "Старт", end: Date.UTC(2027, 0, 10), contacts: DEFAULT_CONTACTS, idram: false };
+    for (const stage of ["order", "invoice", "last", "grace", "closed", "paid"] as const) {
+      const { text, subject, html, replyTo } = renderInvoiceMail(stage, { ...input, owner: { name: "Anna", locale: null } });
       expect(subject).toContain("MP1");
       expect(text).not.toMatch(/\{|undefined|mail\./);
       expect(text).toMatch(/[Ա-ֆ]/);
       expect(text).toMatch(/[А-я]/);
+      expect(text).toContain("Здравствуйте, Anna (Shop <b>)!");
+      expect(html).toContain("Anna (Shop &lt;b&gt;)");
+      expect(html).not.toContain("<b>)");
+      expect(html).not.toMatch(/undefined|mail\.[a-z]/);
+      expect(html).toContain(DEFAULT_CONTACTS.tin);
+      expect(replyTo).toBe(DEFAULT_CONTACTS.supportEmail);
+      // язык магазина известен: письмо на нём одном
+      const own = renderInvoiceMail(stage, { ...input, owner: { name: "Shop <b>", locale: "ru" } });
+      expect(own.text).not.toContain("Հարգելի");
+      expect(own.text).toContain("Здравствуйте, Shop <b>!");
       if (stage === "grace") expect(text).toContain("13.01.2027");
       expect(text.includes(DEFAULT_CONTACTS.bankAccount)).toBe(stage !== "paid");
     }
@@ -322,5 +334,21 @@ describe("invoice for the accountant", () => {
     expect(file.headers.get("content-type")).toBe("application/pdf");
     expect(Buffer.from(await file.arrayBuffer()).subarray(0, 5).toString()).toBe("%PDF-");
     expect((await invoicePage(new Request("https://shop.test/api/billing/invoice?no=1"))).status).toBe(401);
+  });
+});
+
+describe("order from the cabinet", () => {
+  it("sends one letter with the invoice in the language of the shop, however many times the button is pressed", async () => {
+    const { user } = await shop();
+    const cookie = `${SESSION_COOKIE}=${signSession({ userId: user.id, organizationId: user.organizationId, storeId: user.storeId, role: "owner", name: user.name, exp: Date.now() + DAY })}`;
+    const order = () => orderFromCabinet(new Request("https://shop.test/api/billing", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ planId: "start", months: 12, method: "bank", locale: "ru" }) }));
+    expect((await order()).status).toBe(200);
+    expect((await order()).status).toBe(200);
+    await vi.waitFor(() => expect(mails).toHaveLength(1));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.text).toContain("Ваш заказ принят");
+    expect(mails[0]!.text).not.toContain("Հարգելի");
+    expect(mails[0]!.attachments![0]!.filename).toMatch(/^MarketPro-MP\d{6}\.pdf$/);
   });
 });

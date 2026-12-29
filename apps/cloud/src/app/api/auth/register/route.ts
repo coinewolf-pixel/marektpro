@@ -2,6 +2,7 @@ import { registerStore } from "@/lib/domain";
 import { notifyOwner } from "@/lib/telegram-bot";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { isValidEmail, normalizeOtpCode } from "@/lib/email";
+import { isLocale } from "@/lib/i18n";
 import { readGooglePending } from "@/lib/google-oauth";
 import { verifyEmailOtp } from "@/lib/otp";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
@@ -22,6 +23,7 @@ export async function POST(request: Request) {
       industries?: string[];
       allIndustries?: boolean;
       code?: string;
+      locale?: string;
     }>(request);
 
     rateLimit(`register-ip:${clientIp(request)}`, 20, 60 * 60 * 1000);
@@ -38,6 +40,7 @@ export async function POST(request: Request) {
 
     const result = await registerStore({
       ...body,
+      locale: isLocale(body.locale) ? body.locale : null,
       email: google?.email ?? body.email,
       ownerName: body.ownerName || google?.name || body.storeName,
       password: google ? body.password : body.password,

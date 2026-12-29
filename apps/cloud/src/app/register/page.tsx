@@ -28,7 +28,7 @@ function mapError(code: string | undefined, t: (key: CloudI18nKey) => string): s
 }
 
 export default function RegisterPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const router = useRouter();
   const [googleMode, setGoogleMode] = useState(false);
   const [error, setError] = useState("");
@@ -123,6 +123,7 @@ export default function RegisterPage() {
         industries,
         allIndustries,
         code: payloadCode,
+        locale,
       }),
     });
     if (!res.ok) {

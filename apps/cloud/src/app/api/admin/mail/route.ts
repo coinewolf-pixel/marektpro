@@ -2,8 +2,10 @@ import { adminFromRequest } from "@/lib/admin";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { DomainError } from "@/lib/domain-error";
 import { listLetters, markAnswered, readLetter, replyTarget } from "@/lib/mail-inbox";
+import { brandMail } from "@/lib/mail-layout";
 import { mailStatus, sendMail } from "@/lib/mailer";
 import { jsonError } from "@/lib/rbac-http";
+import { siteContacts } from "@/lib/site-contacts";
 
 const MAX_REPLY = 20_000;
 
@@ -29,7 +31,10 @@ export async function POST(request: Request) {
     if (!text || text.length > MAX_REPLY) throw new DomainError("mail_text");
     const { to, subject, messageId } = await replyTarget(uid);
     try {
-      await sendMail({ to, subject, text, ...(messageId ? { inReplyTo: messageId } : {}) });
+      // подвал с данными компании на том языке, на котором написан ответ
+      const locale = /[\u0531-\u058f]/.test(text) ? "hy" : "ru";
+      const letter = brandMail({ subject, preview: text.slice(0, 90), parts: [{ locale, text: text.split(/\n{2,}/) }] }, await siteContacts());
+      await sendMail({ to, ...letter, ...(messageId ? { inReplyTo: messageId } : {}) });
     } catch (error) {
       console.error("reply failed", (error as Error).message);
       throw new DomainError("mail_failed", 502);

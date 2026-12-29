@@ -5,6 +5,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { ensureChainShape } from "./chain";
 import { guarded, type DbScope } from "./db-scope";
 import { prismaEnabled } from "./db-mode";
+import { isLocale } from "./i18n";
 import { newId } from "./ids";
 import { normalizeDatabase, seedTariffPlans } from "./normalize";
 import { getPrismaClient } from "./prisma-client";
@@ -406,6 +407,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     pinHash: row.pinHash ?? null,
     googleId: row.googleId,
     emailVerified: row.emailVerified,
+    locale: isLocale(row.locale) ? row.locale : null,
     createdAt: isoReq(row.createdAt),
   }));
   db.products = products.map((row) => ({
@@ -861,6 +863,7 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
         pinHash: row.pinHash,
         googleId: row.googleId,
         emailVerified: row.emailVerified,
+        locale: row.locale ?? null,
         createdAt: new Date(row.createdAt),
       },
       update: {
@@ -874,6 +877,7 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
         pinHash: row.pinHash,
         googleId: row.googleId,
         emailVerified: row.emailVerified,
+        locale: row.locale ?? null,
       },
     });
   }
