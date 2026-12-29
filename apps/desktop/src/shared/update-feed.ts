@@ -5,7 +5,7 @@ import { cloudPageUrl } from "./cloud-url.js";
  * Берётся из настроек облака кассы; допускается только https (или localhost для разработки).
  */
 export function updateFeedUrl(cloudUrl?: string): string {
-  const base = cloudPageUrl("register", cloudUrl);
+  const base = cloudPageUrl("forgot", cloudUrl);
   const url = new URL(base);
   return `${url.origin}/api/desktop/updates`;
 }

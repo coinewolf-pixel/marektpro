@@ -1,37 +1,28 @@
 import { tillName } from "@marketpro/shared";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
-import { onPhone } from "./Camera";
 import type { DesktopLoginResult, UserRecord } from "../shared/types";
 import { HelpButton } from "./HelpPanel";
 import { dt } from "./i18n";
+import { LanguageToggle } from "./LanguageToggle";
+import { RegisterScreen } from "./RegisterScreen";
 import { ThemeToggle } from "./ThemeToggle";
 import { deviceErrorText } from "./useDeviceAction";
 
 const PIN_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"] as const;
 
-export function LanguageToggle({ locale, onChange }: { locale: Locale; onChange: (locale: Locale) => void }) {
-  return (
-    <div className="lang">
-      <button className={locale === "hy" ? "active" : ""} type="button" aria-pressed={locale === "hy"} onClick={() => onChange("hy")}>
-        {dt(locale, "lang.hy")}
-      </button>
-      <button className={locale === "ru" ? "active" : ""} type="button" aria-pressed={locale === "ru"} onClick={() => onChange("ru")}>
-        {dt(locale, "lang.ru")}
-      </button>
-    </div>
-  );
-}
-
 export function ActivateScreen({
   locale,
   onLocale,
   defaultUrl,
+  linked,
   onActivated,
 }: {
   locale: Locale;
   onLocale: (locale: Locale) => void;
   defaultUrl: string;
+  /** На кассе уже есть аккаунт: из него можно выйти. На новой кассе выходить не из чего. */
+  linked: boolean;
   onActivated: () => Promise<void>;
 }) {
   const api = window.marketpro;
@@ -45,10 +36,11 @@ export function ActivateScreen({
   const [choice, setChoice] = useState<DesktopLoginResult | null>(null);
   const [branchId, setBranchId] = useState("");
   const [terminalId, setTerminalId] = useState("");
+  const [registering, setRegistering] = useState(false);
 
   useEffect(() => {
     emailRef.current?.focus();
-  }, [choice]);
+  }, [choice, registering]);
 
   const submit = async () => {
     setBusy(true);
@@ -82,6 +74,21 @@ export function ActivateScreen({
       setBusy(false);
     }
   };
+
+  if (registering) {
+    return (
+      <RegisterScreen
+        locale={locale}
+        onLocale={onLocale}
+        cloudUrl={cloudUrl}
+        onDone={onActivated}
+        onBack={(email) => {
+          if (email) setLoginId(email);
+          setRegistering(false);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="auth-screen" data-focus-lock="true">
@@ -122,27 +129,26 @@ export function ActivateScreen({
                 onChange={(e) => setPassword(e.target.value)}
               />
             </label>
-            <button className="ghost" type="button" onClick={() => setShowServer((v) => !v)}>
-              {dt(locale, "auth.serverToggle")}
+            {error && <div className="error">{error}</div>}
+            <button className="primary" type="submit" disabled={busy}>
+              {dt(locale, "auth.submit")}
             </button>
+            <button className="new-store" type="button" onClick={() => { setError(null); setRegistering(true); }}>
+              {dt(locale, "auth.register")}
+            </button>
+            <p className="muted">{dt(locale, "auth.sameAccount")}</p>
             {showServer && (
               <label>
                 {dt(locale, "auth.serverUrl")}
                 <input id="login-server" value={cloudUrl} onChange={(e) => setCloudUrl(e.target.value)} />
               </label>
             )}
-            {error && <div className="error">{error}</div>}
-            <button className="primary" type="submit" disabled={busy}>
-              {dt(locale, "auth.submit")}
-            </button>
-            <p className="muted">{dt(locale, "auth.sameAccount")}</p>
             <div className="auth-links">
               <button className="ghost" type="button" onClick={() => void api.openCloudPage("forgot", cloudUrl)}>
                 {dt(locale, "auth.forgot")}
               </button>
-              {/* правила Google Play: приложение не ведёт туда, где платят мимо магазина, а регистрация ведёт к тарифам */}
-              <button className="ghost" type="button" onClick={() => void api.openCloudPage(onPhone() ? "privacy" : "register", cloudUrl)}>
-                {dt(locale, onPhone() ? "help.privacy" : "auth.register")}
+              <button className="ghost" type="button" onClick={() => setShowServer((v) => !v)}>
+                {dt(locale, "auth.serverToggle")}
               </button>
             </div>
           </form>
@@ -186,9 +192,11 @@ export function ActivateScreen({
             </button>
           </div>
         )}
-        <button className="ghost" type="button" onClick={() => void api.unbindAccount().then(() => onActivated())}>
-          {dt(locale, "user.unbind")}
-        </button>
+        {(linked || choice) && (
+          <button className="ghost" type="button" onClick={() => void api.unbindAccount().then(() => onActivated())}>
+            {dt(locale, "user.unbind")}
+          </button>
+        )}
       </div>
     </div>
   );

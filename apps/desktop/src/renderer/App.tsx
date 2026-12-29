@@ -43,7 +43,8 @@ import type {
   SyncStatus,
   UserRecord,
 } from "../shared/types";
-import { ActivateScreen, LanguageToggle, PinScreen } from "./AuthScreens";
+import { ActivateScreen, PinScreen } from "./AuthScreens";
+import { LanguageToggle } from "./LanguageToggle";
 import { dt, unitLabel, type DesktopI18nKey } from "./i18n";
 import { CartRow } from "./CartRow";
 import { Icon, type IconName } from "./Icon";
@@ -108,7 +109,12 @@ export function App() {
   const scanRef = useRef<HTMLInputElement>(null);
   const tenderRef = useRef<HTMLInputElement>(null);
   const scanner = useMemo(() => new HidKeyboardWedgeScanner(), []);
-  const [locale, setLocale] = useState<Locale>("hy");
+  const [locale, showLocale] = useState<Locale>("hy");
+  // язык выбирает любой, кто стоит за кассой, и он остаётся после входа и перезапуска
+  const setLocale = (next: Locale) => {
+    showLocale(next);
+    void api.saveLocale(next);
+  };
   const [tab, setTab] = useState<PosTab>("pos");
   const [user, setUser] = useState<UserRecord | null>(null);
   const [users, setUsers] = useState<UserRecord[]>([]);
@@ -190,7 +196,7 @@ export function App() {
     const session = await api.getSession();
     setUser(session.user);
     setUsers(session.users);
-    setLocale(session.settings.locale);
+    showLocale(session.settings.locale);
     setSettings(session.settings);
     setGate(session.gate);
     setShiftOpen(Boolean(session.shift));
@@ -506,6 +512,7 @@ export function App() {
         locale={locale}
         onLocale={setLocale}
         defaultUrl={settings?.cloudUrl || "https://marketpro.am"}
+        linked={Boolean(settings?.boundEmail)}
         onActivated={applySession}
       />
     );
@@ -687,7 +694,10 @@ export function App() {
                 <h2>{dt(locale, needle ? "pos.found" : quickGoods.length > 0 ? "pos.quickTiles" : "pos.allGoods")}</h2>
                 <LowStock locale={locale} products={products} alerts={alerts} name={(p) => productName(locale, p)} />
               </div>
-              {goods.length === 0 ? <p className="hint">{dt(locale, needle ? "products.notFound" : "pos.quickTilesEmpty")}</p> : null}
+              {goods.length === 0 ? <p className="hint">{dt(locale, needle ? "products.notFound" : products.length === 0 ? "pos.noGoods" : "pos.quickTilesEmpty")}</p> : null}
+              {products.length === 0 && canStock && !needle ? (
+                <button className="accent first-goods" onClick={() => setTab("products")}>{dt(locale, "pos.addGoods")}</button>
+              ) : null}
               <div className="goods-grid">
                 {goods.map((p) => (
                   <button key={p.id} className="good" onClick={() => void addProduct(p, 1)}>
@@ -1294,7 +1304,7 @@ function HardwareView({ locale, settings, isOwner, onSaved }: { locale: Locale; 
         </section>
       </div>
       <div className="savebar">
-        <button className="accent" onClick={() => void window.marketpro.saveSettings(form).then((next) => { onSaved(next); setSaved(true); window.setTimeout(() => setSaved(false), 2500); })}>{dt(locale, "hw.save")}</button>
+        <button className="accent" onClick={() => void window.marketpro.saveSettings({ ...form, locale }).then((next) => { onSaved(next); setSaved(true); window.setTimeout(() => setSaved(false), 2500); })}>{dt(locale, "hw.save")}</button>
         {saved && <span className="tag ok">{dt(locale, "hw.saved")}</span>}
       </div>
     </div>

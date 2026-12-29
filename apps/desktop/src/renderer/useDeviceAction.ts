@@ -1,7 +1,21 @@
 import { useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
 import { hdmErrorCode, hdmErrorText } from "@marketpro/hdm-protocol";
-import { dt } from "./i18n";
+import { dt, type DesktopI18nKey } from "./i18n";
+
+/** Ответы сайта при регистрации. */
+const CLOUD_ERRORS: Record<string, DesktopI18nKey> = {
+  email_taken: "reg.err.email",
+  phone_taken: "reg.err.phone",
+  weak_password: "reg.err.password",
+  invalid_email: "reg.err.badEmail",
+  store_required: "reg.err.store",
+  consent_required: "reg.err.consent",
+  otp_invalid: "reg.err.code",
+  otp_required: "reg.err.code",
+  rate_limited: "reg.err.often",
+  mail_unavailable: "reg.err.mail",
+};
 
 /** Сообщение главного процесса словами для человека; незнакомое показываем как есть. */
 export function deviceErrorText(locale: Locale, raw: string): string {
@@ -9,7 +23,8 @@ export function deviceErrorText(locale: Locale, raw: string): string {
   if (text.startsWith("barcode_taken:")) return `${dt(locale, "error.barcodeTaken")} ${text.slice("barcode_taken:".length)}`;
   if (text.startsWith("cloud_error:")) {
     const body = JSON.parse(text.slice("cloud_error:".length)) as { code: string; hy?: string; ru?: string };
-    return (locale === "hy" ? body.hy : body.ru) || dt(locale, /credentials|password|invalid_email/.test(body.code) ? "error.credentials" : "error.login");
+    const known = CLOUD_ERRORS[body.code];
+    return (locale === "hy" ? body.hy : body.ru) || dt(locale, known ?? (/credentials|password|invalid_email/.test(body.code) ? "error.credentials" : "error.login"));
   }
   if (/fetch failed|ENOTFOUND|EAI_AGAIN|aborted due to timeout/i.test(text)) return dt(locale, "error.offlineLogin");
   if (text.startsWith("already_received")) return dt(locale, "receive.already");
