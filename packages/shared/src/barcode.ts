@@ -1,3 +1,5 @@
+import { emarkBarcode, parseEmark } from "./emark.js";
+
 export interface ParsedWeightBarcode {
   raw: string;
   prefix: string;
@@ -22,6 +24,15 @@ export function verifyEan13CheckDigit(barcode: string): boolean {
   const expected = (10 - (sum % 10)) % 10;
   const actual = barcode.charCodeAt(12) - 48;
   return expected === actual;
+}
+
+/** Контрольная цифра GTIN любой длины (8, 12, 13, 14 знаков). */
+export function verifyGtin(digits: string): boolean {
+  if (!/^\d{8}$|^\d{12,14}$/.test(digits)) return false;
+  const full = digits.padStart(14, "0");
+  let sum = 0;
+  for (let i = 0; i < 13; i += 1) sum += (full.charCodeAt(i) - 48) * (i % 2 === 0 ? 3 : 1);
+  return (10 - (sum % 10)) % 10 === full.charCodeAt(13) - 48;
 }
 
 /**
@@ -116,6 +127,8 @@ export interface BarcodeMatchResult<T extends MultiBarcodeProduct> {
   product: T;
   qty: number;
   isWeight: boolean;
+  /** Считан код маркировки: он уходит на ՀԴՄ вместе с чеком. */
+  mark?: string;
 }
 
 /**
@@ -126,6 +139,11 @@ export function matchProductByBarcode<T extends MultiBarcodeProduct>(
   scanned: string,
   products: readonly T[]
 ): BarcodeMatchResult<T> | null {
+  const emark = parseEmark(scanned);
+  if (emark) {
+    const found = matchProductByBarcode(emarkBarcode(emark.gtin), products) ?? matchProductByBarcode(emark.gtin, products);
+    return found && !found.isWeight ? { ...found, mark: emark.code } : null;
+  }
   const clean = scanned.trim();
   if (!clean) return null;
 

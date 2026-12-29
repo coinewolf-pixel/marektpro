@@ -18,6 +18,8 @@ export const HDM_OP = {
   DATE_TIME: 12,
   /** §4.4.1: 15 = список платёжных систем устройства. */
   PAYMENT_SYSTEMS: 15,
+  /** §4.9: проверка одного кода маркировки, ничего не печатает и не продаёт. */
+  CHECK_EMARK: 16,
 } as const;
 
 export type HdmOpCode = (typeof HDM_OP)[keyof typeof HDM_OP];

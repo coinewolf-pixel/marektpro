@@ -1,4 +1,4 @@
-import { hasPermission, isMixedSplit } from "@marketpro/shared";
+import { hasPermission, isMixedSplit, parseEmark } from "@marketpro/shared";
 import {
   getQueues,
   listProducts,
@@ -78,6 +78,7 @@ export async function POST(request: Request) {
       const method = body.paymentMethod ?? "cash";
       const lines = (body.lines ?? []).filter((l) => l.qty > 0);
       if (lines.length === 0) return ok({ error: "empty_cart" }, 400);
+      if (lines.some((l) => l.marks?.some((code) => parseEmark(String(code))?.code !== code))) return ok({ error: "EMARK_REJECTED" }, 400);
       const cash = method === "cash" ? Number.MAX_SAFE_INTEGER : method === "mixed" ? Math.max(0, Math.round(body.cashAmd ?? 0)) : 0;
       // смену и ՀԴՄ проверяет сама касса: у неё самое свежее состояние; цены берём из каталога сервера, а не из браузера
       const preview = await previewSale(session.storeId, lines, { cash: 0, card: 0, idram: 0 }, till.branchId, till.terminalId);
@@ -95,6 +96,7 @@ export async function POST(request: Request) {
             qty: item.qty,
             unitPriceAmd: item.price,
             discountPct: lines[idx]?.discountPct ?? 0,
+            ...(lines[idx]?.marks?.length ? { marks: lines[idx]!.marks } : {}),
           })),
           paymentMethod: method,
           cashAmd: Math.min(cash, preview.total),

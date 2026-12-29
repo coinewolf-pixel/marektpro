@@ -145,6 +145,18 @@ CREATE INDEX IF NOT EXISTS idx_receipts_created ON receipts(created_at);
 CREATE INDEX IF NOT EXISTS idx_receipts_original ON receipts(original_receipt_id);
 CREATE INDEX IF NOT EXISTS idx_cash_ops_shift ON cash_ops(shift_id);
 
+-- Коды маркировки E-Mark проданных единиц: один код продаётся один раз, а возврат находит чек по коду с пачки.
+CREATE TABLE IF NOT EXISTS emarks (
+  code TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL,
+  receipt_id TEXT NOT NULL REFERENCES receipts(id),
+  rpid INTEGER NOT NULL,
+  sold_at TEXT NOT NULL,
+  returned_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_emarks_product ON emarks(product_id);
+CREATE INDEX IF NOT EXISTS idx_emarks_receipt ON emarks(receipt_id);
+
 -- Чек отправлен на ՀԴՄ, а ответа ещё нет. Строка появляется до печати и уходит вместе с записью чека,
 -- поэтому обрыв связи или выключение компьютера не теряют продажу.
 CREATE TABLE IF NOT EXISTS fiscal_pending (

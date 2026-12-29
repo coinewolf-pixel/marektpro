@@ -1,3 +1,5 @@
+import { sameGoods } from "./pick.js";
+
 /** Один случайный кадр может прочитаться неверно, поэтому код принимается, когда его увидели дважды подряд. */
 const CONFIRM_MS = 700;
 /** Тот же товар считается второй раз, только когда его убрали от камеры и поднесли снова. */
@@ -12,6 +14,11 @@ export class ScanGate {
   /** true: код пора отдать кассе. */
   see(code: string, nowMs: number): boolean {
     if (code === this.accepted && nowMs - this.acceptedSeenAt < GONE_MS) {
+      this.acceptedSeenAt = nowMs;
+      return false;
+    }
+    // пачка ещё перед камерой, и вместо кода маркировки прочитался её обычный штрихкод: это тот же товар
+    if (this.accepted && nowMs - this.acceptedSeenAt < GONE_MS && sameGoods(this.accepted, code)) {
       this.acceptedSeenAt = nowMs;
       return false;
     }
@@ -40,4 +47,11 @@ export function visiblePart(video: { width: number; height: number }, box: { wid
   const width = Math.min(video.width, box.width / scale);
   const height = Math.min(video.height, box.height / scale);
   return { x: (video.width - width) / 2, y: (video.height - height) / 2, width, height };
+}
+
+/** Середина видимой части кадра без уменьшения: здесь держат мелкие коды. */
+export function centerPart(part: Rect, maxSide: number): Rect {
+  const width = Math.min(part.width, maxSide, Math.max(part.width / 2, 320));
+  const height = Math.min(part.height, maxSide);
+  return { x: part.x + (part.width - width) / 2, y: part.y + (part.height - height) / 2, width, height };
 }

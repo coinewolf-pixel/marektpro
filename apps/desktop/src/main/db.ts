@@ -335,7 +335,8 @@ export class MarketProDb {
       if (list) list.push(row.barcode);
       else barcodes.set(row.product_id, [row.barcode]);
     }
-    return rows.map((row) => this.hydrateProduct(row, barcodes.get(row.id) ?? []));
+    const marked = new Set((this.sqlite.prepare("SELECT DISTINCT product_id AS id FROM emarks").all() as Array<{ id: string }>).map((row) => row.id));
+    return rows.map((row) => this.hydrateProduct(row, barcodes.get(row.id) ?? [], marked.has(row.id)));
   }
 
   getProduct(id: string): ProductRecord | null {
@@ -895,6 +896,7 @@ export class MarketProDb {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const decStock = this.sqlite.prepare("UPDATE products SET stock_qty = stock_qty - ?, updated_at = ? WHERE id = ?");
+      const saveMark = this.sqlite.prepare("INSERT OR REPLACE INTO emarks (code, product_id, receipt_id, rpid, sold_at, returned_at) VALUES (?, ?, ?, ?, ?, NULL)");
       for (const row of normalized) {
         insertItem.run(
           generateIdempotencyKey(),
@@ -911,6 +913,7 @@ export class MarketProDb {
           row.total
         );
         decStock.run(row.item.qty, createdAt, row.product.id);
+        for (const code of row.item.marks ?? []) saveMark.run(code, row.product.id, receiptId, row.rpid, createdAt);
       }
 
       this.insertOutbox(idempotencyKey, "SALE_COMPLETED", {
@@ -932,6 +935,7 @@ export class MarketProDb {
           unitPriceAmd: row.item.unitPriceAmd,
           discountAmd: row.discountAmd,
           lineTotalAmd: row.total,
+          ...(row.item.marks?.length ? { marks: row.item.marks } : {}),
         })),
         fiscal: input.fiscal,
         createdAt,
@@ -1039,12 +1043,12 @@ export class MarketProDb {
     return row ? this.getReceipt(row.id) : null;
   }
 
-  previewReturn(originalReceiptId: string, items: Array<{ rpid: number; quantity: number }>, preferredMethod: "proportional" | "cash" | "card" = "proportional") {
+  previewReturn(originalReceiptId: string, items: ReturnInput["items"], preferredMethod: "proportional" | "cash" | "card" = "proportional") {
     const original = this.getReceipt(originalReceiptId);
     if (!original || original.type !== "sale") throw new Error("Original sale receipt not found");
     const already = this.returnedAmounts(originalReceiptId);
     let refundAmount = 0;
-    const returnItems: Array<{ rpid: number; quantity: number; lineRefundAmd: number; productId: string }> = [];
+    const returnItems: Array<{ rpid: number; quantity: number; lineRefundAmd: number; productId: string; marks?: string[] }> = [];
     for (const req of items) {
       const line = original.items.find((i) => i.rpid === req.rpid);
       if (!line) throw new Error(`Unknown rpid ${req.rpid}`);
@@ -1052,13 +1056,16 @@ export class MarketProDb {
       if (req.quantity <= 0 || req.quantity - (line.qty - alreadyQty) > 1e-9) {
         throw new Error("Return quantity exceeds remaining");
       }
+      // чек возвращают целиком: коды всех его единиц известны, перечислять их не нужно
+      const marks = req.marks ?? (Math.abs(req.quantity - (line.qty - alreadyQty)) < 1e-9 ? line.marks : undefined);
+      if (marks?.length && (marks.length > Math.ceil(req.quantity) || marks.some((code) => !line.marks?.includes(code)))) throw new Error("EMARK_RETURN");
       // последняя часть строки забирает остаток, иначе сотые терялись бы на округлении
       const rest = Math.abs(req.quantity - (line.qty - alreadyQty)) < 1e-9;
       const lineRefundAmd = rest
         ? roundMoney(line.lineTotalAmd - (already.amdByRpid[req.rpid] ?? 0))
         : roundMoney((line.lineTotalAmd * req.quantity) / line.qty);
       refundAmount = roundMoney(refundAmount + lineRefundAmd);
-      returnItems.push({ rpid: req.rpid, quantity: req.quantity, lineRefundAmd, productId: line.productId });
+      returnItems.push({ rpid: req.rpid, quantity: req.quantity, lineRefundAmd, productId: line.productId, ...(marks?.length ? { marks } : {}) });
     }
     const split = calculateRefundSplit(
       {
@@ -1117,6 +1124,7 @@ export class MarketProDb {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const restore = this.sqlite.prepare("UPDATE products SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ?");
+      const freeMark = this.sqlite.prepare("UPDATE emarks SET returned_at = ? WHERE code = ? AND receipt_id = ?");
       for (const row of preview.returnItems) {
         const originalLine = preview.original.items.find((i) => i.rpid === row.rpid)!;
         insertItem.run(
@@ -1134,6 +1142,7 @@ export class MarketProDb {
           row.lineRefundAmd
         );
         restore.run(row.quantity, createdAt, originalLine.productId);
+        for (const code of row.marks ?? []) freeMark.run(createdAt, code, preview.original.id);
       }
 
       this.insertOutbox(idempotencyKey, "RETURN_COMPLETED", {
@@ -1162,6 +1171,7 @@ export class MarketProDb {
     const row = this.sqlite.prepare("SELECT * FROM receipts WHERE id = ?").get(id) as Record<string, unknown> | undefined;
     if (!row) return null;
     const items = this.sqlite.prepare("SELECT * FROM receipt_items WHERE receipt_id = ? ORDER BY rpid").all(id) as Array<Record<string, unknown>>;
+    const marks = this.marksOf(id);
     return {
       id: String(row.id),
       idempotencyKey: String(row.idempotency_key),
@@ -1189,6 +1199,7 @@ export class MarketProDb {
         unitPriceAmd: Number(item.unit_price_amd),
         discountAmd: Number(item.discount_amd),
         lineTotalAmd: Number(item.line_total_amd),
+        ...(marks.has(Number(item.rpid)) ? { marks: marks.get(Number(item.rpid)) } : {}),
       })),
     };
   }
@@ -1387,11 +1398,35 @@ export class MarketProDb {
       );
   }
 
+  private isMarked(productId: string): boolean {
+    return Boolean(this.sqlite.prepare("SELECT 1 FROM emarks WHERE product_id = ? LIMIT 1").get(productId));
+  }
+
+  /** Когда продали эту пачку. null: код ещё не продавали или товар вернули. */
+  emarkSoldAt(code: string): string | null {
+    const row = this.sqlite.prepare("SELECT sold_at FROM emarks WHERE code = ? AND returned_at IS NULL").get(code) as { sold_at: string } | undefined;
+    return row?.sold_at ?? null;
+  }
+
+  /** Возврат без бумажного чека: находим продажу по коду с самой пачки. */
+  saleByEmark(code: string): ReceiptRecord | null {
+    const row = this.sqlite.prepare("SELECT receipt_id FROM emarks WHERE code = ? AND returned_at IS NULL").get(code) as { receipt_id: string } | undefined;
+    return row ? this.getReceipt(row.receipt_id) : null;
+  }
+
+  private marksOf(receiptId: string): Map<number, string[]> {
+    const marks = new Map<number, string[]>();
+    for (const row of this.sqlite.prepare("SELECT rpid, code FROM emarks WHERE receipt_id = ? AND returned_at IS NULL ORDER BY rowid").all(receiptId) as Array<{ rpid: number; code: string }>) {
+      marks.set(row.rpid, [...(marks.get(row.rpid) ?? []), row.code]);
+    }
+    return marks;
+  }
+
   private barcodesOf(productId: string): string[] {
     return (this.sqlite.prepare("SELECT barcode FROM product_barcodes WHERE product_id = ? ORDER BY rowid").all(productId) as Array<{ barcode: string }>).map((b) => b.barcode);
   }
 
-  private hydrateProduct(row: ProductRow, barcodes = this.barcodesOf(row.id)): ProductRecord {
+  private hydrateProduct(row: ProductRow, barcodes = this.barcodesOf(row.id), marked = this.isMarked(row.id)): ProductRecord {
     return {
       id: row.id,
       sku: row.sku,
@@ -1409,6 +1444,7 @@ export class MarketProDb {
       isQuickTile: row.is_quick_tile === 1,
       minStockQty: row.min_stock_qty,
       barcodes,
+      marked,
       updatedAt: row.updated_at,
     };
   }

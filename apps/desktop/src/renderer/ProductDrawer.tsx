@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { generateInternalBarcode, parsePrice, suggestQuickTile, type Locale } from "@marketpro/shared";
+import { generateInternalBarcode, parsePrice, plainBarcode, suggestQuickTile, type Locale } from "@marketpro/shared";
+import { listenForScans } from "../devices/scanner";
 import type { BarcodeAnswer, MasterCatalogHit, ProductRecord } from "../shared/types";
 import { AtgField } from "./AtgField";
 import { CameraButton, CameraScan } from "./Camera";
@@ -63,8 +64,10 @@ const splitCodes = (value: string) => value.split(/[,\s]+/).filter(Boolean);
 const toInt = (value: string) => Math.max(0, Math.round(Number(value) || 0));
 
 /** Карточка товара: новая (со штрихкодом из приёмки или пустая) либо правка существующей. */
-export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
+export function ProductDrawer({ locale, initial, canCost, note, onClose, onSaved }: {
   locale: Locale;
+  /** Почему карточка открылась сама. */
+  note?: string;
   initial: ProductForm;
   canCost: boolean;
   onClose: () => void;
@@ -131,6 +134,12 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
     if (!form.id) void fillByBarcode(list[0] ?? "");
   };
 
+  const addScanned = (code: string) => setBarcodes([...new Set([...splitCodes(form.barcodes), plainBarcode(code)])].join(", "));
+  // скан, где бы ни стоял курсор, попадает в штрихкоды, а не в цену или название
+  const latestScan = useRef(addScanned);
+  latestScan.current = addScanned;
+  useEffect(() => listenForScans((code) => latestScan.current(code), () => false), []);
+
   // новый товар по отсканированному коду: если он есть в общем каталоге, название и ԱՏԳ подставятся сами
   useEffect(() => {
     if (!initial.id) void fillByBarcode(splitCodes(initial.barcodes)[0] ?? "");
@@ -161,6 +170,7 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
           <button data-back className="icon-btn" aria-label={dt(locale, "products.cancel")} onClick={onClose}>×</button>
         </div>
         <div className="drawer-body">
+          {note ? <p className="hint">{note}</p> : null}
           <div className="formgrid">
             {camera && (
               <div className="span2">
@@ -169,7 +179,7 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
                   onClose={() => setCamera(false)}
                   onScan={(code) => {
                     setCamera(false);
-                    setBarcodes([...new Set([...splitCodes(form.barcodes), code])].join(", "));
+                    addScanned(code);
                   }}
                 />
               </div>
@@ -209,7 +219,7 @@ export function ProductDrawer({ locale, initial, canCost, onClose, onSaved }: {
             <label>{dt(locale, "products.nameRu")}<input value={form.nameRu} onChange={(e) => { const nameRu = e.target.value; setForm({ ...form, nameRu }); void lookupCatalog(nameRu); }} /></label>
             <label>{dt(locale, "products.brand")}<input value={form.brand} maxLength={80} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></label>
             <AtgField locale={locale} value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} onValid={setCodeOk} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
-            <label>{dt(locale, "products.price")}<input type="number" min={0} value={form.salePriceAmd || ""} onChange={(e) => setForm({ ...form, salePriceAmd: toInt(e.target.value) })} /></label>
+            <label>{dt(locale, "products.price")}<input type="number" min={0} autoFocus={Boolean(note)} value={form.salePriceAmd || ""} onChange={(e) => setForm({ ...form, salePriceAmd: toInt(e.target.value) })} /></label>
             {canCost && (
               <label>{dt(locale, "products.cost")}<input type="number" min={0} step="0.01" value={form.costPriceAmd ?? ""} onChange={(e) => setForm({ ...form, costPriceAmd: parsePrice(e.target.value) })} /></label>
             )}

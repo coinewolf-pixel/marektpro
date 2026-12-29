@@ -1,6 +1,6 @@
 import type { AppUpdater } from "./updater.js";
 import { app, ipcMain, shell } from "electron";
-import { assertPermission, formatAmdAmount, hasPermission, t, type Permission, type Role } from "@marketpro/shared";
+import { assertPermission, formatAmdAmount, hasPermission, parseEmark, plainBarcode, t, type Permission, type Role } from "@marketpro/shared";
 import type { ProblemArea } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
 import { resolveScan } from "./runtime.js";
@@ -16,7 +16,7 @@ import { HELP_LINKS, remoteTools, startTool, supportContacts } from "./remote-he
 import { cloudPageUrl } from "../shared/cloud-url.js";
 import { cartTotalAmd } from "../shared/money.js";
 import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
-import type { BarcodeAnswer, CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, PrintImage, RegisterInput, RemoteTool, ReturnInput, SlipTag, StockReceiveInput, UserRecord } from "../shared/types.js";
+import type { BarcodeAnswer, CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, PrintImage, RegisterInput, RemoteTool, ReturnInput, ScanMatch, SlipTag, StockReceiveInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
 let pendingLoginUserId: string | null = null;
@@ -283,11 +283,12 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     return db.searchProducts(query).map((p) => publicProduct(user.role, p));
   });
 
-  ipcMain.handle("products:scan", async (_e, barcode: string) => {
-    requirePerm("pos");
+  ipcMain.handle("products:scan", async (_e, barcode: string): Promise<ScanMatch | null> => {
+    const user = requirePerm("pos");
     const match = resolveScan(db, barcode);
     if (!match) return null;
-    return { product: match.product, qty: match.qty, isWeight: match.isWeight };
+    const markSoldAt = match.mark ? db.emarkSoldAt(match.mark) : null;
+    return { product: publicProduct(user.role, match.product), qty: match.qty, isWeight: match.isWeight, ...(match.mark ? { mark: match.mark } : {}), ...(markSoldAt ? { markSoldAt } : {}) };
   });
 
   ipcMain.handle("stock:deliveries", async () => {
@@ -356,7 +357,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
 
   ipcMain.handle("catalog:barcode", async (_e, barcode: string): Promise<BarcodeAnswer> => {
     requirePerm("stock");
-    const code = String(barcode ?? "").trim();
+    const code = plainBarcode(String(barcode ?? ""));
     const local = db.searchMasterCatalog(code, 20, true).find((hit) => hit.barcode === code);
     if (local) return { hit: local, asked: true };
     // незнакомый штрихкод: на сайте база на миллионы товаров, держать её на каждой кассе незачем
@@ -377,6 +378,12 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
   ipcMain.handle("receipts:list", async () => {
     requirePerm("pos_return");
     return db.listReceipts();
+  });
+
+  ipcMain.handle("receipts:byEmark", async (_e, scanned: string) => {
+    requirePerm("pos_return");
+    const mark = parseEmark(String(scanned ?? ""));
+    return mark ? db.saleByEmark(mark.code) : null;
   });
 
   ipcMain.handle("receipts:get", async (_e, id: string) => {

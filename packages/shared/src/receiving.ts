@@ -1,4 +1,5 @@
 import { matchProductByBarcode, parseWeightBarcode, type MultiBarcodeProduct } from "./barcode.js";
+import { plainBarcode } from "./emark.js";
 
 /** Строка приёмки. Без productId это код, которого ещё нет в базе: он ждёт карточку товара. */
 export interface ReceiveLine {
@@ -41,7 +42,8 @@ export function receiveProduct(lines: ReceiveLine[], productId: string, qty = 1)
 
 /** Скан: штука прибавляет 1, весовая этикетка прибавляет вес. */
 export function receiveScan(lines: ReceiveLine[], scanned: string, products: readonly MultiBarcodeProduct[]): ReceiveLine[] {
-  const code = scanned.trim();
+  // на складе номер самой пачки не нужен: из кода маркировки берём штрихкод
+  const code = plainBarcode(scanned);
   if (!code) return lines;
   const match = matchProductByBarcode(code, products);
   if (match) return receiveProduct(lines, match.product.id, match.qty);

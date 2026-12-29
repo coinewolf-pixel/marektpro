@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ICON_PATHS } from "@marketpro/shared";
 import { createDecoder } from "./decoder.js";
-import { ScanGate, visiblePart } from "./gate.js";
+import { ScanGate, centerPart, visiblePart } from "./gate.js";
 
 const FRAME_MS = 90;
 const DECODE_WIDTH = 900;
@@ -68,7 +68,7 @@ export function CameraScanner({ wasmUrl, texts, message, paused = false, onScan,
     const open = async () => {
       if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("no camera api"), { name: "NotFoundError" });
       const [camera, decode] = await Promise.all([
-        navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } }),
+        navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } }),
         createDecoder(wasmUrl),
       ]);
       stream = camera;
@@ -83,10 +83,14 @@ export function CameraScanner({ wasmUrl, texts, message, paused = false, onScan,
 
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d", { willReadFrequently: true })!;
+      let close = false;
       const look = async () => {
         if (stopped) return;
         if (!latest.current.paused && !document.hidden && video.videoWidth > 0) {
-          const part = visiblePart({ width: video.videoWidth, height: video.videoHeight }, { width: video.clientWidth, height: video.clientHeight });
+          // через кадр смотрим только середину без уменьшения: квадратик маркировки на пачке меньше сантиметра
+          close = !close;
+          const seen = visiblePart({ width: video.videoWidth, height: video.videoHeight }, { width: video.clientWidth, height: video.clientHeight });
+          const part = close ? centerPart(seen, DECODE_WIDTH) : seen;
           const scale = Math.min(1, DECODE_WIDTH / part.width);
           canvas.width = Math.round(part.width * scale);
           canvas.height = Math.round(part.height * scale);

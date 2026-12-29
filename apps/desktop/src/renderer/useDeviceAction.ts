@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
-import { hdmErrorCode, hdmErrorText } from "@marketpro/hdm-protocol";
+import { hdmErrorCode, hdmErrorText, problemText } from "@marketpro/hdm-protocol";
 import { dt, type DesktopI18nKey } from "./i18n";
 
 /** Ответы сайта при регистрации. */
@@ -39,6 +39,9 @@ export function deviceErrorText(locale: Locale, raw: string): string {
   if (text.includes("RECEIPT_NUMBER")) return dt(locale, "error.receiptNumber");
   if (text.includes("RETURN_NO_FISCAL")) return dt(locale, "error.returnNoFiscal");
   if (text.includes("PRODUCT_NOT_SYNCED")) return dt(locale, "error.productMissing");
+  // код маркировки: рядом с пояснением видно, какая это упаковка
+  const emark = /EMARK_(?:REJECTED|SOLD|RETURN)\s*(.*?…\S+)?/.exec(text);
+  if (emark) return `${problemText(locale, text)} ${emark[1] ?? ""}`.trim();
   const hdmCode = hdmErrorCode(text);
   if (hdmCode !== null) return hdmErrorText(locale, hdmCode);
   if (text.includes("CLOSING_CASH")) return dt(locale, "error.closingCash");

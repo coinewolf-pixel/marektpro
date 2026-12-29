@@ -55,7 +55,8 @@ Every fiscal receipt (except prepayment receipts) MUST list each item individual
 | `9` | `REPORT` | Print report: `reportType: 1` = X-report, `reportType: 2` = Z-report. `startDate` and `endDate` are **mandatory**: without them the device prints an empty period (`00-01-00`) and "no transactions". Built by `buildReportPayload()`: milliseconds, at most two months (error 170), no filters (more than one is error 169). The manual does not state the unit; if a device answers 170 to a short period, the client repeats once in seconds |
 | `10` | `LOOKUP_RETURN` | **Read-only** lookup of original returnable receipt data by `crn` + `receiptId` |
 | `11` | `CASH_IN_OUT` | Cash drawer deposit (`isCashIn: true`) / withdrawal (`isCashIn: false`) |
-| `13` | `DATE_TIME` | Get device date/time / test check (per firmware revision) |
+| `12` | `DATE_TIME` | Get device date/time (`13` prints a sample receipt, never use it as a connection test) |
+| `16` | `CHECK_EMARK` | Check one E-Mark code (`eMark`), prints nothing (§4.9) |
 
 > **CRITICAL:** Operation `10` is **strictly read-only** (*«ՀԴՄ վերադարձվող կտրոնի ստացում»*). It registers nothing. To print and register a customer refund, ALWAYS send **Operation `6`** (*«ՀԴՄ վերադարձի կտրոնի տպում»*).
 
@@ -98,6 +99,15 @@ Every fiscal receipt (except prepayment receipts) MUST list each item individual
 - **Exact money (§4.5.4):** amounts have at most 2 decimals, quantities 3, every result rounds half up to 0.01. The device computes the total itself and refuses a payment that differs (152, 167, 168), so the till, the site and the receipt all use `lineMoney()` / `sumMoney()` from `@marketpro/shared`. Never round a weighed or discounted line to whole drams.
 - `discountType`: `1` = percent, `2` = amount per unit, `4` = amount for the whole line. `fiscalDiscount()` sends `4` when a percent could round differently on the device.
 - `productName`, `productCode`, `unit`: at most 50 characters (161, 162, 163). `buildSalePayload()` shortens them; the till's own records keep the full name.
+
+### E-Mark codes (`eMarks`, §4.5.4 and §4.5.7)
+Since 01.01.2027 most groceries, sweets, frozen food, cosmetics, phones, tyres and medical goods carry a Data Matrix / QR marking code (tobacco since 15.03.2023, more groups from 01.04.2027). The till MUST send the code of every sold unit with the sale receipt; the code leaves circulation.
+- `eMarks`: array of strings at the top level of Op 4 and Op 6, one per unit. Never sent when there are none, never with a prepayment (194).
+- Each code: 29–110 characters, ASCII 33–126 plus the separator GS (29, `\u001d` in JSON). Case and every sign matter. Refusals: 195 (bad code), 196 (another country).
+- Forms: `01` + GTIN-14 + `21` + serial + GS + `91`/`92`/`93` + check; cigarette pack: 29 characters, GTIN-14 + serial 7 + price 4 + check 4.
+- Parsing, the barcode behind the code and the rules of the cart live in `packages/shared/src/emark.ts`; keyboard-wedge reading (any layout, Caps Lock, GS as Ctrl+], F8 or Alt+029) in `scan-buffer.ts`; the camera in `packages/camera`.
+- One code is sold once: table `emarks` in the till's SQLite. A return frees it and finds the receipt by the pack itself.
+- A missing code never blocks the sale: the cashier sees which packs are left and may sell without it.
 
 ### When the device does not answer
 A lost connection after Op 4 or Op 6 does not mean the receipt was not printed. The till writes `fiscal_pending` before printing and removes it in the same transaction that stores the receipt. On silence it reads the next receipt number with Op 10: found with the same total → recorded; the last known receipt is readable and the next is not → not printed (cash only); otherwise the cashier answers from the paper.

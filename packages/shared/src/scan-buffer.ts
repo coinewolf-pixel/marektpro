@@ -1,3 +1,5 @@
+import { GS, parseEmark } from "./emark.js";
+
 /**
  * Сканер штрихкода работает как клавиатура, поэтому при армянской раскладке вместо цифр
  * приходят буквы («ձ», «յ», «օ»…). Физическая клавиша при этом та же, и код восстанавливается по ней.
@@ -7,17 +9,103 @@ export function physicalDigit(code: string | undefined, shift = false): string |
   return /^(?:Digit|Numpad)(\d)$/.exec(code)?.[1] ?? null;
 }
 
+const SHIFT_DIGITS = ")!@#$%^&*(";
+const SIGN_KEYS: Record<string, string> = {
+  Minus: "-_",
+  Equal: "=+",
+  BracketLeft: "[{",
+  BracketRight: "]}",
+  Backslash: "\\|",
+  Semicolon: ";:",
+  Quote: "'\"",
+  Backquote: "`~",
+  Comma: ",<",
+  Period: ".>",
+  Slash: "/?",
+  NumpadDecimal: "..",
+  NumpadDivide: "//",
+  NumpadMultiply: "**",
+  NumpadSubtract: "--",
+  NumpadAdd: "++",
+};
+
+/** Знак американской раскладки: сканер нажимает клавиши по ней, какую бы раскладку ни выбрал кассир. Caps Lock тоже не мешает. */
+export function physicalChar(code: string | undefined, shift = false): string | null {
+  if (!code) return null;
+  const letter = /^Key([A-Z])$/.exec(code)?.[1];
+  if (letter) return shift ? letter : letter.toLowerCase();
+  const digit = /^Digit(\d)$/.exec(code)?.[1];
+  if (digit) return shift ? SHIFT_DIGITS[Number(digit)]! : digit;
+  const pad = /^Numpad(\d)$/.exec(code)?.[1];
+  return pad ?? SIGN_KEYS[code]?.[shift ? 1 : 0] ?? null;
+}
+
 export interface ScanKey {
   key: string;
   code?: string;
   shiftKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
 }
 
-/** Собирает код, пока сканер «печатает» в поле, и отдаёт его цифрами по Enter. */
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "CapsLock"]);
+
+/**
+ * Собирает код маркировки из нажатий сканера. В нём важны регистр и каждый знак, а разделитель GS (29)
+ * сканеры передают по-разному: Ctrl+], F8 или Alt и цифрами 029.
+ */
+export class EmarkKeys {
+  private text = "";
+  private alt = "";
+
+  reset(): void {
+    this.text = "";
+    this.alt = "";
+  }
+
+  private flushAlt(): void {
+    const value = Number(this.alt);
+    if (this.alt && value > 0 && value < 128) this.text += String.fromCharCode(value);
+    this.alt = "";
+  }
+
+  /** true: нажатие принадлежит сканеру, программе его отдавать не нужно (Ctrl+], F8, Alt+цифры). */
+  feed(event: ScanKey): boolean {
+    if (MODIFIERS.has(event.key)) {
+      if (event.key === "Alt") this.flushAlt();
+      return false;
+    }
+    const pad = event.altKey ? /^Numpad(\d)$/.exec(event.code ?? "")?.[1] : undefined;
+    if (pad) {
+      this.alt += pad;
+      return true;
+    }
+    this.flushAlt();
+    if (event.key === GS || event.key === "F8" || (event.ctrlKey && (event.code === "BracketRight" || event.key === "]"))) {
+      // без начатого кода это обычное нажатие человека
+      if (!this.text) return false;
+      this.text += GS;
+      return true;
+    }
+    if (event.key.length === 1 || event.key === "Dead") this.text += physicalChar(event.code, event.shiftKey) ?? (event.key.length === 1 ? event.key : "");
+    return false;
+  }
+
+  /** Enter: код маркировки, если это он. */
+  take(): string | null {
+    this.flushAlt();
+    const mark = parseEmark(this.text);
+    this.reset();
+    return mark?.code ?? null;
+  }
+}
+
+/** Собирает код, пока сканер «печатает» в поле, и отдаёт его по Enter: цифрами или целиком, если это код маркировки. */
 export class ScanBuffer {
   private digits = "";
   private onlyDigits = true;
   private lastAt = 0;
+  private readonly mark = new EmarkKeys();
 
   constructor(
     private readonly maxPauseMs = 300,
@@ -28,6 +116,7 @@ export class ScanBuffer {
     this.digits = "";
     this.onlyDigits = true;
     this.lastAt = 0;
+    this.mark.reset();
   }
 
   /** Следующий символ начнёт новый код: после паузы или Enter. */
@@ -35,17 +124,18 @@ export class ScanBuffer {
     return nowMs - this.lastAt > this.maxPauseMs;
   }
 
-  /** Возвращает код после Enter, если всё введено цифровыми клавишами; иначе null, и поле читается как текст. */
+  /** Возвращает код после Enter, если всё введено цифровыми клавишами или это код маркировки; иначе null, и поле читается как текст. */
   feed(event: ScanKey, nowMs: number): string | null {
     if (this.startsAt(nowMs)) this.reset();
     this.lastAt = nowMs;
     if (event.key === "Enter") {
-      const code = this.onlyDigits && this.digits.length >= this.minLength ? this.digits : null;
+      const code = this.mark.take() ?? (this.onlyDigits && this.digits.length >= this.minLength ? this.digits : null);
       this.reset();
       return code;
     }
-    if (event.key.length !== 1) {
-      if (event.key !== "Shift") this.onlyDigits = false;
+    this.mark.feed(event);
+    if (event.key.length !== 1 || event.ctrlKey || event.altKey) {
+      if (!MODIFIERS.has(event.key)) this.onlyDigits = false;
       return null;
     }
     const digit = physicalDigit(event.code, event.shiftKey) ?? (/^\d$/.test(event.key) ? event.key : null);
@@ -70,6 +160,11 @@ export interface ScanEvent extends ScanKey {
   metaKey: boolean;
   preventDefault(): void;
   stopPropagation(): void;
+}
+
+/** Клавиши, которыми сканер передаёт разделитель GS: их нельзя принять за команду браузера или кассы. */
+export function isScannerControl(event: ScanKey): boolean {
+  return MODIFIERS.has(event.key) || (Boolean(event.ctrlKey) && event.code === "BracketRight") || (Boolean(event.altKey) && /^Numpad\d$/.test(event.code ?? ""));
 }
 
 type ScanListener = (event: ScanEvent) => void;
@@ -102,7 +197,7 @@ export function attachScanner(target: ScanTarget, onScan: (code: string) => void
   let field: TextField | null = null;
   let textBefore = "";
   const onKey: ScanListener = (event) => {
-    if (event.ctrlKey || event.altKey || event.metaKey || isBlocked()) return buffer.reset();
+    if (isBlocked() || event.metaKey || ((event.ctrlKey || event.altKey) && !isScannerControl(event))) return buffer.reset();
     const now = Date.now();
     if (event.key.length === 1 && buffer.startsAt(now)) {
       field = textField(event.target);

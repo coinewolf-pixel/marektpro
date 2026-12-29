@@ -15,6 +15,9 @@ describe("deviceErrorText", () => {
       expect(deviceErrorText("ru", ipc(raw)), raw).toMatch(/^[А-ЯЁ]|^ՀԴՄ не/);
     }
   });
+  it("names the pack whose marking code was refused", () => {
+    expect(deviceErrorText("ru", ipc("EMARK_REJECTED Կաթ 1լ …K9q&zW (response code 195)"))).toBe("ՀԴՄ не принял QR-код маркировки. Уберите его в строке товара и отсканируйте ещё раз. Կաթ 1լ …K9q&zW");
+  });
   it("keeps the ՀԴՄ code for support", () => {
     expect(deviceErrorText("ru", ipc("ՀԴՄ response code 178"))).toContain("178");
   });
