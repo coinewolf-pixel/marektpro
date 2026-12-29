@@ -19,8 +19,22 @@ const HOUR = 3_600_000;
 /** Столько места на диске остаётся базе магазинов: подсказки не стоят остановившейся кассы. */
 const KEEP_FREE_BYTES = 2_000_000_000;
 
-export type OpenCatalogSource = "uhtt" | "catalog_app" | "open_food_facts";
-const SOURCES: Record<number, OpenCatalogSource> = { 1: "uhtt", 2: "catalog_app", 3: "open_food_facts" };
+/** Номера источников задаёт tools/barcodes/build.ts. */
+const SOURCES = {
+  1: "uhtt",
+  2: "catalog_app",
+  3: "open_food_facts",
+  4: "armenia",
+  5: "serbia_prices",
+  6: "bc_liquor",
+  7: "perfumes",
+  8: "french_medicines",
+  9: "usda",
+} as const;
+export type OpenCatalogSource = (typeof SOURCES)[keyof typeof SOURCES];
+/** Источники без условий. У остальных своя лицензия: их названия в общую базу магазинов дословно не переписываются. */
+const FREE: readonly OpenCatalogSource[] = ["uhtt", "catalog_app", "armenia"];
+export const isFreeSource = (source: OpenCatalogSource): boolean => FREE.includes(source);
 
 export interface OpenProduct {
   barcode: string;
@@ -118,7 +132,7 @@ export function lookupOpenCatalog(barcode: string): OpenProduct | null {
   const row = find.get(code) as { name: string; brand: string | null; category: string | null; source: number } | undefined;
   if (!row) return null;
   const category = row.category ?? "";
-  return { barcode: barcode.trim(), name: row.name, brand: row.brand ?? "", category, atgCode: atgForCategory(category), source: SOURCES[row.source] ?? "uhtt" };
+  return { barcode: barcode.trim(), name: row.name, brand: row.brand ?? "", category, atgCode: atgForCategory(category), source: SOURCES[row.source as keyof typeof SOURCES] ?? "open_food_facts" };
 }
 
 export function openCatalogStatus(): OpenCatalogStatus {

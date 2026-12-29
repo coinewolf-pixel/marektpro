@@ -34,11 +34,20 @@ jobs:
           for s in food products beauty petfood; do
             curl -fsSL --retry 5 --retry-all-errors -o "src/off/$s.csv.gz" "https://static.open${s}facts.org/data/en.open${s}facts.org.products.csv.gz"
           done
-          rm -rf src/uhtt/.git src/catalog-app
+          get() { curl -fsSL --retry 5 --retry-all-errors -A "MarketPro barcode base (+https://marketpro.am)" -o "$1" "$2"; }
+          node --no-warnings tools/barcodes/fetch-serbia.ts src/rs
+          mkdir -p src/bc src/perfume src/med src/usda
+          get src/bc/liquor.csv "https://catalogue.data.gov.bc.ca/dataset/e43be180-7511-4e6f-84d3-ad6c9f5c3e2b/resource/09a4eba7-c357-4764-8ef8-5f0499e11a3e/download/bc_liquor_store_product_price_list_january_2025.csv"
+          for f in gtins.csv perfumes.csv.gz; do get "src/perfume/$f" "https://github.com/vincent-vonberg-cloud/riechtteuer-data/releases/latest/download/$f"; done
+          for f in CIS_bdpm.txt CIS_CIP_bdpm.txt; do get "src/med/$f" "https://base-donnees-publique.medicaments.gouv.fr/download/file/$f"; done
+          USDA=$(curl -fsSL https://fdc.nal.usda.gov/download-datasets | grep -oE '/fdc-datasets/FoodData_Central_branded_food_csv_[0-9-]+\.zip' | sort -u | tail -1)
+          get usda.zip "https://fdc.nal.usda.gov$USDA"
+          unzip -qoj usda.zip '*/branded_food.csv' '*/food.csv' -d src/usda
+          rm -rf src/uhtt/.git src/catalog-app usda.zip
           df -h . | tail -1
 
       - name: Build the base
-        run: node --no-warnings tools/barcodes/build.ts src barcodes.db
+        run: node --no-warnings --max-old-space-size=6000 tools/barcodes/build.ts src barcodes.db
 
       - name: Pack
         run: |
@@ -51,6 +60,20 @@ jobs:
             const [file, sha256] = process.argv.slice(1);
             require("node:fs").writeFileSync("barcodes.json", JSON.stringify({ file, sha256, bytes: require("node:fs").statSync("barcodes.db").size, products: Number(meta.products), builtAt: meta.builtAt, license: "ODbL-1.0" }, null, 2) + "\n");
           ' "$FILE" "$SHA"
+          node -e '
+            const fs = require("node:fs");
+            const today = new Date().toISOString().slice(0, 10);
+            const list = [
+              ["Universe-HTT", "https://github.com/papyrussolution/UhttBarcodeReference"],
+              ["catalog.app", "https://github.com/aioke/barcodes"],
+              ["Open Food Facts, Open Products Facts, Open Beauty Facts, Open Pet Food Facts", "https://world.openfoodfacts.org/data"],
+              ["Government of British Columbia, BC Liquor Store Product Price List", "https://catalogue.data.gov.bc.ca/dataset/bc-liquor-store-product-price-list-historical-prices"],
+              ["riechtteuer.com, Perfume dataset", "https://github.com/vincent-vonberg-cloud/riechtteuer-data"],
+              ["Base de données publique des médicaments", "https://base-donnees-publique.medicaments.gouv.fr"],
+              ["U.S. Department of Agriculture, FoodData Central" , "https://fdc.nal.usda.gov"],
+            ].map(([publisher, url]) => ({ publisher, url, downloadedAt: today }));
+            fs.writeFileSync("barcodes-sources.json", JSON.stringify({ changes: "Names, brands and categories were cleaned, shortened and merged by MarketPro.", sources: list, serbia: JSON.parse(fs.readFileSync("src/rs/sources.json", "utf8")) }, null, 2) + "\n");
+          '
           cat barcodes.json
           echo "FILE=$FILE" >> "$GITHUB_ENV"
 
@@ -61,6 +84,7 @@ jobs:
           # предварительный выпуск: ссылка «последняя версия» должна вести на программу для Windows, а не сюда
           gh release view barcodes >/dev/null 2>&1 || gh release create barcodes --prerelease --latest=false --title "Открытая база штрихкодов" --notes-file tools/barcodes/README.md
           gh release upload barcodes "$FILE"
+          gh release upload barcodes barcodes-sources.json --clobber
           gh release upload barcodes barcodes.json --clobber
           gh release edit barcodes --prerelease --latest=false --notes-file tools/barcodes/README.md
           gh release view barcodes --json assets --jq '.assets[].name' | grep '^barcodes-.*\.db\.gz$' | grep -vx "$FILE" | while read -r old; do gh release delete-asset barcodes "$old" --yes; done

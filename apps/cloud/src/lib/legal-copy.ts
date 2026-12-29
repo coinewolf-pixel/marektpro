@@ -329,7 +329,7 @@ export function aboutCopy(locale: Locale, { contacts, plans }: LegalContext = DE
         "5. Խանութի տվյալները. կատալոգն ու վաճառքի տվյալները պատկանում են խանութին։ Գները, մնացորդները և վաճառքն այլ խանութները չեն տեսնում։ Նոր ապրանքի անվանումը, ֆիրման, շտրիխկոդը և ԱՏԳ կոդն ընդհանուր բազա են ավելանում առանց խանութի անվան։",
         `6. Գներ. առաջին ${LEGAL.trialDays} օրն անվճար է, քարտ չի պահանջվում։ Այնուհետև՝ ${planList(plans, "hy")}։`,
         `7. Կապ. ${channels(contacts)}։ Հասցե՝ ${companyAddress(contacts, "hy")}։ Պատասխանում ենք հայերեն և ռուսերեն։`,
-        "8. Որտեղից են ապրանքների տվյալները. շտրիխկոդով անվանումն ու ֆիրման վերցվում են Universe-HTT (uhtt.ru), catalog.app և Open Food Facts (openfoodfacts.org) բաց բազաներից։ Open Food Facts-ի տվյալները տարածվում են Open Database License (ODbL) լիցենզիայով, դրանցից կազմված մեր ֆայլը հասանելի է նույն լիցենզիայով՝ github.com/coinewolf-pixel/marektpro/releases/tag/barcodes։ Տվյալների մեջ կարող են սխալներ լինել, ուստի մինչև վաճառքը ստուգեք անվանումը։",
+        "8. Որտեղից են ապրանքների տվյալները. շտրիխկոդով անվանումն ու ֆիրման վերցվում են Universe-HTT (uhtt.ru), catalog.app և Open Food Facts (openfoodfacts.org) բաց բազաներից։ Open Food Facts-ի տվյալները տարածվում են Open Database License (ODbL) լիցենզիայով, դրանցից կազմված մեր ֆայլը հասանելի է նույն լիցենզիայով՝ github.com/coinewolf-pixel/marektpro/releases/tag/barcodes։ Լրացուցիչ աղբյուրներ՝ Սերբիայի բաց տվյալների պորտալ (data.gov.rs), Government of British Columbia (Open Government Licence), riechtteuer.com (CC BY 4.0), Base de données publique des médicaments (Ֆրանսիա), USDA FoodData Central։ Անվանումները մաքրված և կրճատված են. աղբյուրների ամբողջական ցանկն ու ամսաթվերը նույն էջում են։ Տվյալների մեջ կարող են սխալներ լինել, ուստի մինչև վաճառքը ստուգեք անվանումը։",
       ],
     };
   }
@@ -344,7 +344,7 @@ export function aboutCopy(locale: Locale, { contacts, plans }: LegalContext = DE
       "5. Данные магазина. Каталог и данные продаж принадлежат магазину. Цены, остатки и продажи другие магазины не видят. Название, фирма, штрихкод и код ԱՏԳ нового товара попадают в общую базу без имени магазина.",
       `6. Цены. Первые ${LEGAL.trialDays} дней бесплатно, карта не нужна. Дальше: ${planList(plans, "ru")}.`,
       `7. Контакты. ${channels(contacts)}. Адрес: ${companyAddress(contacts, "ru")}. Отвечаем на армянском и русском.`,
-      "8. Откуда данные о товарах. Название и фирма по штрихкоду берутся из открытых баз Universe-HTT (uhtt.ru), catalog.app и Open Food Facts (openfoodfacts.org). Данные Open Food Facts распространяются по лицензии Open Database License (ODbL), собранный из них файл доступен по той же лицензии: github.com/coinewolf-pixel/marektpro/releases/tag/barcodes. В данных бывают ошибки, поэтому проверяйте название до продажи.",
+      "8. Откуда данные о товарах. Название и фирма по штрихкоду берутся из открытых баз Universe-HTT (uhtt.ru), catalog.app и Open Food Facts (openfoodfacts.org). Данные Open Food Facts распространяются по лицензии Open Database License (ODbL), собранный из них файл доступен по той же лицензии: github.com/coinewolf-pixel/marektpro/releases/tag/barcodes. Дополнительные источники: портал открытых данных Сербии (data.gov.rs), Government of British Columbia (Open Government Licence), riechtteuer.com (CC BY 4.0), Base de données publique des médicaments (Франция), USDA FoodData Central. Названия очищены и сокращены; полный список источников и даты загрузки на той же странице. В данных бывают ошибки, поэтому проверяйте название до продажи.",
     ],
   };
 }

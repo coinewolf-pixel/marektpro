@@ -22,7 +22,8 @@ export function isSharedCode(code: string): boolean {
   if (digits.length === 8) return !/^[02]/.test(digits);
   const ean = digits.padStart(13, "0").slice(-13);
   if (/^0[245]/.test(ean) || ean.startsWith("2")) return false;
-  return !/^(97[789]|98|99)/.test(ean);
+  // 1234567… и 7654321… продавцы вписывают вместо настоящего кода
+  return !/^(97[789]|98|99|1234567|7654321)/.test(ean);
 }
 
 const ENTITIES: Record<string, string> = { "&quot;": '"', "&amp;": "&", "&#39;": "'", "&apos;": "'", "&lt;": "<", "&gt;": ">", "&nbsp;": " " };
@@ -110,4 +111,87 @@ export function withQuantity(name: string, quantity: string): string {
   if (!/^\d+([.,]\d+)?\s?(мл|л|г|кг|шт|ml|l|g|kg|cl|լ|մլ|գ|կգ)\.?$/iu.test(clean)) return name;
   const digits = clean.match(/^\d+([.,]\d+)?/)![0];
   return new RegExp(`(^|[^\\d.,])${digits.replace(/[.,]/, "[.,]")}(?!\\d)`).test(name) ? name : `${name} ${clean}`;
+}
+
+const KEEP_UPPER = /^(xo|vs|vsop|ipa|spf|uv|uht|led|usb|bbq|ph|bb|cc|ii|iii|iv|vi|vii|viii|ix|xl|xxl|dha|nyx|lg|jbl|wd)$/i;
+const SMALL_WORDS = /^(za|od|sa|na|bez|do|iz|po|de|du|des|et|la|le|di|del|of|the|and|with|in|for|by|ml|gr|kg|cm|mm|kom|oz|fl|lb)$/i;
+
+/** «MARLBORO RED» → «Marlboro Red»: прайсы и каталоги часто набраны одними заглавными, в чеке так читать тяжело. */
+export function calmCase(text: string): string {
+  const letters = (text.match(/\p{L}/gu) ?? []).length;
+  if (letters < 4 || (text.match(/\p{Lu}/gu) ?? []).length / letters < 0.7) return text;
+  return text.replace(/\p{L}[\p{L}'’]*/gu, (word: string, at: number) => {
+    const afterDigit = /\d/.test(text[at - 1] ?? "");
+    if (!afterDigit && KEEP_UPPER.test(word)) return word.toUpperCase();
+    if (afterDigit || (at > 0 && (word.length === 1 || SMALL_WORDS.test(word)))) return word.toLowerCase();
+    return word[0]!.toUpperCase() + word.slice(1).toLowerCase();
+  });
+}
+
+const NAME_CATEGORY: [RegExp, string][] = [
+  [/^сигареты\s/i, "Сигареты"],
+  [/^сигариллы\s/i, "Сигариллы"],
+  [/^сигары\s/i, "Сигары"],
+  [/^водка\s/i, "Водка"],
+  [/^коньяк\s/i, "Коньяк"],
+  [/^виски\s/i, "Виски"],
+  [/^текила\s/i, "Текила"],
+  [/^лик[её]р\s/i, "Ликер"],
+  [/^пиво\s/i, "Пиво"],
+  [/^вино\s/i, "Вино"],
+];
+const NO_ALCOHOL = /б\/?а(?![а-яё])|безалк|bezalk|alcohol[- ]?free|non[- ]?alc|de-?alc|(^|[^\d.,])0([.,]0+)?\s?%/i;
+const TOBACCO_EXTRA = /электрон|пепельниц|зажигалк|портсигар|для сигарет/i;
+
+/** Раздел не указан, но название начинается с самого товара: «Сигареты …», «Коньяк …». */
+export function categoryFromName(name: string): string {
+  const found = NAME_CATEGORY.find(([start]) => start.test(name))?.[1] ?? "";
+  return NO_ALCOHOL.test(name) || TOBACCO_EXTRA.test(name) ? "" : found;
+}
+
+const SERBIAN_DRINKS: [RegExp, string][] = [
+  [/^pivo\s/i, "Пиво"],
+  [/^vino\s/i, "Вино"],
+  [/^(vodka|votka)\s/i, "Водка"],
+  [/^(viski|whiske?y)\s/i, "Виски"],
+  [/^(konjak|cognac)\s/i, "Коньяк"],
+  [/^rum\s/i, "Ром"],
+  [/^(gin|džin|dzin)\s/i, "Джин"],
+  [/^(tekila|tequila)\s/i, "Текила"],
+  [/^liker\s/i, "Ликер"],
+  [/^vermut\s/i, "Вермут"],
+];
+
+/** Разделы сербских прайсов слишком общие; точный виден только у напитков, где название начинается с вида. */
+export function serbianCategory(section: string, name: string): string {
+  if (!/^(alkoholna pića|алкохолна пића)$/i.test(section.trim()) || NO_ALCOHOL.test(name)) return "";
+  return SERBIAN_DRINKS.find(([start]) => start.test(name))?.[1] ?? "";
+}
+
+const NOT_A_SERBIAN_BRAND = /\bd\.?\s?o\.?\s?o\b|\bgmbh\b|\bnije\b|\bnema\b|\bno brand\b|^brend$|nepoznat|ostalo|uvoz|proizvo|drogerija|voće|kompan|trgovin/i;
+
+/** Вместо марки в прайсах часто стоит поставщик. Верим ей, только если она есть в названии или уже известна базе. */
+export function serbianBrand(brand: string, name: string, known: (brand: string) => boolean): string {
+  const text = brand.trim();
+  if (text.length < 3 || NOT_A_SERBIAN_BRAND.test(text)) return "";
+  return name.toLowerCase().includes(text.toLowerCase()) || known(text) ? calmCase(text) : "";
+}
+
+const LIQUOR_CATEGORY: [RegExp, string][] = [
+  [/De-Alcoholized|Cooler|Cocktail|Cider|Sake|Asian|Ethyl/i, ""],
+  [/Vermouth/i, "Вермут"],
+  [/Liqueur/i, "Ликер"],
+  [/Champagne|Sparkling|Prosecco/i, "Вино игристое"],
+  [/Whiske?y/i, "Виски"],
+  [/Vodka/i, "Водка"],
+  [/Tequila/i, "Текила"],
+  [/Rum$/i, "Ром"],
+  [/Gin$/i, "Джин"],
+  [/^Cognac/i, "Коньяк"],
+  [/Beer/i, "Пиво"],
+  [/Wine/i, "Вино"],
+];
+
+export function liquorCategory(section: string): string {
+  return LIQUOR_CATEGORY.find(([word]) => word.test(section))?.[1] ?? "";
 }
