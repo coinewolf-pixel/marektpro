@@ -22,7 +22,7 @@ import { DomainError } from "./domain-error";
 import { newId, nowIso } from "./ids";
 import { getPrismaClient } from "./prisma-client";
 import { catalogStamp } from "./prisma-store";
-import { lookupOpenCatalog, type OpenProduct } from "./open-catalog";
+import { isFreeSource, lookupOpenCatalog, type OpenProduct } from "./open-catalog";
 import { mutateDb, readDb } from "./persistence";
 import type { StoreIndustryProfile } from "@marketpro/shared";
 import type { DatabaseShape, MasterCatalogItem, Product, PublicMasterCatalogItem, Store } from "./types";
@@ -322,9 +322,9 @@ function contributeIntoDb(
     const barcode = String(raw ?? "").trim();
     if (!isCrowdCatalogBarcode(barcode)) continue;
     if (db.masterCatalog.some((item) => item.barcode === barcode)) continue;
-    // дословное название из Open Food Facts в общую базу не переписываем: у той базы своя лицензия, и товар в ней уже есть
+    // дословное название из источника со своей лицензией в общую базу не переписываем: товар в открытой базе уже есть
     const open = lookupOpenCatalog(barcode);
-    if (open?.source === "open_food_facts" && open.name === product.nameHy.trim()) continue;
+    if (open && !isFreeSource(open.source) && open.name === product.nameHy.trim()) continue;
     db.masterCatalog.push({
       id: newId(),
       barcode,

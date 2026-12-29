@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { cleanBrand, cleanCategory, cleanName, gtinNumber, isSharedCode, nameScore, withQuantity } from "../clean";
+import {
+  calmCase,
+  categoryFromName,
+  cleanBrand,
+  cleanCategory,
+  cleanName,
+  gtinNumber,
+  isSharedCode,
+  liquorCategory,
+  nameScore,
+  serbianBrand,
+  serbianCategory,
+  withQuantity,
+} from "../clean";
 
 describe("открытая база штрихкодов: чистка", () => {
   it("один товар с ведущими нулями и без них, а код с ошибкой отбрасывается", () => {
@@ -11,7 +24,7 @@ describe("открытая база штрихкодов: чистка", () => {
   });
 
   it("весовые, внутренние коды, купоны и книги в общую базу не попадают", () => {
-    for (const code of ["2000887082487", "0412345678903", "9785170903337", "9900000000000", "20001234"]) expect(isSharedCode(code)).toBe(false);
+    for (const code of ["2000887082487", "0412345678903", "9785170903337", "9900000000000", "20001234", "1234567008080"]) expect(isSharedCode(code)).toBe(false);
     for (const code of ["4850001001065", "097421441000", "90162565"]) expect(isSharedCode(code)).toBe(true);
   });
 
@@ -55,5 +68,32 @@ describe("открытая база штрихкодов: чистка", () => {
     expect(withQuantity("Кефир", "500 г")).toBe("Кефир 500 г");
     expect(withQuantity("Кефир 500 г", "500 г")).toBe("Кефир 500 г");
     expect(withQuantity("Кефир", "много")).toBe("Кефир");
+  });
+
+  it("заглавные буквы становятся обычными, а сокращения и смешанный текст не трогаются", () => {
+    expect(calmCase("SREDSTVO ZA PRANJE VERO 750ML")).toBe("Sredstvo za Pranje Vero 750ml");
+    expect(calmCase("HENNESSY - XO 0.7L")).toBe("Hennessy - XO 0.7l");
+    expect(calmCase("Pasta Barilla No 5")).toBe("Pasta Barilla No 5");
+  });
+
+  it("раздел по названию: только явный товар, без безалкогольного и аксессуаров", () => {
+    expect(categoryFromName("Сигареты Ararat Exclusive 115 мм")).toBe("Сигареты");
+    expect(categoryFromName("Пиво Киликия 0,5 л")).toBe("Пиво");
+    for (const other of ["Пиво Балтика 0 безалкогольное", "Пиво Gyumri б/а", "Сигареты электронные HQD", "Пивоварня", "Винный уксус"]) expect(categoryFromName(other)).toBe("");
+    expect(serbianCategory("Alkoholna pića", "Pivo Jelen 0.5l")).toBe("Пиво");
+    expect(serbianCategory("Alkoholna pića", "Pivo Bavaria 0.0% 0.5l")).toBe("");
+    expect(serbianCategory("Kućna hemija", "Vino crveno")).toBe("");
+    expect(liquorCategory("Single Malt Scotch Whisky")).toBe("Виски");
+    expect(liquorCategory("Cream/Dairy Liqueurs")).toBe("Ликер");
+    expect(liquorCategory("Whiskey Liqueurs")).toBe("Ликер");
+    expect(liquorCategory("De-Alcoholized Beer")).toBe("");
+    expect(liquorCategory("Vermouth Wine")).toBe("Вермут");
+  });
+
+  it("поставщик вместо марки в карточку не попадает", () => {
+    const known = (brand: string) => brand === "Mutti";
+    expect(serbianBrand("Mutti", "Pizza sos 400g", known)).toBe("Mutti");
+    expect(serbianBrand("JELEN", "Pivo Jelen 0.5l", known)).toBe("Jelen");
+    for (const none of ["RM NIJE DEFINISANA", "Delta DMD D.O.O.", "PICE UVOZ", "PETOLETKA", "OK"]) expect(serbianBrand(none, "Vodka Krupnik 0.7l", known)).toBe("");
   });
 });

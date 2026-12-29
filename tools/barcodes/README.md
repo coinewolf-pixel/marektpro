@@ -7,6 +7,16 @@
 | [Universe-HTT](https://github.com/papyrussolution/UhttBarcodeReference) | 5,7 млн штрихкодов, названия в основном на русском | Автор разрешает использовать как угодно ([статья](https://habr.com/ru/articles/420585/)) |
 | [catalog.app](https://github.com/aioke/barcodes) | 1,8 млн непродовольственных товаров с российского рынка | Без ограничений и условий ([статья](https://habr.com/ru/articles/699606/)) |
 | [Open Food Facts](https://world.openfoodfacts.org/data) и Open Products / Beauty / Pet Food Facts | 5,1 млн товаров со всего мира, обновляется каждый день | [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/): указать источник и открыть собранную базу на тех же условиях |
+| [Сербия, data.gov.rs](https://data.gov.rs) | 200 тыс. товаров из прайсов, которые сети обязаны публиковать: продукты, косметика, хозтовары, зоотовары | [Лицензия портала](https://data.gov.rs/sr/terms/): и для коммерции, указать издателя, адрес и дату |
+| [Британская Колумбия, BC Liquor Stores](https://catalogue.data.gov.bc.ca/dataset/bc-liquor-store-product-price-list-historical-prices) | 7,8 тыс. вин, крепкого алкоголя и пива | [Open Government Licence – British Columbia](https://www2.gov.bc.ca/gov/content/data/open-data/open-government-licence-bc) |
+| [riechtteuer.com](https://github.com/vincent-vonberg-cloud/riechtteuer-data) | 16,8 тыс. духов | CC BY 4.0 |
+| [Реестр лекарств Франции](https://base-donnees-publique.medicaments.gouv.fr/telechargement) | 20,9 тыс. упаковок | Licence ouverte: указать источник и дату, не искажать |
+| [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets) | 430 тыс. продуктов США | Общественное достояние (CC0) |
+| [`armenia.csv`](armenia.csv) | Армянские товары, которых нет в больших базах | Каждый код найден на открытой странице, адрес рядом |
+
+Издатели, адреса и даты загрузки каждого файла лежат в выпуске: `barcodes-sources.json`. Contains information licensed under the Open Government Licence – British Columbia.
+
+Не используются: каталоги магазинов, где условия сайта запрещают копирование, и архивы, платные для коммерции (cijene.dev).
 
 Поэтому готовый файл распространяется по лицензии **ODbL 1.0** и лежит в открытом [выпуске `barcodes`](https://github.com/coinewolf-pixel/marektpro/releases/tag/barcodes). Contains information from Open Food Facts, made available under the Open Database License.
 
@@ -20,7 +30,8 @@ node tools/barcodes/build.ts <папка с источниками> barcodes.db
 
 - `clean.ts`: проверка контрольной цифры, чистка названий и марок. Ничего не додумывается.
 - Отбрасываются коды, которые у разных магазинов означают разное (весы, внутренние, купоны), книги, диски, товары для взрослых, американские коды без раздела, названия без букв, понятных в Армении.
-- Если код есть в нескольких источниках, берётся название на русском или армянском, с весом или объёмом.
+- Если код есть в нескольких источниках, берётся название на русском или армянском, с весом или объёмом. Источники на других языках (Сербия, Канада, Франция, США) только добавляют новые коды и готовое название не меняют.
+- Раздел, которого нет в источнике, ставится только по первому слову названия: «Сигареты …», «Коньяк …», «Pivo …».
 - Если товаров вышло меньше порога, сборка останавливается и старая база остаётся.
 
 ## Где используется
