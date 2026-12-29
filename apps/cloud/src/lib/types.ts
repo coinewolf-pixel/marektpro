@@ -281,6 +281,12 @@ export interface Invoice {
   idramTransId: string | null;
   createdAt: string;
   paidAt: string | null;
+  /** Месячная цена с кассами в день счёта: по ней считаются месяцы при отказе от года. У старых счетов пусто. */
+  monthlyAmd?: number | null;
+  /** С какого дня идёт оплаченный срок. */
+  startsAt?: string | null;
+  refundAmd?: number | null;
+  refundedAt?: string | null;
 }
 
 export interface ConsentRecord {

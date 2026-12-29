@@ -75,6 +75,11 @@ export function PaymentsTable({ payments, plans, hideStore, onChanged }: {
               </td>
               <td data-label={t("admin.amount")} className="num strong">
                 {formatAmdAmount(row.amountAmd)} {t("common.amd")}
+                {row.refundedAt ? (
+                  <div className="muted small">
+                    {t("admin.refunded")} {formatAmdAmount(row.refundAmd ?? 0)} {t("common.amd")}, {formatDate(row.refundedAt)}
+                  </div>
+                ) : null}
               </td>
               <td data-label={t("billing.state")}>
                 <span className={row.status === "paid" ? "tag ok" : row.status === "pending" ? "tag warn" : "tag"}>

@@ -34,7 +34,8 @@ export function LegalPage({ kind, plans, offer, updatedAt }: { kind: LegalKind; 
           {t("legal.updated")}: {formatDate(updatedAt)}
         </p>
         {copy.body.map((paragraph) => (
-          <p key={paragraph}>{paragraph}</p>
+          // сумма не должна разрываться между строками: «4» и «900»
+          <p key={paragraph}>{paragraph.replace(/(\d) (?=\d{3}(?!\d))/g, "$1\u00a0")}</p>
         ))}
       </main>
       <PublicFooter />

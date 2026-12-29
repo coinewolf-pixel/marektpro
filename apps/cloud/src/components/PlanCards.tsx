@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { formatAmdAmount } from "@marketpro/shared";
 import { DEFAULT_OFFER, perDayAmd, promoActive, quote, type YearOffer } from "@/lib/offer";
@@ -129,6 +130,11 @@ export function PlanCards({ plans, offer = DEFAULT_OFFER, current, currentExtra 
           </div>
         </article>
       </div>
+      {months === 12 ? (
+        <p className="muted small">
+          {t("billing.yearQuit")} <Link href="/legal/refund">{t("footer.refund")}</Link>
+        </p>
+      ) : null}
       <p className="muted small">{t("price.rule").replace("{n}", String(NOTICE_DAYS))}</p>
     </div>
   );

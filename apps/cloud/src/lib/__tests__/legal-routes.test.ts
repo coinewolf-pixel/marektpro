@@ -28,8 +28,8 @@ describe("Legal copy completeness", () => {
     expect(personalDataCopy("hy").title).toBe("Անձնական տվյալների մշակման քաղաքականություն");
     expect(refundCopy("hy").title).toBe("Չեղարկման և վերադարձի քաղաքականություն");
     expect(termsCopy("hy").title).toBe("Ծառայության մատուցման պայմաններ");
-    expect(refundCopy("hy").body.join(" ")).toMatch(/Ակտիվացված/);
-    expect(refundCopy("ru").body.join(" ")).toMatch(/Активированный/);
+    expect(refundCopy("hy").body.join(" ")).toMatch(/առանց զեղչի.*սկսված ամիսը համարվում է լրիվ/);
+    expect(refundCopy("ru").body.join(" ")).toMatch(/без скидки.*начатый месяц считается полным/);
     expect(refundCopy("hy").body.join(" ")).toContain(String(LEGAL.trialDays));
     expect(privacyCopy("ru").title).toBe("Политика конфиденциальности");
     expect(personalDataCopy("ru").title).toBe("Политика обработки персональных данных");

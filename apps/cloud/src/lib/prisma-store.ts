@@ -571,6 +571,10 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     idramTransId: row.idramTransId,
     createdAt: isoReq(row.createdAt),
     paidAt: iso(row.paidAt),
+    monthlyAmd: row.monthlyAmd,
+    startsAt: iso(row.startsAt),
+    refundAmd: row.refundAmd,
+    refundedAt: iso(row.refundedAt),
   }));
   db.consents = consents.map((row) => ({
     id: row.id,
@@ -1110,12 +1114,19 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
         idramTransId: row.idramTransId,
         createdAt: new Date(row.createdAt),
         paidAt: row.paidAt ? new Date(row.paidAt) : null,
+        monthlyAmd: row.monthlyAmd ?? null,
+        startsAt: row.startsAt ? new Date(row.startsAt) : null,
+        refundAmd: row.refundAmd ?? null,
+        refundedAt: row.refundedAt ? new Date(row.refundedAt) : null,
       },
       update: {
         status: row.status,
         method: row.method,
         idramTransId: row.idramTransId,
         paidAt: row.paidAt ? new Date(row.paidAt) : null,
+        startsAt: row.startsAt ? new Date(row.startsAt) : null,
+        refundAmd: row.refundAmd ?? null,
+        refundedAt: row.refundedAt ? new Date(row.refundedAt) : null,
       },
     });
   }

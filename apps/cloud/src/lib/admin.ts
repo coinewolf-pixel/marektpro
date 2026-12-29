@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { DomainError } from "./domain";
+import { DomainError, yearInUse } from "./domain";
 import { prismaEnabled } from "./db-mode";
 import { mutateDb, readDb } from "./persistence";
 import { getPrismaClient } from "./prisma-client";
@@ -92,6 +92,8 @@ export interface AdminStore {
     /** Лимиты заданы вручную, а не тарифом. */
     customLimits: boolean;
   };
+  /** Оплаченный год и сколько вернуть, если магазин откажется сегодня. */
+  year: { billNo: string; paidAmd: number; monthlyAmd: number; startsAt: string; usedMonths: number; usedAmd: number; refundAmd: number } | null;
   branches: Array<{ id: string; name: string; address: string }>;
   terminals: Array<{ id: string; publicId: string; name: string; branchId: string; bound: boolean; lastSeenAt: string | null }>;
   productCount: number;
@@ -108,6 +110,8 @@ export interface AdminPayment {
   status: InvoiceStatus;
   createdAt: string;
   paidAt: string | null;
+  refundAmd: number | null;
+  refundedAt: string | null;
 }
 
 /** Сколько товаров у каждого магазина. Считает база: сами товары для списка не нужны. */
@@ -131,6 +135,7 @@ export async function listAdminStores(): Promise<AdminStore[]> {
       const saved = db.subscriptions.find((s) => s.organizationId === store.organizationId);
       const sub = saved ? evaluateSubscription(saved) : null;
       const limits = limitsForStore(db, store.id);
+      const year = yearInUse(db, store.organizationId);
       return {
         id: store.id,
         publicId: store.publicId,
@@ -146,6 +151,10 @@ export async function listAdminStores(): Promise<AdminStore[]> {
           maxBranches: limits.maxBranches,
           extraTills: sub?.extraTills ?? 0,
           customLimits: sub?.maxTerminals != null || sub?.maxBranches != null,
+        },
+        year: year && {
+          billNo: year.invoice.billNo, paidAmd: year.paidAmd, monthlyAmd: year.monthlyAmd, startsAt: year.startsAt,
+          usedMonths: year.usedMonths, usedAmd: year.usedAmd, refundAmd: year.refundAmd,
         },
         branches: db.branches.filter((b) => b.storeId === store.id).map(({ id, name, address }) => ({ id, name, address })),
         terminals: db.terminals
@@ -170,8 +179,9 @@ export async function listAdminPayments(): Promise<AdminPayment[]> {
   const firms = new Map(db.organizations.map((o) => [o.id, o.name]));
   return db.invoices
     .map((i) => shownInvoice(i))
-    .map(({ billNo, storeId, organizationId, planId, amountAmd, months, method, status, createdAt, paidAt }) => ({
+    .map(({ billNo, storeId, organizationId, planId, amountAmd, months, method, status, createdAt, paidAt, refundAmd, refundedAt }) => ({
       billNo, storeId, storeName: names.get(storeId) ?? firms.get(organizationId) ?? "—", planId, amountAmd, months, method, status, createdAt, paidAt,
+      refundAmd: refundAmd ?? null, refundedAt: refundedAt ?? null,
     }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

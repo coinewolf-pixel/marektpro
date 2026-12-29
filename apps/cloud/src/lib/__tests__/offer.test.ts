@@ -2,14 +2,14 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as adminPlans } from "../../app/api/admin/plans/route";
 import { GET as publicPlans } from "../../app/api/plans/route";
-import { ADMIN_COOKIE, listAdminPayments, listTariffPlans, signAdminSession } from "../admin";
+import { ADMIN_COOKIE, listAdminPayments, listAdminStores, listTariffPlans, signAdminSession } from "../admin";
 import { offerCopy, refundCopy } from "../legal-copy";
 import { legalPlans } from "../legal-context";
 import { DEFAULT_CONTACTS } from "../contacts";
 import { limitsForStore } from "../normalize";
-import { createInvoice, ensureInvoice, getInvoiceByBillNo, getSubscription, listInvoices, markInvoicePaid, ownerNotices, recordPayment, registerStore } from "../domain";
+import { createInvoice, ensureInvoice, getInvoiceByBillNo, getSubscription, listInvoices, markInvoicePaid, ownerNotices, recordPayment, refundYear, registerStore } from "../domain";
 import { resetFileStoreForTestsAsync } from "../file-store";
-import { DEFAULT_OFFER, perDayAmd, periodDays, quote, type YearOffer } from "../offer";
+import { DEFAULT_OFFER, perDayAmd, periodDays, quote, yearRefund, type YearOffer } from "../offer";
 import { mutateDb, readDb } from "../persistence";
 import { resetPlatformSettingsForTests } from "../platform-settings";
 import { emptyDatabase } from "../types";
@@ -55,6 +55,20 @@ describe("price formula", () => {
   it("does not let a weak promo cost more than the usual year", () => {
     const weak: YearOffer = { yearMonths: 10, promo: { enabled: true, percent: 5, until: "2027-01-13" } };
     expect(quote(start, 12, 0, weak, during)).toMatchObject({ amountAmd: 49_000, promo: false });
+  });
+
+  it("charges the used months of a cancelled year without the discount", () => {
+    const from = Date.parse("2027-01-10T00:00:00Z");
+    const back = (day: number) => yearRefund({ paidAmd: 41_000, monthlyAmd: 4900, startsAt: new Date(from).toISOString() }, from + day * DAY);
+    expect(back(0)).toEqual({ usedMonths: 1, usedAmd: 4900, refundAmd: 36_100 });
+    expect(back(29.9).usedMonths).toBe(1);
+    expect(back(30).usedMonths).toBe(2);
+    expect(back(74)).toEqual({ usedMonths: 3, usedAmd: 14_700, refundAmd: 26_300 });
+    // девять месяцев уже дороже года со скидкой: возвращать нечего, но и долга нет
+    expect(back(8 * 30)).toEqual({ usedMonths: 9, usedAmd: 44_100, refundAmd: 0 });
+    expect(back(364)).toEqual({ usedMonths: 12, usedAmd: 58_800, refundAmd: 0 });
+    // оплаченный заранее год ещё не начался
+    expect(back(-3)).toEqual({ usedMonths: 0, usedAmd: 0, refundAmd: 41_000 });
   });
 
   it("counts 30 days a month and 365 days a year", () => {
@@ -176,5 +190,67 @@ describe("paying for a year", () => {
       ["pro", 9900, 1, 3, 2900],
       ["network", 14900, 3, 3, 2900],
     ]);
+  });
+});
+
+describe("quitting a paid year", () => {
+  beforeEach(async () => {
+    process.env.MARKETPRO_DATA_FILE = path.join("/tmp", `marketpro-year-${process.pid}.json`);
+    await resetFileStoreForTestsAsync(emptyDatabase());
+    await resetPlatformSettingsForTests();
+  });
+
+  it("shows the owner of the platform what to return and closes the year", async () => {
+    const { user } = await shop();
+    const store = { id: user.storeId, organizationId: user.organizationId };
+    const invoice = await createInvoice(store.organizationId, { planId: "start", months: 12 }, "bank");
+    expect(invoice.monthlyAmd).toBe(4900);
+    await markInvoicePaid(invoice.billNo, null, "bank");
+    const year = async () => (await listAdminStores()).find((s) => s.id === store.id)!.year;
+    // год начнётся после пробного периода, значит ещё не использован
+    expect(await year()).toMatchObject({ billNo: invoice.billNo, usedMonths: 0, refundAmd: invoice.amountAmd });
+
+    const begin = Date.parse((await year())!.startsAt);
+    const day75 = begin + 74 * DAY;
+    const back = invoice.amountAmd - 3 * 4900;
+    await expect(refundYear(store.id, back + 4900, day75)).rejects.toThrow("refund_changed");
+    await refundYear(store.id, back, day75);
+
+    expect(Date.parse((await getSubscription(store.organizationId))!.currentPeriodEnd)).toBe(day75);
+    expect((await listAdminPayments()).find((p) => p.billNo === invoice.billNo)).toMatchObject({ status: "paid", amountAmd: invoice.amountAmd, refundAmd: back });
+    expect(await year()).toBeNull();
+    await expect(refundYear(store.id, back, day75)).rejects.toThrow("not_found");
+    // следующий счёт снова за месяц
+    expect((await ensureInvoice(store.organizationId, "start")).invoice.months).toBe(1);
+  });
+
+  it("keeps the days bought before the year and the month bought after it", async () => {
+    const { user } = await shop();
+    const store = { id: user.storeId, organizationId: user.organizationId };
+    const trialEnd = Date.parse((await getSubscription(store.organizationId))!.currentPeriodEnd);
+    const invoice = await createInvoice(store.organizationId, { planId: "start", months: 12 }, "bank");
+    await markInvoicePaid(invoice.billNo, null, "bank");
+    await recordPayment({ storeId: store.id, planId: "start", months: 1, amountAmd: 4900, method: "cash" });
+    await refundYear(store.id, invoice.amountAmd);
+    expect(Date.parse((await getSubscription(store.organizationId))!.currentPeriodEnd)).toBe(trialEnd + 30 * DAY);
+  });
+
+  it("has nothing to return for a month, a free year or an unknown shop", async () => {
+    const { user } = await shop();
+    const store = { id: user.storeId, organizationId: user.organizationId };
+    await recordPayment({ storeId: store.id, planId: "start", months: 1, amountAmd: 4900, method: "cash" });
+    await recordPayment({ storeId: store.id, planId: "start", months: 12, amountAmd: 0, method: "free" });
+    await expect(refundYear(store.id, 0)).rejects.toThrow("not_found");
+    await expect(refundYear("nope", 0)).rejects.toThrow("not_found");
+  });
+
+  it("writes the rule and an example with real prices into both policies", async () => {
+    const context = { contacts: DEFAULT_CONTACTS, plans: (await legalPlans()).plans, offer: { yearMonths: 10, promo: { ...DEFAULT_OFFER.promo, enabled: false } } };
+    for (const locale of ["hy", "ru"] as const) {
+      const text = refundCopy(locale, context).body.join("\n").replace(/[\u00a0\u202f]/g, " ");
+      expect(text).toContain("3 × 4 900 = 14 700");
+      expect(text).toContain("34 300");
+      expect(offerCopy(locale, context).body.join(" ")).toContain(locale === "hy" ? "առանց զեղչի" : "без скидки");
+    }
   });
 });
