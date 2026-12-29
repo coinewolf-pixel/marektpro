@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
+import { onPhone } from "./Camera";
 import type { DesktopLoginResult, UserRecord } from "../shared/types";
 import { HelpButton } from "./HelpPanel";
 import { dt } from "./i18n";
@@ -138,8 +139,9 @@ export function ActivateScreen({
               <button className="ghost" type="button" onClick={() => void api.openCloudPage("forgot", cloudUrl)}>
                 {dt(locale, "auth.forgot")}
               </button>
-              <button className="ghost" type="button" onClick={() => void api.openCloudPage("register", cloudUrl)}>
-                {dt(locale, "auth.register")}
+              {/* правила Google Play: приложение не ведёт туда, где платят мимо магазина, а регистрация ведёт к тарифам */}
+              <button className="ghost" type="button" onClick={() => void api.openCloudPage(onPhone() ? "privacy" : "register", cloudUrl)}>
+                {dt(locale, onPhone() ? "help.privacy" : "auth.register")}
               </button>
             </div>
           </form>

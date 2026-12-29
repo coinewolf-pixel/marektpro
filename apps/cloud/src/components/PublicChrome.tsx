@@ -85,6 +85,9 @@ export function PublicFooter() {
           <div>
             <Link href="/legal/terms">{t("footer.terms")}</Link>
           </div>
+          <div>
+            <Link href="/legal/delete-account">{t("footer.deleteAccount")}</Link>
+          </div>
         </div>
         <div>
           <div>{t("footer.payments")}</div>

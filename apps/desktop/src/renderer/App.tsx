@@ -787,7 +787,7 @@ export function App() {
                 <Icon name="pause" />
               </button>
             </div>
-            <p className="hotkeys">{dt(locale, "hotkeys.hint")}</p>
+            {onPhone() ? null : <p className="hotkeys">{dt(locale, "hotkeys.hint")}</p>}
           </aside>
         </div>
       )}
