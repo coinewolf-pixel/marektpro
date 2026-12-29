@@ -17,6 +17,8 @@ android {
         targetSdk = 36
         versionCode = build
         versionName = "0.1.$build"
+        // телефонов на 32-битном x86 больше нет, x86_64 нужен хромбукам и проверке на эмуляторе
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     signingConfigs {
@@ -31,9 +33,15 @@ android {
     }
 
     buildTypes {
+        // проверочная сборка сжата так же, как боевая: на эмуляторе видно, что ничего нужного не выброшено
+        debug {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
         release {
-            // код страницы уже сжат, а мост вызывается из неё по именам: сокращать Kotlin незачем
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
