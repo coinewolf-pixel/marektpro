@@ -16,7 +16,7 @@ export type AdminPlan = Pick<TariffPlan, "id" | "code" | "nameHy" | "nameRu" | "
 
 /** Коды ошибок сервера, у которых есть перевод; остальные показываем общей фразой. */
 const KNOWN_ERRORS = [
-  "invalid_months", "invalid_amount", "invalid_method", "invalid_plan", "invalid_limit", "invoice_closed", "file_required", "empty_file",
+  "invalid_months", "invalid_amount", "invalid_method", "invalid_plan", "invalid_limit", "delete_name", "invoice_closed", "file_required", "empty_file",
   "invalid_classifier", "barcode_taken", "invalid_offer", "invalid_tills", "idram_account", "idram_secret",
   "mail_host", "mail_user", "mail_login", "mail_connect", "mail_off", "mail_no_address", "mail_failed", "statement_format", "mail_inbox", "mail_text", "mail_too_big",
 ] as const;

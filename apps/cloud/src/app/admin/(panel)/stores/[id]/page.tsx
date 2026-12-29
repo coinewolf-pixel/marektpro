@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
@@ -17,10 +17,12 @@ import type { CloudI18nKey } from "@/lib/i18n";
 export default function AdminStorePage() {
   const { t, locale } = useLocale();
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const { stores, payments, plans, offer, error, setError, reload, api } = useAdminData();
   const [paying, setPaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<PasswordLinkData | null>(null);
+  const [typedName, setTypedName] = useState("");
   const [limits, setLimits] = useState<{ tills: string; branches: string } | null>(null);
 
   if (!stores) return <p className={error ? "error" : "muted"}>{error || t("common.loading")}</p>;
@@ -225,6 +227,34 @@ export default function AdminStorePage() {
             {t("admin.suspend")}
           </ConfirmButton>
         )}
+      </section>
+
+      <section className="card">
+        <h3>{t("admin.deleteStore")}</h3>
+        <p className="muted">{t("admin.deleteHint")}</p>
+        <form
+          className="wipe"
+          onSubmit={(e: any) => {
+            e.preventDefault();
+            setBusy(true);
+            // список не перечитываем: этого магазина в нём уже нет
+            void api("/api/admin/stores", { action: "delete", storeId: store.id, name: typedName }).then(
+              () => router.replace("/admin/stores"),
+              (err: Error) => {
+                setError(err.message);
+                setBusy(false);
+              }
+            );
+          }}
+        >
+          <label className="field">
+            {t("admin.deleteType")}: {store.name}
+            <input value={typedName} autoComplete="off" onChange={(e: any) => setTypedName(e.target.value)} />
+          </label>
+          <button type="submit" className="btn btn-danger" disabled={busy || typedName.trim() !== store.name.trim()}>
+            {t("admin.deleteForever")}
+          </button>
+        </form>
       </section>
 
       {paying ? (

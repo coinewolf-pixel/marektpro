@@ -9,8 +9,8 @@ import { ADMIN_COOKIE, adminUpdateStore, signAdminSession } from "../admin";
 import { parseCatalogUpload, catalogTemplateCsv } from "../catalog-import";
 import { productTemplateCsv } from "../product-import";
 import {
-  createInvoice, deleteProduct, getStore, getStoreByToken, getSubscription, importProducts, ingestSyncEvents, listProducts, markInvoicePaid,
-  pullCatalog, recordPayment, registerStore, upsertProduct,
+  completeSale, createInvoice, deleteProduct, getStore, getStoreByToken, getSubscription, importProducts, ingestSyncEvents, listProducts, markInvoicePaid,
+  listReceipts, listStoreBranches, loginUser, openShift, pullCatalog, recordPayment, registerStore, upsertProduct,
 } from "../domain";
 import { resetFileStoreForTestsAsync } from "../file-store";
 import { buildIdramChecksum } from "../idram";
@@ -202,6 +202,51 @@ describe("platform owner panel", () => {
     expect((await adminStoreAct(post({ action: "limits", storeId, maxTerminals: 0 }))).status).toBe(400);
     await adminStoreAct(post({ action: "suspend", storeId }));
     expect((await getStore(storeId))?.status).toBe("suspended");
+  });
+
+  it("deletes a shop for good, only by its exact name, and touches nobody else", async () => {
+    const gone = await shop();
+    const next = await shop();
+    const sell = async ({ storeId, user, branchId, terminalId }: Awaited<ReturnType<typeof shop>>) => {
+      await openShift(storeId, user.id, 1000, branchId, terminalId);
+      const milk = await upsertProduct(storeId, { sku: "MILK", nameHy: "Կաթ", nameRu: "Молоко", adgCode: "0401", dep: 1, salePriceAmd: 620, stockQty: 9, barcodes: ["4850001000016"] }, branchId);
+      await completeSale(storeId, user.id, { lines: [{ productId: milk.id, qty: 1, discountPct: 0 }], cashAmd: 620, cardAmd: 0, idramAmd: 0, branchId, terminalId });
+    };
+    await sell(gone);
+    await sell(next);
+    const paid = await createInvoice(gone.organizationId, "pro", "bank");
+    await markInvoicePaid(paid.billNo, null);
+    const name = (await getStore(gone.storeId))!.name;
+    const cookie = `mp_session=${signSession({ userId: gone.user.id, organizationId: gone.organizationId, storeId: gone.storeId, role: "owner", name: "O", exp: Date.now() + 60000 })}`;
+    expect(requireSession(as(cookie))).not.toBeInstanceOf(Response);
+
+    for (const typed of ["", "shop", `${name} 2`]) expect((await adminStoreAct(post({ action: "delete", storeId: gone.storeId, name: typed }))).status).toBe(409);
+    expect((await getStore(gone.storeId))?.name).toBe(name);
+    expect((await adminStoreAct(post({ action: "delete", storeId: gone.storeId, name: ` ${name} ` }))).status).toBe(200);
+
+    expect(await getStore(gone.storeId)).toBeFalsy();
+    expect((requireSession(as(cookie)) as Response).status).toBe(401);
+    await expect(loginUser(gone.user.email!, "secret1")).rejects.toThrow();
+    expect(await listProducts(gone.storeId, "all")).toEqual([]);
+    expect(await listReceipts(gone.storeId)).toEqual([]);
+    expect((await adminStoreAct(post({ action: "delete", storeId: gone.storeId, name }))).status).toBe(404);
+    // оплаченный счёт остаётся для бухгалтерии, под названием организации
+    expect((await (await adminPayments(as(boss()))).json()).payments).toMatchObject([{ billNo: paid.billNo, storeName: name, status: "paid" }]);
+
+    expect(await listReceipts(next.storeId)).toHaveLength(1);
+    expect(await listProducts(next.storeId, "all")).toHaveLength(1);
+    expect((await loginUser(next.user.email!, "secret1")).id).toBe(next.user.id);
+    expect(await listStoreBranches(next.storeId)).toHaveLength(1);
+  });
+
+  it("frees the e-mail, phone and tax number of a deleted shop", async () => {
+    const same = { storeName: "Again", ownerName: "Owner", phone: "097799001", email: "again@shop.am", password: "secret1", taxRegime: "turnover" as const, defaultDep: 1, consent: true, tin: "29999001" };
+    const first = await registerStore(same);
+    await expect(registerStore(same)).rejects.toThrow();
+    await adminStoreAct(post({ action: "delete", storeId: first.storeId, name: "Again" }));
+    const second = await registerStore(same);
+    expect(second.storeId).not.toBe(first.storeId);
+    expect((await loginUser("again@shop.am", "secret1")).id).toBe(second.user.id);
   });
 
   it("loads goods into the chosen shop only", async () => {
