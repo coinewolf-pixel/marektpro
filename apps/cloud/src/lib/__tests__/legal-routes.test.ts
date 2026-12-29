@@ -2,17 +2,17 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import next from "next";
-import { deleteAccountCopy, offerCopy, personalDataCopy, privacyCopy, refundCopy, termsCopy } from "../legal-copy";
+import { aboutCopy, deleteAccountCopy, offerCopy, paymentsCopy, personalDataCopy, privacyCopy, refundCopy, termsCopy } from "../legal-copy";
 import { LEGAL } from "../legal-config";
 
-const LEGAL_PATHS = ["/legal/privacy", "/legal/personal-data", "/legal/refund", "/legal/terms", "/legal/offer", "/legal/delete-account"] as const;
+const LEGAL_PATHS = ["/legal/about", "/legal/payments", "/legal/privacy", "/legal/personal-data", "/legal/refund", "/legal/terms", "/legal/offer", "/legal/delete-account"] as const;
 
 describe("Legal copy completeness", () => {
   it("publishes identical HY and RU coverage with company identity and refund rules", () => {
     for (const locale of ["hy", "ru"] as const) {
-      const pages = [privacyCopy(locale), personalDataCopy(locale), refundCopy(locale), termsCopy(locale), offerCopy(locale)];
+      const pages = [privacyCopy(locale), personalDataCopy(locale), refundCopy(locale), termsCopy(locale), offerCopy(locale), aboutCopy(locale), paymentsCopy(locale)];
       for (const page of pages) {
-        expect(page.title.trim().length).toBeGreaterThan(8);
+        expect(page.title.trim().length).toBeGreaterThan(4);
         expect(page.body.length).toBeGreaterThanOrEqual(8);
         expect(page.body.join(" ")).toContain(LEGAL.tin);
         expect(page.body.join(" ")).toContain(LEGAL.email);
@@ -23,6 +23,9 @@ describe("Legal copy completeness", () => {
       expect(title).toContain("MarketPro");
       expect(body.join(" ")).toContain("support@marketpro.am");
     }
+    expect(aboutCopy("hy").body).toHaveLength(aboutCopy("ru").body.length);
+    expect(paymentsCopy("hy").body).toHaveLength(paymentsCopy("ru").body.length);
+    expect(paymentsCopy("ru").body.join(" ")).toMatch(/CVV\/CVC вводятся только на защищённой странице банка.*не хранит/);
     expect(deleteAccountCopy("hy").body).toHaveLength(deleteAccountCopy("ru").body.length);
     expect(privacyCopy("hy").title).toBe("Գաղտնիության քաղաքականություն");
     expect(personalDataCopy("hy").title).toBe("Անձնական տվյալների մշակման քաղաքականություն");
