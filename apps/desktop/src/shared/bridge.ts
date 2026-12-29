@@ -31,6 +31,9 @@ export interface MarketProBridge {
   setPin(pin: string): Promise<UserRecord>;
   logout(): Promise<SessionState & { users: UserRecord[] }>;
   unbindAccount(): Promise<SessionState & { users: UserRecord[] }>;
+  /** Регистрация магазина: код уходит на почту, затем с этим кодом создаётся магазин. */
+  registerStart(input: import("./types.js").RegisterInput): Promise<void>;
+  registerStore(input: import("./types.js").RegisterInput & { code: string }): Promise<void>;
   activateAccount(input: {
     loginId: string;
     password: string;
@@ -81,6 +84,7 @@ export interface MarketProBridge {
   printXReport(period?: { from: number; to: number }): Promise<void>;
   cashOp(isCashIn: boolean, amountAmd: number, description: string): Promise<unknown>;
   getSettings(): Promise<DesktopSettings>;
+  saveLocale(locale: import("@marketpro/shared").Locale): Promise<void>;
   saveSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>;
   getHardwareStatus(): Promise<HardwareStatus>;
   readScaleWeight(): Promise<{ weightKg: number; stable: boolean }>;

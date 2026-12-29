@@ -1,5 +1,5 @@
 import type { Role } from "@marketpro/shared";
-import type { BootstrapStaff, DesktopLoginResult, DesktopSettings, ProductRecord } from "../shared/types.js";
+import type { BootstrapStaff, DesktopLoginResult, DesktopSettings, ProductRecord, RegisterInput } from "../shared/types.js";
 import type { MarketProDb } from "./db.js";
 
 export const DEFAULT_CLOUD_URL = "https://marketpro.am";
@@ -50,6 +50,31 @@ export class CloudAuthClient {
       storePublicId: body.store.publicId,
     });
     return body;
+  }
+
+  /** Без кода сайт присылает его на почту, с кодом создаёт магазин. Подключает кассу обычный вход. */
+  async register(input: RegisterInput, code?: string): Promise<void> {
+    const cloudUrl = trimSlash(input.cloudUrl || DEFAULT_CLOUD_URL);
+    const res = await this.fetchImpl(`${cloudUrl}/api/auth/register${code ? "" : "/start"}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        storeName: input.storeName.trim(),
+        ownerName: input.ownerName.trim(),
+        email: input.email.trim(),
+        password: input.password,
+        phone: input.phone.trim(),
+        consent: input.consent === true,
+        locale: input.locale,
+        // остальное уточняется в кабинете
+        taxRegime: "turnover",
+        defaultDep: 1,
+        allIndustries: true,
+        ...(code ? { code } : {}),
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) throw new Error(await readError(res));
   }
 
   async bindTerminal(input: { branchId: string; terminalId?: string }): Promise<DesktopSettings> {

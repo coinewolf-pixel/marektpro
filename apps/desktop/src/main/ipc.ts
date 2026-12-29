@@ -13,7 +13,7 @@ import { HELP_LINKS, remoteTools, startTool, supportContacts } from "./remote-he
 import { cloudPageUrl } from "../shared/cloud-url.js";
 import { cartTotalAmd } from "../shared/money.js";
 import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
-import type { CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, RemoteTool, ReturnInput, StockReceiveInput, UserRecord } from "../shared/types.js";
+import type { CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, RegisterInput, RemoteTool, ReturnInput, StockReceiveInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
 let pendingLoginUserId: string | null = null;
@@ -220,6 +220,10 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     db.unbindAccount();
     return sessionPayload(runtime);
   });
+
+  // магазина ещё нет, поэтому и роли проверять не у кого: всё проверяет сайт
+  ipcMain.handle("account:registerStart", (_e, input: RegisterInput) => cloud.register(input));
+  ipcMain.handle("account:register", (_e, input: RegisterInput & { code: string }) => cloud.register(input, String(input.code)));
 
   ipcMain.handle(
     "session:activate",
@@ -474,6 +478,11 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
   ipcMain.handle("settings:get", async () => {
     requireUser();
     return visibleSettings(db.getSettings());
+  });
+
+  // язык экрана не настройка магазина: его меняют и до входа, поэтому без проверки роли
+  ipcMain.handle("settings:locale", async (_e, locale: string) => {
+    if (locale === "hy" || locale === "ru") db.saveSettings({ locale });
   });
 
   ipcMain.handle("settings:save", async (_e, patch: Partial<DesktopSettings>) => {

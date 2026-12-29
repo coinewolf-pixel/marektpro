@@ -4,7 +4,7 @@ import { cloudPageUrl } from "../shared/cloud-url";
 describe("cloudPageUrl", () => {
   it("opens the default site when no server is configured", () => {
     expect(cloudPageUrl("forgot")).toBe("https://marketpro.am/forgot");
-    expect(cloudPageUrl("register", "")).toBe("https://marketpro.am/register");
+    expect(cloudPageUrl("offer", "")).toBe("https://marketpro.am/legal/offer");
   });
 
   it("uses the configured https server and drops any path", () => {
@@ -12,8 +12,8 @@ describe("cloudPageUrl", () => {
   });
 
   it("allows http only for localhost", () => {
-    expect(cloudPageUrl("register", "http://localhost:3100")).toBe("http://localhost:3100/register");
-    expect(cloudPageUrl("register", "http://evil.example")).toBe("https://marketpro.am/register");
+    expect(cloudPageUrl("offer", "http://localhost:3100")).toBe("http://localhost:3100/legal/offer");
+    expect(cloudPageUrl("offer", "http://evil.example")).toBe("https://marketpro.am/legal/offer");
   });
 
   it("never opens other schemes and rejects unknown pages", () => {

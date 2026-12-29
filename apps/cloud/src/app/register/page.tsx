@@ -13,6 +13,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function mapError(code: string | undefined, t: (key: CloudI18nKey) => string): string {
   const map: Record<string, CloudI18nKey> = {
     tin_taken: "auth.tinTaken",
+    tin_format: "auth.tinFormat",
     phone_taken: "auth.phoneTaken",
     email_taken: "auth.emailTaken",
     weak_password: "auth.weakPassword",

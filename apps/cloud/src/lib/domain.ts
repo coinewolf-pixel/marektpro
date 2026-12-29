@@ -118,7 +118,9 @@ export async function registerStore(input: {
   if (!input.storeName.trim()) throw new DomainError("store_required");
 
   const phone = input.phone?.trim() || null;
-  const tin = (input.tin?.trim() || `${Date.now()}`.slice(-8)).padStart(8, "0").slice(0, 8);
+  // ՀՎՀՀ не обязателен. Придуманный номер мог бы совпасть с чужим настоящим и не дать ему зарегистрироваться
+  const tin = input.tin?.trim() || `none-${newId()}`;
+  if (input.tin?.trim() && !/^\d{8}$/.test(tin)) throw new DomainError("tin_format");
   return mutateDb({ who: { email, tin, ...(phone ? { phone } : {}), ...(input.googleId ? { googleId: input.googleId } : {}) }, consents: true }, (db) => {
     if (phone && db.users.some((u) => u.phone === phone)) throw new DomainError("phone_taken", 409);
     if (db.users.some((u) => u.email === email)) throw new DomainError("email_taken", 409);

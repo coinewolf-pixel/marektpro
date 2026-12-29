@@ -291,6 +291,19 @@ export interface SessionState {
   gate: DesktopGate;
 }
 
+/** Новый магазин с кассы или телефона. */
+export interface RegisterInput {
+  storeName: string;
+  ownerName: string;
+  email: string;
+  password: string;
+  phone: string;
+  consent: boolean;
+  /** На этом языке магазину пойдут письма. */
+  locale: Locale;
+  cloudUrl: string;
+}
+
 export interface DesktopLoginResult {
   token: string;
   user: { id: string; name: string; role: Role; email: string | null };

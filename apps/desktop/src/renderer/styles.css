@@ -277,6 +277,13 @@ table.receive .icon-btn { vertical-align: middle; font-size: 24px; padding: 0; }
 .auth-card label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
 .auth-card input, .auth-card select { min-height: 50px; font-size: 17px; }
 .auth-links { display: flex; gap: 10px; }
+.first-goods { margin-top: 10px; }
+.new-store { min-height: 50px; border-color: var(--blue); font-size: 17px; font-weight: 700; }
+.with-button { display: flex; gap: 8px; }
+.with-button input { flex: 1; min-width: 0; }
+.auth-card .consent input { min-height: 0; }
+.documents { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: -8px; }
+.documents button { min-height: 32px; padding: 0; border: 0; color: var(--link); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .auth-links button { flex: 1; }
 .pin-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
 .pin-pad button { min-height: 60px; font-size: 23px; font-weight: 700; }

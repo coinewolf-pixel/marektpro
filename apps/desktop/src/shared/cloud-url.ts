@@ -1,12 +1,14 @@
 export const DEFAULT_CLOUD_ORIGIN = "https://marketpro.am";
 
-export type CloudPage = "forgot" | "register" | "billing" | "privacy" | "deleteAccount";
+export type CloudPage = "forgot" | "billing" | "offer" | "terms" | "privacy" | "personalData" | "deleteAccount";
 
 const PAGE_PATHS: Record<CloudPage, string> = {
   forgot: "/forgot",
-  register: "/register",
   billing: "/app/billing",
+  offer: "/legal/offer",
+  terms: "/legal/terms",
   privacy: "/legal/privacy",
+  personalData: "/legal/personal-data",
   deleteAccount: "/legal/delete-account",
 };
 

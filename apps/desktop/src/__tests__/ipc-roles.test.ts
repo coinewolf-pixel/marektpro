@@ -89,6 +89,13 @@ describe("roles inside the till program", () => {
     }
   });
 
+  it("keeps the language chosen before signing in and accepts nothing else that way", async () => {
+    await call("settings:locale", "ru");
+    expect((await call("session:get")).settings.locale).toBe("ru");
+    await call("settings:locale", { hdmHost: "1.2.3.4" });
+    expect(db.getSettings()).toMatchObject({ locale: "ru", hdmHost: "192.168.1.50" });
+  });
+
   it("follows the owner's changes while the person is at the till", async () => {
     await login("cashier-1", "1111");
     const rest = [{ id: "owner-1", nameHy: "Ս", nameRu: "В", role: "owner" as const, pinHash: null }];
