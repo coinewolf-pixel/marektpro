@@ -4,6 +4,7 @@ export const I18N = {
   hy: {
     "app.name": "MarketPro",
     "pos.title": "Դրամարկղ",
+    "till.numbered": "Դրամարկղ",
     "pos.scanPlaceholder": "Սկանավորեք շտրիխկոդը կամ որոնեք ապրանքը…",
     "pos.checkout": "Վճարել",
     "pos.cash": "Կանխիկ",
@@ -41,6 +42,7 @@ export const I18N = {
   ru: {
     "app.name": "MarketPro",
     "pos.title": "Касса",
+    "till.numbered": "Касса",
     "pos.scanPlaceholder": "Отсканируйте штрихкод или найдите товар…",
     "pos.checkout": "Оплатить",
     "pos.cash": "Наличные",
@@ -81,4 +83,10 @@ export type I18nKey = keyof typeof I18N.hy;
 
 export function t(locale: Locale, key: I18nKey): string {
   return I18N[locale][key];
+}
+
+/** Кассы создаются сами с именем «Till 2»: на экране оно показывается словом на языке человека. Своё имя кассы не меняется. */
+export function tillName(name: string, locale: Locale): string {
+  const auto = /^Till (\d+)$/.exec(name.trim());
+  return auto ? `${t(locale, "till.numbered")} ${auto[1]}` : name;
 }

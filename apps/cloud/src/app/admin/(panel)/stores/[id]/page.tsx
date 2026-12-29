@@ -1,5 +1,6 @@
 "use client";
 
+import { tillName } from "@marketpro/shared";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
@@ -165,7 +166,7 @@ export default function AdminStorePage() {
             {store.terminals.map((till) => (
               <tr key={till.id}>
                 <td>
-                  <b>{till.name}</b> <span className="id-chip">{till.publicId}</span>
+                  <b>{tillName(till.name, locale)}</b> <span className="id-chip">{till.publicId}</span>
                   <div className="muted small">{branchName(till.branchId)}</div>
                 </td>
                 <td>

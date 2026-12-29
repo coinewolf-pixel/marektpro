@@ -1,5 +1,6 @@
 "use client";
 
+import { tillName } from "@marketpro/shared";
 import { useEffect, useState } from "react";
 import { useLocale } from "./LocaleProvider";
 
@@ -26,7 +27,7 @@ export function TillFilter({
   branchId: string;
   onChange: (terminalId: string) => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [tills, setTills] = useState<TillOption[]>([]);
 
   useEffect(() => {
@@ -56,7 +57,7 @@ export function TillFilter({
         <option value="all">{t("till.all")}</option>
         {tills.map((till) => (
           <option key={till.id} value={till.id}>
-            {till.name} · {till.publicId}
+            {tillName(till.name, locale)} · {till.publicId}
           </option>
         ))}
       </select>

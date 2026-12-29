@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { hasPermission, formatAmdAmount, type Role } from "@marketpro/shared";
+import { hasPermission, formatAmdAmount, type Role, tillName } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { BranchFilter, readStoredBranch } from "@/components/BranchFilter";
 import { TillFilter, readStoredTill, tillQuery } from "@/components/TillFilter";
@@ -127,7 +127,7 @@ export default function DashboardPage() {
               {tills.map((till) => (
                 <li key={till.terminalId}>
                   <span className="row">
-                    <i className={till.shiftOpen ? "dot ok" : "dot warn"} /> {till.name}
+                    <i className={till.shiftOpen ? "dot ok" : "dot warn"} /> {tillName(till.name, locale)}
                   </span>
                   <span className="muted">
                     {t("dash.shift")}: {till.shiftOpen ? t("dash.shiftOpen") : t("dash.shiftClosed")}

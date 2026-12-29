@@ -18,6 +18,7 @@ import {
   roundMoney,
   sumMoney,
   type ScanTarget,
+  tillName,
 } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { DownloadTill } from "@/components/DownloadTill";
@@ -392,7 +393,7 @@ export default function PosPage() {
           ))}
         </select>
       ) : (
-        <span>{till.shiftOpen ? `${t("pos.tillOnline")} · ${till.name}` : t("pos.shiftClosed")}</span>
+        <span>{till.shiftOpen ? `${t("pos.tillOnline")} · ${tillName(till.name, locale)}` : t("pos.shiftClosed")}</span>
       )}
       {!till.shiftOpen ? (
         <button type="button" className="btn btn-primary btn-sm" disabled={opening} onClick={() => void openShift()}>
