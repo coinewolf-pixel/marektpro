@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { LocaleProvider } from "@/components/LocaleProvider";
 import { UiProvider } from "@/components/UiProvider";
+import { idramConfig } from "@/lib/idram";
 import { getLocale } from "@/lib/locale";
 import { siteContacts } from "@/lib/site-contacts";
 import { getUiPrefs } from "@/lib/ui-prefs";
@@ -20,7 +21,7 @@ export async function generateViewport() {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await getLocale();
   const { theme, menuMini } = await getUiPrefs();
-  const contacts = await siteContacts();
+  const [contacts, idram] = await Promise.all([siteContacts(), idramConfig()]);
   return (
     <html lang={locale} data-theme={theme}>
       <head>
@@ -32,7 +33,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       </head>
       <body>
         <LocaleProvider initial={locale}>
-          <UiProvider theme={theme} menuMini={menuMini} contacts={contacts}>
+          <UiProvider theme={theme} menuMini={menuMini} contacts={contacts} payOnline={idram.enabled}>
             {children}
           </UiProvider>
         </LocaleProvider>

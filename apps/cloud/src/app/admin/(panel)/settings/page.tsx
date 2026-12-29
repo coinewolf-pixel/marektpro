@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { BackupCard } from "@/components/admin/BackupCard";
 import { BillingCard } from "@/components/admin/BillingCard";
 import { BotCard } from "@/components/admin/BotCard";
 import { ContactsForm } from "@/components/admin/ContactsForm";
@@ -36,6 +37,7 @@ export default function AdminSettingsPage() {
       <BotCard bot={data.bot} onChange={changed} />
       <MailCard data={data} onChange={changed} />
       <BillingCard data={data} onChange={changed} />
+      <BackupCard />
       <section className="card">
         <h2>{t("ny.title")}</h2>
         <p className="muted card-hint">{t("ny.hint")}</p>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { formatAmdAmount } from "@marketpro/shared";
+import { useBackup } from "@/components/admin/BackupCard";
 import { PaymentDrawer } from "@/components/admin/PaymentDrawer";
 import { PaymentsTable } from "@/components/admin/PaymentsTable";
 import { StoresTable } from "@/components/admin/StoresTable";
@@ -22,6 +23,7 @@ export default function AdminOverviewPage() {
   const { contacts } = useUi();
   const { stores, payments, plans, offer, error, reload, api } = useAdminData();
   const [paying, setPaying] = useState<AdminStore | null>(null);
+  const backup = useBackup();
   useAutoRefresh(reload, 60_000);
 
   if (!stores) return <p className={error ? "error" : "muted"}>{error || t("common.loading")}</p>;
@@ -45,6 +47,11 @@ export default function AdminOverviewPage() {
           {t("admin.contactsEmpty")} <Link href="/admin/settings">{t("admin.fill")}</Link>
         </p>
       )}
+      {backup?.stale ? (
+        <p className="banner warn">
+          {t(backup.last ? "backup.warnOld" : "backup.none")} <Link href="/admin/settings">{t("app.settings")}</Link>
+        </p>
+      ) : null}
       <div className="stats">
         <div className="stat main">
           <span>{t("admin.receivedMonth")}</span>

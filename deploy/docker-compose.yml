@@ -14,6 +14,24 @@ services:
       timeout: 5s
       retries: 10
 
+  # копия базы раз в сутки; её возраст виден владельцу в /admin/settings, там же её можно скачать
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: marketpro
+      PGPASSWORD: marketpro
+      PGDATABASE: marketpro
+      TZ: Asia/Yerevan
+    volumes:
+      - marketpro_backups:/backups
+      - ./backup.sh:/backup.sh:ro
+    entrypoint: ["sh", "/backup.sh"]
+
   marketpro-cloud:
     build:
       context: ..
@@ -42,10 +60,13 @@ services:
       SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD}
       WINDOWS_INSTALLER_PATH: /app/downloads/MarketPro-POS-Setup.exe
       WINDOWS_INSTALLER_URL: ${WINDOWS_INSTALLER_URL:-}
+      BACKUP_DIR: /backups
     volumes:
       - ./downloads:/app/downloads:ro
+      - marketpro_backups:/backups:ro
     expose:
       - "3100"
 
 volumes:
   marketpro_pg:
+  marketpro_backups:

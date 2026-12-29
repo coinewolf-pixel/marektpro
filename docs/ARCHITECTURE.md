@@ -208,3 +208,16 @@ MarketPro POS: apps/desktop/src/main/bridge-worker.ts → executeFiscalSale() �
 - **Telegram-бот** (`lib/telegram-bot.ts`): токен зашифрован ключом от `SESSION_SECRET` и из API не возвращается. Владелец привязывает свой чат
   одноразовой ссылкой `?start=`. Входящие сообщения приходят на `/api/telegram/webhook`, подлинность проверяется секретным заголовком.
   Адресата ответа бот узнаёт по `#id` в самом конце сообщения. Ошибка Telegram не мешает регистрации и оплате.
+
+## Резервные копии базы
+
+Служба `backup` (`deploy/backup.sh`) раз в сутки сохраняет базу в том `marketpro_backups` и хранит последние 14 копий; каждая проверяется чтением.
+Возраст копии виден в `/admin/settings`, там же её скачивают. Если новой копии нет двое суток, об этом говорит обзор админки.
+
+Восстановление на сервере, из папки `deploy` (текущие данные будут заменены):
+
+```bash
+docker compose stop marketpro-cloud
+docker compose exec backup sh -c 'pg_restore --clean --if-exists -d marketpro /backups/<имя>.dump'
+docker compose start marketpro-cloud
+```
