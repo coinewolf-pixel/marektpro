@@ -36,6 +36,7 @@ export function BackupCard() {
       ) : (
         <p className="error">{t("backup.none")}</p>
       )}
+      {last?.encrypted ? <p className="muted card-hint">{t("backup.encrypted")}</p> : null}
       {last ? (
         <a className="btn btn-ghost" href="/api/admin/backup?file=1" download>
           {t("backup.download")}
