@@ -5,7 +5,7 @@ import {
   calculateRefundSplit,
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
-import { CLOUD_FEATURE_STOCK, cleanDelivery, defaultStoreIndustries, deliveryTotal, fiscalDiscount, lineMoney, matchProductByBarcode, normalizeIndustries, roundMoney, roundQty, sumMoney, suggestQuickTile, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, cleanDelivery, defaultStoreIndustries, deliveryTotal, fiscalDiscount, lineMoney, plainBarcode, matchProductByBarcode, normalizeIndustries, roundMoney, roundQty, sumMoney, suggestQuickTile, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
 import { addDays, evaluateSubscription, shownInvoice } from "./billing";
 import { DomainError } from "./domain-error";
 import { assertStoreActive } from "./store-status";
@@ -1051,7 +1051,7 @@ export async function completeSale(
 }
 
 export async function lookupBarcode(storeId: string, barcode: string, branchId?: string | null) {
-  return matchProductByBarcode(barcode, await pickProducts(storeId, branchId, { barcodes: [barcode.trim()], weighed: true }));
+  return matchProductByBarcode(barcode, await pickProducts(storeId, branchId, { barcodes: [plainBarcode(barcode)], weighed: true }));
 }
 
 export async function getQueues(storeId: string, branchId?: string | null, terminalId?: string | null): Promise<HeldQueue[]> {

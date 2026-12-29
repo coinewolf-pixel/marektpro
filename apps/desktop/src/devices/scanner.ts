@@ -1,4 +1,4 @@
-import { attachScanner, parseWeightBarcode, physicalDigit, type ScanTarget } from "@marketpro/shared";
+import { EmarkKeys, attachScanner, isScannerControl, parseWeightBarcode, physicalDigit, type ScanKey, type ScanTarget } from "@marketpro/shared";
 import {
   BARCODE_INPUT_ID,
   readDomFocus,
@@ -40,6 +40,7 @@ export const DEFAULT_SCANNER_CONFIG: BarcodeScannerConfig = {
 
 export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
   private buffer = "";
+  private readonly mark = new EmarkKeys();
   private lastKeyAt = 0;
   private handler: BarcodeScanHandler | null = null;
   private listening = false;
@@ -67,7 +68,7 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
 
   stop(): void {
     this.handler = null;
-    this.buffer = "";
+    this.clear();
     if (typeof window !== "undefined" && this.listening) {
       window.removeEventListener("keydown", this.onWindowKey, true);
       window.removeEventListener("focusin", this.onFocusIn, true);
@@ -96,23 +97,34 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
   /** true: это был конец скана, код отдан обработчику. `code` и `shift` нужны при армянской раскладке: сканер жмёт те же клавиши, а Windows выдаёт буквы. */
   handleKey(key: string, nowMs: number, code?: string, shift = false): boolean {
     if (!this.handler) return false;
-    if (nowMs - this.lastKeyAt > this.config.maxInterKeyMs) {
-      this.buffer = "";
-    }
+    if (nowMs - this.lastKeyAt > this.config.maxInterKeyMs) this.clear();
     this.lastKeyAt = nowMs;
 
     if (key === this.config.terminatorKey) {
-      const scanned = this.buffer.trim();
-      this.buffer = "";
+      const scanned = this.mark.take() ?? this.buffer.trim();
+      this.clear();
       if (scanned.length < this.config.minLength) return false;
       this.handler(scanned);
       return true;
     }
 
+    this.mark.feed({ key, code, shiftKey: shift });
     if (key.length === 1) {
       this.buffer += /\d/.test(key) ? key : (physicalDigit(code, shift) ?? key);
     }
     return false;
+  }
+
+  /** Разделитель GS внутри кода маркировки: Ctrl+], F8 или Alt и цифры. true: нажатие сделал сканер. */
+  handleControl(event: ScanKey, nowMs: number): boolean {
+    if (!this.handler || nowMs - this.lastKeyAt > this.config.maxInterKeyMs) return false;
+    this.lastKeyAt = nowMs;
+    return this.mark.feed(event);
+  }
+
+  private clear(): void {
+    this.buffer = "";
+    this.mark.reset();
   }
 
   parseWeight(barcode: string) {
@@ -120,9 +132,10 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
   }
 
   private onWindowKey = (event: KeyboardEvent): void => {
-    if (event.ctrlKey || event.altKey || event.metaKey) return;
-    if (shouldYieldKeyboard(this.currentGuard(event.target))) {
-      this.buffer = "";
+    if (event.metaKey || ((event.ctrlKey || event.altKey) && !isScannerControl(event))) return;
+    if (shouldYieldKeyboard(this.currentGuard(event.target))) return this.clear();
+    if (event.ctrlKey || event.altKey || event.key === "F8") {
+      if (this.handleControl(event, Date.now())) event.preventDefault();
       return;
     }
     // курсор ушёл из поля: возвращаем его до того, как символ напечатается, чтобы и медленный сканер попал в поле
@@ -136,10 +149,7 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
   };
 
   private onFocusIn = (event: FocusEvent): void => {
-    if (shouldYieldKeyboard(this.currentGuard(event.target))) {
-      this.buffer = "";
-      return;
-    }
+    if (shouldYieldKeyboard(this.currentGuard(event.target))) return this.clear();
     window.setTimeout(() => this.ensureFocus(), 0);
   };
 }

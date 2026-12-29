@@ -14,6 +14,10 @@ export interface CartLine {
   unitPriceAmd: number;
   discountPct: number;
   lineTotalAmd: number;
+  /** Считанные коды маркировки, по одному на единицу. */
+  marks?: string[];
+  /** Для этого товара касса ждёт код у каждой единицы. */
+  marked?: boolean;
 }
 
 export interface ProductRecord {
@@ -34,6 +38,8 @@ export interface ProductRecord {
   isActive: boolean;
   isQuickTile: boolean;
   barcodes: string[];
+  /** Товар уже продавали с кодом маркировки: касса ждёт код у каждой единицы. */
+  marked?: boolean;
   updatedAt: string;
 }
 
@@ -124,6 +130,8 @@ export interface ReceiptItemRecord {
   unitPriceAmd: number;
   discountAmd: number;
   lineTotalAmd: number;
+  /** Коды маркировки проданных единиц, которые ещё не вернули. */
+  marks?: string[];
 }
 
 export interface ReceiptRecord {
@@ -266,6 +274,17 @@ export interface CheckoutResult {
   };
 }
 
+/** Что нашёл скан на кассе. */
+export interface ScanMatch {
+  product: ProductRecord;
+  qty: number;
+  isWeight: boolean;
+  /** Код маркировки, если считали его, а не обычный штрихкод. */
+  mark?: string;
+  /** Этот код уже продан, и его не возвращали. */
+  markSoldAt?: string;
+}
+
 /** Запись журнала ошибок. */
 export interface TillProblem {
   id: string;
@@ -301,7 +320,7 @@ export type PendingFiscal = {
 
 export interface ReturnInput {
   originalReceiptId: string;
-  items: Array<{ rpid: number; quantity: number }>;
+  items: Array<{ rpid: number; quantity: number; marks?: string[] }>;
   preferredMethod?: "proportional" | "cash" | "card";
 }
 

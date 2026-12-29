@@ -8,6 +8,17 @@ const ADGT_SERVICE_REGEX = /^\d{2}\.\d{2}$/;
 /** §4.5.4: код, название и единица товара не длиннее 50 знаков, иначе аппарат отказывает (коды 161, 162, 163). */
 export const HDM_TEXT_LIMIT = 50;
 
+/** §4.5.4: код маркировки это 29–110 знаков ASCII 33–126 и разделитель GS (29). */
+const EMARK_REGEX = /^[\u001d\u0021-\u007e]{29,110}$/;
+
+/** Коды маркировки товаров чека. Пустого списка в запросе не бывает: аппарату без маркировки он не нужен. */
+function emarksOf(codes: string[] | undefined): string[] | undefined {
+  if (!codes?.length) return undefined;
+  if (codes.some((code) => !EMARK_REGEX.test(code))) throw new HdmPayloadValidationError("Invalid eMark code");
+  if (new Set(codes).size !== codes.length) throw new HdmPayloadValidationError("Duplicate eMark code");
+  return [...codes];
+}
+
 function fit(text: string): string {
   return text.trim().slice(0, HDM_TEXT_LIMIT).trim();
 }
@@ -55,6 +66,8 @@ export interface BuildSalePayloadInput {
   partnerTin?: string | null;
   terminalConfig: HdmTerminalConfig;
   items: SaleLineItemInput[];
+  /** Коды маркировки (E-Mark) всех проданных единиц: §4.5.4, поле eMarks. */
+  eMarks?: string[];
   /**
    * Wire-format variant. Devices differ in how strictly they parse optional fields;
    * the client retries the next variant when a device answers 188 (bad amounts, nothing is printed).
@@ -119,6 +132,7 @@ export interface HdmSalePayload {
   PaymentSystem?: number | null;
   rrn?: string | null;
   terminalId?: string | null;
+  eMarks?: string[];
   items: HdmSaleItemWire[];
 }
 
@@ -202,6 +216,8 @@ export function buildSalePayload(
     partnerTin: input.partnerTin ?? null,
     items,
   };
+  const eMarks = emarksOf(input.eMarks);
+  if (eMarks) payload.eMarks = eMarks;
   if (input.cashAsPartial && input.paidAmount > 0) {
     payload.partialAmount = roundMoney((input.partialAmount ?? 0) + input.paidAmount);
     payload.paidAmount = 0;
@@ -241,6 +257,8 @@ export interface BuildReturnPayloadInput {
    * целый чек аппарат возвращает по его номеру (и только так возвращается чек с «частичной оплатой», код 179).
    */
   whole?: boolean;
+  /** Коды маркировки возвращаемых единиц: §4.5.7. */
+  eMarks?: string[];
 }
 
 export interface HdmReturnPayload {
@@ -252,6 +270,7 @@ export interface HdmReturnPayload {
   prePaymentAmountForReturn?: number;
   /** Только при возврате части чека; для целого чека аппарат возвращает все строки сам. */
   returnItemList?: ReturnItemInput[];
+  eMarks?: string[];
 }
 
 /**
@@ -270,8 +289,9 @@ export function buildReturnPayload(
   if (!Number.isInteger(input.returnTicketId) || input.returnTicketId <= 0) {
     throw new HdmPayloadValidationError("returnTicketId must be a positive integer");
   }
+  const eMarks = emarksOf(input.eMarks);
   if (input.whole) {
-    return { op: HDM_OP.RETURN_RECEIPT, payload: { seq: input.seq, crn: input.crn.trim(), returnTicketId: input.returnTicketId } };
+    return { op: HDM_OP.RETURN_RECEIPT, payload: { seq: input.seq, crn: input.crn.trim(), returnTicketId: input.returnTicketId, ...(eMarks ? { eMarks } : {}) } };
   }
   if (input.cashAmountForReturn < 0 || input.cardAmountForReturn < 0) {
     throw new HdmPayloadValidationError("Return amounts must be >= 0");
@@ -287,6 +307,7 @@ export function buildReturnPayload(
     cashAmountForReturn: roundMoney(input.cashAmountForReturn),
     cardAmountForReturn: roundMoney(input.cardAmountForReturn),
     prePaymentAmountForReturn: input.prePaymentAmountForReturn ?? 0,
+    ...(eMarks ? { eMarks } : {}),
   };
 
   if (input.returnItemList && input.returnItemList.length > 0) {

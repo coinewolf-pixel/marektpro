@@ -12,7 +12,7 @@ import type { MarketProDb } from "./db.js";
  */
 
 interface SaleJobPayload {
-  lines: Array<{ productId: string; qty: number; unitPriceAmd: number; discountPct: number }>;
+  lines: Array<{ productId: string; qty: number; unitPriceAmd: number; discountPct: number; marks?: string[] }>;
   paymentMethod: "cash" | "card" | "mixed";
   cashAmd: number;
   expectedTotalAmd: number;
@@ -79,6 +79,7 @@ export async function runBridgeJob(options: { db: MarketProDb; getHdm: () => Hdm
         unitPriceAmd: line.unitPriceAmd,
         discountPct: line.discountPct,
         lineTotalAmd: lineTotalAmd(line.qty, line.unitPriceAmd, line.discountPct),
+        ...(line.marks?.length ? { marks: line.marks } : {}),
       };
     });
     const total = cartTotalAmd(items);

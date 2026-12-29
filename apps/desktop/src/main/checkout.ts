@@ -1,5 +1,5 @@
-import { calculateCashTender, fiscalDiscount, isMixedSplit, roundMoney, salesAllowed } from "@marketpro/shared";
-import { isValidClassifierCode } from "@marketpro/hdm-protocol";
+import { calculateCashTender, emarkTail, fiscalDiscount, isMixedSplit, parseEmark, roundMoney, salesAllowed, trimMarks } from "@marketpro/shared";
+import { hdmErrorCode, isValidClassifierCode } from "@marketpro/hdm-protocol";
 import {
   HDM_MISSING_FISCAL,
   HDM_NOT_CONFIGURED,
@@ -58,8 +58,29 @@ function normalizeCheckoutItems(db: MarketProDb, items: CartLine[]): CartLine[] 
       ...line,
       ...(card ? { adgCode: card.adgCode, dep: card.dep, nameHy: card.nameHy, unit: card.unit, sku: card.sku } : {}),
       lineTotalAmd: lineTotalAmd(line.qty, line.unitPriceAmd, line.discountPct),
+      marks: trimMarks(line.marks, line.qty),
     };
   });
+}
+
+/** Коды маркировки чека. Повтор или уже проданный код останавливаем до печати: ՀԴՄ продаёт каждый код один раз. */
+function emarksOf(db: MarketProDb, items: CartLine[]): string[] {
+  const codes = items.flatMap((line) => line.marks ?? []);
+  for (const [index, code] of codes.entries()) {
+    if (parseEmark(code)?.code !== code) throw new Error(`EMARK_REJECTED …${emarkTail(code)}`);
+    if (codes.indexOf(code) !== index || db.emarkSoldAt(code)) throw new Error(`EMARK_SOLD …${emarkTail(code)}`);
+  }
+  return codes;
+}
+
+/** ՀԴՄ отклонил чек из-за кода маркировки: называем товар и конец кода, чтобы кассир убрал именно его. */
+async function namedEmarkError(hdm: HdmClient, items: CartLine[], error: unknown): Promise<unknown> {
+  const code = error instanceof Error ? hdmErrorCode(error.message) : null;
+  if (code !== 195 && code !== 196) return error;
+  const all = items.flatMap((line) => (line.marks ?? []).map((mark) => ({ mark, name: line.nameHy })));
+  const bad = all.length === 1 ? 0 : await hdm.findBadEmark?.(all.map((row) => row.mark)).catch(() => -1);
+  const row = all[bad ?? -1];
+  return row ? new Error(`EMARK_REJECTED ${row.name} …${emarkTail(row.mark)} (response code ${code})`) : error;
 }
 
 function resolvePaymentAmounts(input: CheckoutInput, total: number): { cashAmd: number; cardAmd: number } {
@@ -99,6 +120,8 @@ export async function executeFiscalSale(options: {
   const total = cartTotalAmd(items);
   const { cashAmd, cardAmd } = resolvePaymentAmounts(input, total);
 
+  const eMarks = emarksOf(db, items);
+
   requireConfiguredHdm(settings);
 
   const hdm = options.hdm ?? createProductionHdmClient(settings, options.timeoutMs);
@@ -109,6 +132,7 @@ export async function executeFiscalSale(options: {
     job: { kind: "sale", payload: { items, cashAmd, cardAmd, useExtPOS: settings.useExtPOS, cashierId, idempotencyKey: options.idempotencyKey } },
     print: async () => {
       const printed = await hdm.printSale({
+        ...(eMarks.length > 0 ? { eMarks } : {}),
         paidAmount: cashAmd,
         paidAmountCard: cardAmd,
         cashTendered: input.paymentMethod === "cash" ? input.tenderedAmd || input.cashAmd : undefined,
@@ -123,6 +147,8 @@ export async function executeFiscalSale(options: {
           unit: line.unit,
           ...fiscalDiscount(line.qty, line.unitPriceAmd, line.discountPct),
         })),
+      }).catch(async (error: unknown) => {
+        throw await namedEmarkError(hdm, items, error);
       });
       return { ...assertConfirmedFiscalResponse({ ...printed }), cashAsPartial: printed.cashAsPartial };
     },
@@ -143,6 +169,7 @@ export async function executeFiscalReturn(options: { db: MarketProDb; input: Ret
   if (!original.hdmCrn || !original.hdmRseq) throw new Error("RETURN_NO_FISCAL");
   const crn = original.hdmCrn;
   const rseq = original.hdmRseq;
+  const eMarks = returnItems.flatMap((item) => item.marks ?? []);
   const { receipt } = await printAndRecord({
     db,
     hdm,
@@ -156,6 +183,7 @@ export async function executeFiscalReturn(options: { db: MarketProDb; input: Ret
         cardAmountForReturn: split.cardAmountForReturn,
         returnItemList: whole ? undefined : returnItems.map((item) => ({ rpid: item.rpid, quantity: item.quantity })),
         whole,
+        ...(eMarks.length > 0 ? { eMarks } : {}),
       }),
   }).finally(() => hdm.logout().catch(() => undefined));
   return receipt;

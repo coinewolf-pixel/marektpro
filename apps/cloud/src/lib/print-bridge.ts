@@ -25,6 +25,8 @@ export interface BridgeSaleLine {
   qty: number;
   unitPriceAmd: number;
   discountPct: number;
+  /** Коды маркировки E-Mark: касса передаст их на ՀԴՄ. */
+  marks?: string[];
 }
 
 export interface BridgeSalePayload {

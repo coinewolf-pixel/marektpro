@@ -14,6 +14,11 @@ import {
   isMixedSplit,
   lineMoney,
   matchProductByBarcode,
+  missingMarks,
+  needsEmark,
+  placeMark,
+  plainBarcode,
+  trimMarks,
   parseTenderInput,
   roundMoney,
   sumMoney,
@@ -48,6 +53,7 @@ interface Line {
   productId: string;
   qty: number;
   discountPct: number;
+  marks?: string[];
 }
 
 interface Till {
@@ -73,7 +79,7 @@ const METHODS: Array<{ id: Method; key: CloudI18nKey; icon: IconName }> = [
   { id: "card", key: "pos.payCard", icon: "card" },
   { id: "mixed", key: "pos.payMixed", icon: "mixed" },
 ];
-const KNOWN_ERRORS = ["till_offline", "SHIFT_CLOSED", "HDM_NOT_CONFIGURED", "PRODUCT_NOT_SYNCED", "MISSING_ATG", "MIXED_SPLIT"] as const;
+const KNOWN_ERRORS = ["till_offline", "SHIFT_CLOSED", "HDM_NOT_CONFIGURED", "PRODUCT_NOT_SYNCED", "MISSING_ATG", "MIXED_SPLIT", "EMARK_SOLD", "EMARK_REJECTED"] as const;
 const TILL_KEY = "mp_pos_till";
 
 function isWeight(unit: string): boolean {
@@ -108,6 +114,8 @@ export default function PosPage() {
   const [sale, setSale] = useState<Sale | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [opening, setOpening] = useState(false);
+  /** Нажали «Оплатить», а коды маркировки считаны не у всех упаковок. */
+  const [marksAsked, setMarksAsked] = useState(false);
   const busy = sale?.step === "sending" || sale?.step === "printing";
 
   const till = tills?.find((row) => row.terminalId === tillId) ?? tills?.[0] ?? null;
@@ -145,6 +153,8 @@ export default function PosPage() {
     return product ? [{ line, product, total: lineMoney(line.qty, product.salePriceAmd, line.discountPct).totalAmd }] : [];
   });
   const total = sumMoney(cart.map((row) => row.total));
+  const waitsMarks = (line: Line, adgCode: string) => needsEmark({ adgCode, marked: Boolean(line.marks) });
+  const unmarked = cart.filter(({ line, product }) => waitsMarks(line, product.adgCode) && missingMarks(line) > 0);
   const tendered = parseTenderInput(tenderInput);
   // в смешанной оплате введённая сумма и есть наличная часть, остальное идёт на карту
   const cashDue = cashDueForPayment(method, total, tendered);
@@ -164,8 +174,16 @@ export default function PosPage() {
       ? quick
       : products.slice(0, 60);
 
-  function add(product: Product, qty = 1) {
+  function add(product: Product, qty = 1, mark?: string) {
     setNotice("");
+    if (mark) {
+      return setLines((prev) => {
+        const place = placeMark(prev, product.id, mark);
+        if (place === "duplicate") return prev;
+        if (place === "new") return [...prev, { productId: product.id, qty: 1, discountPct: 0, marks: [mark] }];
+        return prev.map((l, i) => (i === place.index ? { ...l, qty: place.grow ? l.qty + 1 : l.qty, marks: [...(l.marks ?? []), mark] } : l));
+      });
+    }
     setLines((prev) =>
       prev.some((l) => l.productId === product.id)
         ? prev.map((l) => (l.productId === product.id ? { ...l, qty: Number((l.qty + qty).toFixed(3)) } : l))
@@ -174,7 +192,14 @@ export default function PosPage() {
   }
 
   function change(productId: string, patch: Partial<Line>) {
-    setLines((prev) => prev.map((l) => (l.productId === productId ? { ...l, ...patch } : l)));
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.productId !== productId) return l;
+        const next = { ...l, ...patch };
+        // пустой список остаётся: товар уже продаётся с кодами, и касса их ждёт
+        return next.marks ? { ...next, marks: trimMarks(next.marks, next.qty) ?? [] } : next;
+      }),
+    );
   }
 
   function step(line: Line, unit: string, sign: 1 | -1) {
@@ -193,11 +218,15 @@ export default function PosPage() {
       products.find((p) => p.sku.toLowerCase() === value.toLowerCase()) ??
       (typed && shown.length === 1 ? shown[0] : undefined);
     if (!product) {
-      if (!typed || shown.length === 0) setNotice(`${t("pos.notFound")} ${value}`);
+      if (!typed || shown.length === 0) setNotice(`${t("pos.notFound")} ${plainBarcode(value)}`);
       if (!typed) setQuery("");
       return;
     }
-    add(product, match?.qty ?? 1);
+    if (match?.mark && lines.some((l) => l.marks?.includes(match.mark!))) {
+      setQuery("");
+      return setNotice(`${t("pos.markInCart")} ${name(product)}`);
+    }
+    add(product, match?.qty ?? 1, match?.mark);
     setLastScan(`${name(product)} · ${money(product.salePriceAmd)}`);
     setQuery("");
   }
@@ -276,8 +305,14 @@ export default function PosPage() {
     }
   }
 
-  async function pay() {
+  async function pay(withoutMarks = false) {
     if (busy || cart.length === 0 || !till) return;
+    if (unmarked.length > 0 && !withoutMarks) {
+      setMarksAsked(true);
+      setSheetOpen(false);
+      return;
+    }
+    setMarksAsked(false);
     if (!paid) {
       setSheetOpen(true);
       return;
@@ -448,6 +483,19 @@ export default function PosPage() {
           </div>
         </div>
         {notice && !camera ? <p className="banner">{notice}</p> : null}
+        {marksAsked && unmarked.length > 0 ? (
+          <div className="banner warn marks-ask" role="alert">
+            <b>{t("pos.marksMissing")}</b>
+            {unmarked.map(({ line, product }) => (
+              <span key={product.id}>
+                {name(product)}: {line.marks?.length ?? 0}/{Math.ceil(line.qty)}
+              </span>
+            ))}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void pay(true)}>
+              {t("pos.sellWithoutMarks")}
+            </button>
+          </div>
+        ) : null}
 
         <div className="till-cart">
           {cart.length === 0 ? (
@@ -463,6 +511,18 @@ export default function PosPage() {
                   <span>
                     {money(product.salePriceAmd)} / {unitLabel(product.unit, t)}
                   </span>
+                  {waitsMarks(line, product.adgCode) ? (
+                    <button
+                      type="button"
+                      className={missingMarks(line) > 0 ? "marks-chip warn" : "marks-chip"}
+                      disabled={!line.marks?.length}
+                      title={t("pos.marksClear")}
+                      onClick={() => change(product.id, { marks: line.marks?.slice(0, -1) })}
+                    >
+                      {t("pos.marks")} {line.marks?.length ?? 0}/{Math.ceil(line.qty)}
+                      {line.marks?.length ? <Icon name="close" size={14} /> : null}
+                    </button>
+                  ) : null}
                 </div>
                 <div className="stepper">
                   <button type="button" aria-label="−" onClick={() => step(line, product.unit, -1)}>

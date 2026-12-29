@@ -451,3 +451,14 @@ button.stat-card.active { outline: 2px solid var(--blue); }
   .auth-head { flex-direction: column-reverse; gap: 10px; }
   .auth-head .prefs { align-self: flex-end; }
 }
+
+/* Коды маркировки E-Mark: сколько считано в строке чека и какие упаковки возвращают */
+.cart-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; }
+.cart-marks button.tag { min-height: 30px; border: 0; cursor: pointer; }
+.cart-marks button.tag:disabled { opacity: 1; cursor: default; }
+.mark-chip { display: inline-flex; align-items: center; gap: 2px; padding-left: 9px; border-radius: 8px; background: var(--surface-3); font-variant-numeric: tabular-nums; }
+.mark-chip button { display: grid; place-items: center; min-width: 30px; min-height: 30px; padding: 0; border: 0; background: none; color: var(--muted); }
+.marks-banner { flex: none; display: grid; gap: 4px; margin-bottom: 14px; padding: 13px 15px; border-radius: 13px; background: var(--warn-bg); color: var(--warn-text); font-size: 14px; line-height: 1.45; }
+.marks-banner button { justify-self: start; margin-top: 8px; }
+.return-item { border-bottom: 1px solid var(--line-soft); padding-bottom: 8px; }
+.return-item .return-row { border-bottom: 0; padding-bottom: 0; }

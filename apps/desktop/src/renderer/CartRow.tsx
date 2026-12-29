@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { formatAmdAmount, type Locale } from "@marketpro/shared";
+import { emarkTail, formatAmdAmount, missingMarks, needsEmark, type Locale } from "@marketpro/shared";
 import type { CartLine } from "../shared/types";
 import { dt, unitLabel } from "./i18n";
 import { Icon } from "./Icon";
@@ -31,12 +31,34 @@ function QtyField({ value, weighed, label, onCommit }: { value: number; weighed:
   );
 }
 
-export function CartRow({ locale, line, onQty, onDiscount, onRemove }: {
+/** Коды маркировки строки: сколько считано и какие. Лишний или отклонённый код убирают здесь. */
+function Marks({ locale, line, onRemoveMark }: { locale: Locale; line: CartLine; onRemoveMark: (code: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const marks = line.marks ?? [];
+  if (marks.length === 0 && !needsEmark(line)) return null;
+  const missing = missingMarks(line);
+  return (
+    <div className="cart-marks">
+      <button type="button" className={`tag ${missing > 0 ? "warn" : "ok"}`} title={dt(locale, "emark.badgeHint")} aria-expanded={open} disabled={marks.length === 0} onClick={() => setOpen(!open)}>
+        {dt(locale, "emark.badge")} {marks.length}/{Math.ceil(line.qty)}
+      </button>
+      {open && marks.map((code) => (
+        <span key={code} className="mark-chip">
+          …{emarkTail(code)}
+          <button type="button" aria-label={`${dt(locale, "emark.remove")} ${emarkTail(code)}`} title={dt(locale, "emark.remove")} onClick={() => onRemoveMark(code)}><Icon name="close" size={14} /></button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function CartRow({ locale, line, onQty, onDiscount, onRemove, onRemoveMark }: {
   locale: Locale;
   line: CartLine;
   onQty: (qty: number) => void;
   onDiscount: (percent: number) => void;
   onRemove: () => void;
+  onRemoveMark: (code: string) => void;
 }) {
   const weighed = line.unit === WEIGHT_UNIT;
   const step = weighed ? 0.1 : 1;
@@ -45,6 +67,7 @@ export function CartRow({ locale, line, onQty, onDiscount, onRemove }: {
       <div className="cart-name">
         <b>{locale === "hy" ? line.nameHy : line.nameRu}</b>
         <span>{formatAmdAmount(line.unitPriceAmd)} ֏ / {unitLabel(locale, line.unit)}</span>
+        <Marks locale={locale} line={line} onRemoveMark={onRemoveMark} />
       </div>
       <div className="stepper">
         <button aria-label="−" onClick={() => onQty(line.qty - step)}><Icon name="minus" size={18} /></button>

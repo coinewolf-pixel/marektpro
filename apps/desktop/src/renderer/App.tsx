@@ -16,11 +16,18 @@ import {
   formatAmdAmount,
   hasPermission,
   isMixedSplit,
+  emarkTail,
+  missingMarks,
+  needsEmark,
+  parseEmark,
   parseTenderInput,
+  placeMark,
+  plainBarcode,
   roundMoney,
   type Locale,
   type Role,
   salesAllowed,
+  trimMarks,
 } from "@marketpro/shared";
 import { HidKeyboardWedgeScanner, listenForScans } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
@@ -151,6 +158,10 @@ export function App() {
   /** Чеки, про которые ՀԴՄ не успел ответить, и открыт ли вопрос про первый из них. */
   const [unsure, setUnsure] = useState<PendingFiscal[]>([]);
   const [asking, setAsking] = useState(false);
+  /** Кассир нажал «Оплатить», а коды маркировки считаны не у всех упаковок. */
+  const [marksAsked, setMarksAsked] = useState(false);
+  /** Незнакомый код на кассе: карточка нового товара и код маркировки, с которым он пойдёт в чек. */
+  const [newGoods, setNewGoods] = useState<{ form: ProductForm; mark?: string } | null>(null);
   const lastCharAt = useRef(0);
 
   const total = cartTotalAmd(cart);
@@ -164,6 +175,9 @@ export function App() {
   const readoutAmount = payment === "mixed" ? cardDue : tender.status === "short" ? tender.remainingAmd : tender.changeAmd;
   const readoutClass =
     payment === "mixed" ? (mixedReady ? "ok" : "neutral") : tender.status === "short" ? "short" : tender.status === "change" || tender.status === "exact" ? "ok" : "neutral";
+
+  const unmarked = cart.filter((line) => needsEmark(line) && missingMarks(line) > 0);
+  const busyScreen = showPinSwitch || asking || newGoods !== null;
 
   const canSell = user ? hasPermission(user.role, "pos") : false;
 
@@ -261,10 +275,18 @@ export function App() {
   );
 
   const addProduct = useCallback(
-    async (product: ProductRecord, qty = 1) => {
+    async (product: ProductRecord, qty = 1, mark?: string) => {
+      const place = mark ? placeMark(cart, product.id, mark) : null;
+      if (place === "duplicate") return;
       const existing = cart.find((l) => l.productId === product.id && qty === 1 && !product.weightPlu);
       let next: CartLine[];
-      if (existing && qty === 1) {
+      if (mark && place && place !== "new") {
+        next = cart.map((l, i) => {
+          if (i !== place.index) return l;
+          const count = place.grow ? l.qty + 1 : l.qty;
+          return { ...l, qty: count, marks: [...(l.marks ?? []), mark], marked: true, lineTotalAmd: lineTotalAmd(count, l.unitPriceAmd, l.discountPct) };
+        });
+      } else if (existing && qty === 1 && !mark) {
         next = cart.map((l) =>
           l.productId === product.id
             ? { ...l, qty: l.qty + 1, lineTotalAmd: lineTotalAmd(l.qty + 1, l.unitPriceAmd, l.discountPct) }
@@ -285,6 +307,8 @@ export function App() {
             unitPriceAmd: product.salePriceAmd,
             discountPct: 0,
             lineTotalAmd: lineTotalAmd(qty, product.salePriceAmd, 0),
+            ...(mark ? { marks: [mark] } : {}),
+            ...(mark || product.marked ? { marked: true } : {}),
           },
         ];
       }
@@ -300,23 +324,43 @@ export function App() {
       const match = await api.scanBarcode(barcode);
       if (!payFailed) setError(null);
       if (match) {
-        await addProduct(match.product, match.qty);
-        setLastScan(`${productName(locale, match.product)} · ${formatAmdAmount(match.product.salePriceAmd)} ֏`);
         setQuery("");
+        const refused = match.markSoldAt
+          ? `${dt(locale, "emark.sold")} ${productName(locale, match.product)} …${emarkTail(match.mark!)}, ${formatDate(match.markSoldAt)}`
+          : match.mark && cart.some((line) => line.marks?.includes(match.mark!))
+            ? `${dt(locale, "emark.inCart")} ${productName(locale, match.product)} …${emarkTail(match.mark)}`
+            : null;
+        if (refused) {
+          setPayFailed(false);
+          setLastScan(refused);
+          setError(refused);
+          return;
+        }
+        await addProduct(match.product, match.qty, match.mark);
+        setLastScan(`${productName(locale, match.product)} · ${formatAmdAmount(match.product.salePriceAmd)} ֏`);
         return;
       }
+      const mark = parseEmark(barcode)?.code;
+      const code = plainBarcode(barcode);
       // штрихкод обязан совпасть целиком: поиск по части кода положил бы в чек чужой товар
-      const found = /^\d{8,}$/.test(barcode) ? products.filter((p) => p.sku === barcode) : await api.searchProducts(barcode);
-      if (found[0]) await addProduct(found[0], 1);
-      else {
+      const isCode = /^\d{8,}$/.test(code);
+      const found = isCode ? products.filter((p) => p.sku === code) : await api.searchProducts(code);
+      if (found[0]) await addProduct(found[0], 1, mark);
+      else if (isCode && user && hasPermission(user.role, "stock")) {
+        // товара ещё нет: карточка открывается сразу, название, фирма и ԱՏԳ подставятся из базы, остаётся цена
+        setQuery("");
+        setCamera(false);
+        setLastScan("");
+        setNewGoods({ form: { ...EMPTY_PRODUCT, barcodes: code }, mark });
+      } else {
         setPayFailed(false);
-        setLastScan(`${dt(locale, "products.notFound")} ${barcode}`);
-        setError(`${dt(locale, "products.notFound")} ${barcode}`);
+        setLastScan(`${dt(locale, "products.notFound")} ${code}`);
+        setError(`${dt(locale, "products.notFound")} ${code}`);
         // код в поле поиска спрятал бы все товары; набранное вручную название остаётся для правки
-        if (/^\d{8,}$/.test(barcode)) setQuery("");
+        if (isCode) setQuery("");
       }
     },
-    [addProduct, api, locale, payFailed, products]
+    [addProduct, api, cart, locale, payFailed, products, user]
   );
 
   useEffect(() => {
@@ -324,10 +368,10 @@ export function App() {
     scanner.setGuard(() => ({
       gate,
       tab,
-      modalOpen: showPinSwitch || asking,
+      modalOpen: busyScreen,
       activeElement: document.activeElement as HTMLElement | null,
     }));
-    if (gate !== "pos" || tab !== "pos" || showPinSwitch || asking) {
+    if (gate !== "pos" || tab !== "pos" || busyScreen) {
       scanner.stop();
       return;
     }
@@ -336,13 +380,13 @@ export function App() {
     });
     scanner.ensureFocus();
     return () => scanner.stop();
-  }, [asking, gate, handleScan, scanner, showPinSwitch, tab]);
+  }, [busyScreen, gate, handleScan, scanner, tab]);
 
   // скан, пока курсор в поле суммы или скидки: товар добавляется, а набранное число остаётся прежним
   const latestScan = useRef(handleScan);
   latestScan.current = handleScan;
   useEffect(() => {
-    if (gate !== "pos" || tab !== "pos" || showPinSwitch || asking) return;
+    if (gate !== "pos" || tab !== "pos" || busyScreen) return;
     return listenForScans(
       (code) => {
         (document.activeElement as HTMLElement | null)?.blur();
@@ -352,7 +396,7 @@ export function App() {
       },
       () => printingRef.current || !isEditableElement(document.activeElement) || isBarcodeInput(document.activeElement)
     );
-  }, [asking, gate, showPinSwitch, tab]);
+  }, [busyScreen, gate, tab]);
 
   const switchQueue = async (nextSlot: number) => {
     await api.saveQueue(slot, cart);
@@ -372,11 +416,22 @@ export function App() {
     setPayFailed(false);
   };
 
-  const checkout = async (method: PaymentMethod = payment) => {
+  const checkout = async (method: PaymentMethod = payment, withoutMarks = false) => {
     // повторное нажатие во время печати отправило бы второй чек на ту же корзину
     if (printingRef.current || cart.length === 0) return;
     setError(null);
     setSuccessNote(null);
+    // забытый код виден до печати: после неё добавить его в чек уже нельзя
+    if (unmarked.length > 0 && !withoutMarks) {
+      setPayFailed(false);
+      setMarksAsked(true);
+      if (onPhone()) {
+        setPayOpen(false);
+        setCamera(true);
+      }
+      return;
+    }
+    setMarksAsked(false);
     // про чек на эту сумму ещё не решено, вышел ли он: сначала вопрос, потом новая печать
     if (unsure.some((job) => job.kind === "sale" && job.totalAmd === total)) return setAsking(true);
     try {
@@ -446,7 +501,7 @@ export function App() {
       const yielded = shouldYieldKeyboard({
         gate,
         tab,
-        modalOpen: showPinSwitch || asking,
+        modalOpen: busyScreen,
         activeElement: document.activeElement as HTMLElement | null,
         eventTarget: e.target as HTMLElement | null,
       });
@@ -460,7 +515,7 @@ export function App() {
       } else if (e.key === "Escape") {
         if (showPinSwitch) setShowPinSwitch(false);
         else if (!yielded) void persistCart([]);
-      } else if (e.key === "Enter" && tab === "pos" && !showPinSwitch && !asking) {
+      } else if (e.key === "Enter" && tab === "pos" && !busyScreen) {
         const target = e.target as HTMLElement;
         if (yielded) return;
         // Enter сразу за символами нажал сканер, а не кассир: чек не отправляем
@@ -503,8 +558,10 @@ export function App() {
 
   const setQty = (idx: number, value: number) => {
     const qty = Math.max(0.001, Number(value.toFixed(3)));
-    void persistCart(cart.map((l, i) => (i === idx ? { ...l, qty, lineTotalAmd: lineTotalAmd(qty, l.unitPriceAmd, l.discountPct) } : l)));
+    void persistCart(cart.map((l, i) => (i === idx ? { ...l, qty, marks: trimMarks(l.marks, qty), lineTotalAmd: lineTotalAmd(qty, l.unitPriceAmd, l.discountPct) } : l)));
   };
+
+  const removeMark = (idx: number, code: string) => void persistCart(cart.map((l, i) => (i === idx ? { ...l, marks: l.marks?.filter((mark) => mark !== code) } : l)));
 
   const setDiscount = (idx: number, discountPct: number) =>
     void persistCart(cart.map((l, i) => (i === idx ? { ...l, discountPct, lineTotalAmd: lineTotalAmd(l.qty, l.unitPriceAmd, discountPct) } : l)));
@@ -546,6 +603,14 @@ export function App() {
   const notes = (
     <>
       {successNote && <div className="success-banner">{successNote}</div>}
+      {marksAsked && unmarked.length > 0 && (
+        <div className="marks-banner" role="alert">
+          <b>{dt(locale, "emark.missing")}</b>
+          {unmarked.map((line) => <span key={line.productId}>{locale === "hy" ? line.nameHy : line.nameRu}: {line.marks?.length ?? 0}/{Math.ceil(line.qty)}</span>)}
+          <span>{dt(locale, "emark.missingHelp")}</span>
+          <button onClick={() => void checkout(payment, true)}>{dt(locale, "emark.sellWithout")}</button>
+        </div>
+      )}
       {error && (
         <div className="pay-fail-banner">
           <div className="error">{error}</div>
@@ -639,7 +704,7 @@ export function App() {
       {tab === "pos" && canSell && !locked && (
         <div className={`till ${payOpen ? "paying" : ""}`}>
           <section className="till-main">
-            {camera && <CameraScan locale={locale} message={lastScan} paused={printing !== null || payOpen || asking} onScan={(code) => void handleScan(code)} onClose={() => setCamera(false)} />}
+            {camera && <CameraScan locale={locale} message={lastScan} paused={printing !== null || payOpen || busyScreen} onScan={(code) => void handleScan(code)} onClose={() => setCamera(false)} />}
             <div className="phone-only">{notes}</div>
             <div className="till-bar">
               <label className="search-box">
@@ -692,6 +757,7 @@ export function App() {
                     onQty={(qty) => setQty(idx, qty)}
                     onDiscount={(percent) => setDiscount(idx, percent)}
                     onRemove={() => void persistCart(cart.filter((_, i) => i !== idx))}
+                    onRemoveMark={(code) => removeMark(idx, code)}
                   />
                 ))
               )}
@@ -861,6 +927,21 @@ export function App() {
         />
       )}
 
+      {newGoods && canStock && (
+        <ProductDrawer
+          locale={locale}
+          initial={newGoods.form}
+          note={dt(locale, "pos.newGoods")}
+          canCost={canCost}
+          onClose={() => setNewGoods(null)}
+          onSaved={async (product) => {
+            await refreshCatalog();
+            await addProduct(product, 1, newGoods.mark);
+            setNewGoods(null);
+          }}
+        />
+      )}
+
       {showPinSwitch && (
         <div className="modal" data-focus-lock="true">
           <PinScreen
@@ -892,12 +973,72 @@ function formatDate(iso: string): string {
 function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Locale; receipts: ReceiptRecord[]; canReturn: boolean; onReload: () => void }) {
   const [selected, setSelected] = useState<ReceiptRecord | null>(null);
   const [qty, setQty] = useState<Record<number, number>>({});
+  /** Какие именно упаковки возвращают: у маркированного товара каждая со своим кодом. */
+  const [marks, setMarks] = useState<Record<number, string[]>>({});
   const [msg, setMsg] = useState("");
+  const [camera, setCamera] = useState(false);
   const { busy, error, run } = useDeviceAction(locale);
-  const items = selected?.items.map((i) => ({ rpid: i.rpid, quantity: qty[i.rpid] ?? 0 })).filter((i) => i.quantity > 0) ?? [];
+  const items = selected?.items
+    .map((i) => ({ rpid: i.rpid, quantity: qty[i.rpid] ?? 0, ...(i.marks?.length ? { marks: marks[i.rpid] ?? [] } : {}) }))
+    .filter((i) => i.quantity > 0) ?? [];
+
+  const open = (r: ReceiptRecord) => {
+    setSelected(r);
+    setMsg("");
+    // у маркированного товара к возврату предлагаем только упаковки, которые ещё не вернули
+    setQty(Object.fromEntries(r.items.map((i) => [i.rpid, i.marks?.length ? Math.min(i.qty, i.marks.length) : i.qty])));
+    setMarks(Object.fromEntries(r.items.map((i) => [i.rpid, i.marks ?? []])));
+  };
+  const setItemQty = (rpid: number, value: number) => {
+    setQty({ ...qty, [rpid]: value });
+    setMarks({ ...marks, [rpid]: trimMarks(marks[rpid], value) ?? [] });
+  };
+  const toggleMark = (item: ReceiptRecord["items"][number], code: string) => {
+    const now = marks[item.rpid] ?? [];
+    const add = !now.includes(code);
+    setMarks({ ...marks, [item.rpid]: add ? [...now, code] : now.filter((mark) => mark !== code) });
+    setQty({ ...qty, [item.rpid]: Math.min(item.qty, Math.max(0, (qty[item.rpid] ?? 0) + (add ? 1 : -1))) });
+  };
+
+  /** Упаковку поднесли к сканеру: чек находится сам, и в возврат идёт только то, что отсканировали. */
+  const scan = async (code: string) => {
+    if (busy) return;
+    const mark = parseEmark(code)?.code;
+    if (!mark) return;
+    const known = selected?.items.find((i) => i.marks?.includes(mark));
+    if (selected && known) {
+      if (!scanned.current) {
+        scanned.current = true;
+        setQty({ [known.rpid]: 1 });
+        setMarks({ [known.rpid]: [mark] });
+      } else if (!marks[known.rpid]?.includes(mark)) toggleMark(known, mark);
+      return;
+    }
+    const sale = await window.marketpro.receiptByEmark(mark);
+    const line = sale?.items.find((i) => i.marks?.includes(mark));
+    if (!sale || !line) return setMsg(dt(locale, "emark.returnUnknown"));
+    open(sale);
+    scanned.current = true;
+    setQty({ [line.rpid]: 1 });
+    setMarks({ [line.rpid]: [mark] });
+  };
+  /** Первый скан оставляет в возврате только себя, следующие добавляют. */
+  const scanned = useRef(false);
+  const latest = useRef(scan);
+  latest.current = scan;
+  useEffect(() => listenForScans((code) => void latest.current(code), () => false), []);
+
   return (
     <div className="view">
-      <div className="page-head"><h2>{dt(locale, "tab.receipts")}</h2></div>
+      <div className="page-head">
+        <div>
+          <h2>{dt(locale, "tab.receipts")}</h2>
+          <span className="muted">{dt(locale, "emark.returnScan")}</span>
+        </div>
+        <CameraButton locale={locale} active={camera} onClick={() => setCamera(!camera)} />
+      </div>
+      {camera && !selected && <CameraScan locale={locale} message={msg} paused={busy} onScan={(code) => void scan(code)} onClose={() => setCamera(false)} />}
+      {!selected && msg && !camera && <div className="error">{msg}</div>}
       {receipts.length === 0 && <div className="empty">{dt(locale, "receipts.empty")}</div>}
       {receipts.length > 0 && (
         <table className="data">
@@ -925,7 +1066,7 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
                 <td className="num" data-label={dt(locale, "pay.total")}><b>{formatAmdAmount(r.totalAmd)} ֏</b></td>
                 <td className="num">
                   {canReturn && r.type === "sale" && (
-                    <button onClick={() => { setSelected(r); setMsg(""); setQty(Object.fromEntries(r.items.map((i) => [i.rpid, i.qty]))); }}>{dt(locale, "pos.return")}</button>
+                    <button onClick={() => { scanned.current = false; open(r); }}>{dt(locale, "pos.return")}</button>
                   )}
                 </td>
               </tr>
@@ -942,10 +1083,21 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
             </div>
             <p className="hint">{dt(locale, "receipts.qtyReturn")}</p>
             {selected.items.map((item) => (
-              <div className="return-row" key={item.id}>
+              <div className="return-item" key={item.id}>
+              <div className="return-row">
                 <span><b>{item.productName}</b> <span className="muted">{formatAmdAmount(item.unitPriceAmd)} ֏ / {unitLabel(locale, item.unit)}</span></span>
-                <input type="number" min={0} max={item.qty} step={item.unit === "կգ" ? 0.001 : 1} value={qty[item.rpid] ?? 0} onChange={(e) => setQty({ ...qty, [item.rpid]: Math.min(item.qty, Math.max(0, Number(e.target.value) || 0)) })} />
+                <input type="number" min={0} max={item.qty} step={item.unit === "կգ" ? 0.001 : 1} value={qty[item.rpid] ?? 0} onChange={(e) => setItemQty(item.rpid, Math.min(item.qty, Math.max(0, Number(e.target.value) || 0)))} />
                 <span className="muted">/ {item.qty}</span>
+              </div>
+              {item.marks?.length ? (
+                <div className="cart-marks" role="group" aria-label={dt(locale, "emark.returnPick")}>
+                  <span className="muted">{dt(locale, "emark.returnPick")}</span>
+                  {item.marks.map((code) => {
+                    const on = Boolean(marks[item.rpid]?.includes(code));
+                    return <button key={code} type="button" className={`tag ${on ? "ok" : ""}`} aria-pressed={on} onClick={() => toggleMark(item, code)}>…{emarkTail(code)}</button>;
+                  })}
+                </div>
+              ) : null}
               </div>
             ))}
             {error && <div className="error">{error}</div>}

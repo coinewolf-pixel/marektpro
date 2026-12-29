@@ -21,6 +21,8 @@ export interface FakeHdmOptions {
   /** Аппарат, который отказывает наличным кодом 188 и принимает их только как частичную оплату. */
   rejectCash?: boolean;
   firstRseq?: number;
+  /** Коды маркировки, которых нет в системе E-Mark. */
+  badEmarks?: string[];
 }
 
 /**
@@ -91,10 +93,18 @@ export class FakeHdm {
     });
   }
 
+  /** §4.5.4: длина 29–110, ASCII 33–126 и GS. */
+  private refuseEmarks(codes: unknown): number | null {
+    if (codes === undefined) return null;
+    if (!Array.isArray(codes) || codes.length === 0) return 195;
+    return codes.every((code) => /^[\u001d\u0021-\u007e]{29,110}$/.test(code) && !this.options.badEmarks?.includes(code)) ? null : 195;
+  }
+
   private answer(op: number, body: Record<string, any>): Record<string, unknown> | number {
     if (op === HDM_OP.LOGIN) return { key: SESSION_KEY.toString("base64") };
-    if (op === HDM_OP.SALE_RECEIPT) return this.sale(body);
-    if (op === HDM_OP.RETURN_RECEIPT) return this.giveBack(body);
+    if (op === HDM_OP.CHECK_EMARK) return this.refuseEmarks([body.eMark]) ?? {};
+    if (op === HDM_OP.SALE_RECEIPT) return this.refuseEmarks(body.eMarks) ?? this.sale(body);
+    if (op === HDM_OP.RETURN_RECEIPT) return this.refuseEmarks(body.eMarks) ?? this.giveBack(body);
     if (op === HDM_OP.LOOKUP_RETURN) {
       const found = this.receipts.find((r) => r.rseq === Number(body.receiptId));
       if (!found || body.crn !== FAKE_CRN) return 174;

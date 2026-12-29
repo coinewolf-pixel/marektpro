@@ -15,6 +15,7 @@ import type {
   ProductRecord,
   ReceiptRecord,
   ReturnInput,
+  ScanMatch,
   SessionState,
   StockReceiveInput,
   SyncStatus,
@@ -53,7 +54,9 @@ export interface MarketProBridge {
   openCloudPage(page: CloudPage, cloudUrl?: string): Promise<void>;
   listProducts(): Promise<ProductRecord[]>;
   searchProducts(query: string): Promise<ProductRecord[]>;
-  scanBarcode(barcode: string): Promise<{ product: ProductRecord; qty: number; isWeight: boolean } | null>;
+  scanBarcode(barcode: string): Promise<ScanMatch | null>;
+  /** Продажа, в которой продан этот код маркировки. */
+  receiptByEmark(scanned: string): Promise<ReceiptRecord | null>;
   saveProduct(input: unknown): Promise<ProductRecord>;
   deleteProduct(id: string): Promise<void>;
   /** Товары, которые заканчиваются, самые срочные сверху. */

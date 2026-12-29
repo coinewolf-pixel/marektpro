@@ -24,6 +24,7 @@ import {
  * - Encryption: 3DES/ECB/PKCS7 (HDM_CIPHER = 'des-ede3-ecb', NEVER AES)
  * - Magic header: D5 80 D4 B4 D5 84
  * - Op 4 = sale, Op 6 = print return, Op 9 = X/Z report, Op 10 = read-only lookup, Op 11 = cash in/out
+ * - Op 16 = check one E-Mark code (prints nothing)
  * - Op 12 = connection test / date-time ping (project HDM_OP.DATE_TIME)
  * - useExtPOS comes strictly from HdmConnectionConfig.terminalConfig
  */
@@ -96,6 +97,8 @@ export interface HdmClient {
   login(): Promise<void>;
   logout(): Promise<void>;
   findPrinted?(query: PrintedQuery): Promise<PrintedAnswer>;
+  /** Номер первого кода маркировки, который аппарат не принимает, или -1. */
+  findBadEmark?(codes: string[]): Promise<number>;
 }
 
 export const HDM_PROTOCOL_VERSION = 0x05;
@@ -524,6 +527,21 @@ export class TcpHdmClient implements HdmClient {
         }
       }
       return { state: "unknown" };
+    });
+  }
+
+  /** Чек с кодами отклонён, а какой из них плохой, аппарат не говорит: спрашиваем про каждый (Op 16, без печати). */
+  findBadEmark(codes: string[]): Promise<number> {
+    return this.serial(async () => {
+      for (const [index, eMark] of codes.entries()) {
+        try {
+          await this.ensureSession();
+          await this.exchange(HDM_OP.CHECK_EMARK, { seq: this.nextSeq(), eMark });
+        } catch (err) {
+          return err instanceof Error && /response code 19[56]\b/.test(err.message) ? index : -1;
+        }
+      }
+      return -1;
     });
   }
 

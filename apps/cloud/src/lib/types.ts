@@ -200,6 +200,8 @@ export interface QueueLine {
   productId: string;
   qty: number;
   discountPct: number;
+  /** Считанные коды маркировки E-Mark: касса передаст их на ՀԴՄ. */
+  marks?: string[];
 }
 
 export interface HeldQueue {

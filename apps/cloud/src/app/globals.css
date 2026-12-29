@@ -762,3 +762,10 @@ a.stat:hover { border-color: var(--blue); }
 .with-camera input { flex: 1; min-width: 0; }
 .till-main > .camera-scan, .receive > .camera-scan { position: sticky; top: 8px; z-index: 7; }
 .download-till { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* Коды маркировки E-Mark в строке чека */
+.marks-chip { display: inline-flex; align-items: center; gap: 6px; width: fit-content; min-height: 30px; margin-top: 6px; padding: 3px 10px; border: 0; border-radius: 8px; background: var(--ok-bg); color: var(--ok-text); font-size: 13px; font-weight: 600; cursor: pointer; }
+.marks-chip.warn { background: var(--warn-bg); color: var(--warn-text); }
+.marks-chip:disabled { cursor: default; opacity: 1; }
+.marks-ask { display: grid; gap: 4px; }
+.marks-ask .btn { justify-self: start; margin-top: 8px; }

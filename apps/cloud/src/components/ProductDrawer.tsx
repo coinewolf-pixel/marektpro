@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { generateInternalBarcode, suggestQuickTile } from "@marketpro/shared";
+import { generateInternalBarcode, plainBarcode, suggestQuickTile } from "@marketpro/shared";
 import { AtgField } from "@/components/AtgField";
 import { useLocale } from "@/components/LocaleProvider";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
@@ -161,7 +161,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
   /** У товара может быть несколько кодов: следующий скан добавляется к прежним. */
   function addBarcode(code: string) {
     setCamera(false);
-    setBarcodes([...new Set([...splitCodes(form.barcodes), code])].join(", "));
+    setBarcodes([...new Set([...splitCodes(form.barcodes), plainBarcode(code)])].join(", "));
   }
 
   function applyCatalog(item: CatalogHit, automatic = false) {
