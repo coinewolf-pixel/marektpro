@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { formatAmdAmount } from "@marketpro/shared";
 import { PublicFooter, PublicHeader } from "@/components/PublicChrome";
 import { useLocale } from "@/components/LocaleProvider";
 import { useUi } from "@/components/UiProvider";
@@ -71,7 +72,7 @@ const LAW_DATES = [
 ] as const;
 const LAW_SOURCE = "https://iravaban.net/584046.html";
 
-export function Landing({ plans, offer, season }: { plans: PublicPlan[]; offer: YearOffer; season: NewYearSeason | null }) {
+export function Landing({ plans, offer, season, goods }: { plans: PublicPlan[]; offer: YearOffer; season: NewYearSeason | null; /** Сколько товаров узнаётся по штрихкоду. */ goods: number }) {
   const { t, locale } = useLocale();
   const intro = (
     <>
@@ -143,6 +144,16 @@ export function Landing({ plans, offer, season }: { plans: PublicPlan[]; offer: 
             <div>{t("trust.hw")}</div>
             <div>{t("trust.law")}</div>
           </section>
+
+          {goods > 0 ? (
+            <section className="card goods-base">
+              <strong>{formatAmdAmount(goods)}</strong>
+              <div>
+                <h2>{t("goods.title")}</h2>
+                <p>{t("goods.desc")}</p>
+              </div>
+            </section>
+          ) : null}
 
           <section className="section" id="law">
             <h2>{t("law.title")}</h2>

@@ -478,6 +478,12 @@ a.stat:hover { border-color: var(--blue); }
 .pos-row strong:last-child { color: var(--amber); }
 .trust { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 48px; }
 .trust div { padding: 17px 18px; font-weight: 600; }
+.trust:has(+ .goods-base) { margin-bottom: 12px; }
+.goods-base { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 28px; margin-bottom: 48px; }
+.goods-base strong { font-size: clamp(32px, 5vw, 46px); line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.goods-base > div { flex: 1 1 320px; }
+.goods-base h2 { margin: 0 0 4px; font-size: 20px; }
+.goods-base p { margin: 0; color: var(--muted); }
 .section { padding: 34px 0 50px; scroll-margin-top: 80px; }
 .section h2 { font-size: 32px; letter-spacing: -0.03em; margin-bottom: 12px; }
 .section .card h3 { margin-bottom: 8px; }
