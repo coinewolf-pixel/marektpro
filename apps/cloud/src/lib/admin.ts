@@ -166,10 +166,12 @@ export async function adminOwnerId(storeId: string): Promise<string> {
 export async function listAdminPayments(): Promise<AdminPayment[]> {
   const db = await readDb({ everyone: true });
   const names = new Map(db.stores.map((s) => [s.id, s.name]));
+  // магазин удалён, а его оплаченные счета остались
+  const firms = new Map(db.organizations.map((o) => [o.id, o.name]));
   return db.invoices
     .map((i) => shownInvoice(i))
-    .map(({ billNo, storeId, planId, amountAmd, months, method, status, createdAt, paidAt }) => ({
-      billNo, storeId, storeName: names.get(storeId) ?? "—", planId, amountAmd, months, method, status, createdAt, paidAt,
+    .map(({ billNo, storeId, organizationId, planId, amountAmd, months, method, status, createdAt, paidAt }) => ({
+      billNo, storeId, storeName: names.get(storeId) ?? firms.get(organizationId) ?? "—", planId, amountAmd, months, method, status, createdAt, paidAt,
     }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

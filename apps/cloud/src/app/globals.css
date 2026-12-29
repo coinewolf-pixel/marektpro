@@ -267,6 +267,8 @@ a.stat:hover { border-color: var(--blue); }
 .pay-purpose .btn { grid-column: 2; grid-row: 1 / 3; }
 .pay-purpose p { grid-column: 1 / -1; margin-top: 6px; color: var(--muted); }
 .card > .facts + .btn, .card > .limits { margin-top: 16px; }
+.wipe { display: grid; gap: 12px; max-width: 420px; }
+.wipe .btn { justify-self: start; }
 .limits { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 10px; align-items: end; }
 .limits .field { margin: 0; }
 .limits p { grid-column: 1 / -1; }
