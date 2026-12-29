@@ -6,7 +6,7 @@ import { TcpHdmClient, isHdmEndpointConfigured, type HdmClient, type SaleFormat 
 import { discoverHdmOnLan } from "../devices/hdm-discover.js";
 import { getLocalNetworkInfo } from "../shared/local-network.js";
 import { SerialScales } from "../devices/scales.js";
-import { EscPosThermalPrinter } from "../devices/thermal-printer.js";
+import { EscPosPrinter } from "../devices/thermal-printer.js";
 import { openDatabase, type MarketProDb } from "./db.js";
 import { assertFiscalLines, hdmConfigFromSettings } from "./checkout.js";
 import { SyncWorker } from "./sync-worker.js";
@@ -20,8 +20,9 @@ export interface DesktopRuntime {
   db: MarketProDb;
   sync: SyncWorker;
   bridge: BridgeWorker;
-  scales: SerialScales;
-  printer: EscPosThermalPrinter;
+  /** Весы и принтер с сохранёнными настройками. */
+  scales: () => SerialScales;
+  printer: () => EscPosPrinter;
   getHdm: () => HdmClient;
   hardwareStatus: () => Promise<HardwareStatus>;
   reloadDevices: () => Promise<void>;
@@ -63,18 +64,9 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     getSettings: () => db.getSettings(),
   });
 
-  let scales = new SerialScales({
-    comPort: db.getSettings().scalesComPort,
-    baudRate: db.getSettings().scalesBaudRate,
-    protocol: "cas-er",
-    simulation: db.getSettings().scalesSimulation,
-  });
-  let printer = new EscPosThermalPrinter({
-    transport: { kind: "network", host: db.getSettings().printerHost, port: db.getSettings().printerPort },
-    paperWidthMm: 80,
-    codepage: "UTF-8",
-    simulation: db.getSettings().printerSimulation,
-  });
+  const openScales = () => new SerialScales({ comPort: db.getSettings().scalesComPort, baudRate: db.getSettings().scalesBaudRate });
+  let scales = openScales();
+  const printer = () => new EscPosPrinter({ host: db.getSettings().printerHost, port: db.getSettings().printerPort });
 
   // Один общий клиент с долгой сессией: ՀԴՄ принимает одно соединение, а новые входы после
   // каждой операции и фоновые проверки статуса вешали аппарат.
@@ -101,21 +93,8 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
   const getHdm = (): HdmClient => sharedClient();
 
   const reloadDevices = async () => {
-    await scales.disconnect();
-    const settings = db.getSettings();
-    scales = new SerialScales({
-      comPort: settings.scalesComPort,
-      baudRate: settings.scalesBaudRate,
-      protocol: "cas-er",
-      simulation: settings.scalesSimulation,
-    });
-    printer = new EscPosThermalPrinter({
-      transport: { kind: "network", host: settings.printerHost, port: settings.printerPort },
-      paperWidthMm: 80,
-      codepage: "UTF-8",
-      simulation: settings.printerSimulation,
-    });
-    await scales.connect();
+    scales.disconnect();
+    scales = openScales();
   };
 
   const hardwareStatus = async (): Promise<HardwareStatus> => {
@@ -130,12 +109,7 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
       lastFailAt: client?.lastFailAt ?? 0,
       now: Date.now(),
     });
-    return {
-      scanner: "ready",
-      scales: settings.scalesSimulation || scales.isSimulation() ? "simulation" : "ready",
-      hdm,
-      printer: settings.printerSimulation ? "simulation" : "ready",
-    };
+    return { hdm };
   };
 
   const testHdm = async (target?: { host?: string; port?: number }): Promise<HdmTestResult> => {
@@ -160,7 +134,6 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     return { ok: false, code: timeout ? "timeout" : "error", detail: ping.detail };
   };
 
-  await scales.connect();
   sync.start();
   // Кассы в браузере печатают чеки через этот компьютер
   const bridge = new BridgeWorker({ db, getHdm, version: appVersion(), afterSale: () => void sync.syncNow() });
@@ -170,12 +143,8 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     db,
     sync,
     bridge,
-    get scales() {
-      return scales;
-    },
-    get printer() {
-      return printer;
-    },
+    scales: () => scales,
+    printer,
     getHdm,
     hardwareStatus,
     reloadDevices,

@@ -30,6 +30,9 @@ export function deviceErrorText(locale: Locale, raw: string): string {
   if (text.startsWith("already_received")) return dt(locale, "receive.already");
   if (text.startsWith("label_printer_missing")) return dt(locale, "label.missing");
   if (text.startsWith("label_print")) return `${dt(locale, "label.failed")} ${text.replace(/^label_print_\w+:?\s*/, "")}`.trim();
+  if (text.startsWith("PRINTER_NOT_SET")) return dt(locale, "slip.notSet");
+  if (text.startsWith("SCALES_SILENT")) return dt(locale, "scales.silent");
+  if (text.startsWith("SCALES_")) return dt(locale, "scales.noPort");
   if (/ESC\/POS printer|EHOSTUNREACH|ECONNREFUSED|ENETUNREACH/.test(text)) return dt(locale, "label.noPrinter");
   if (text.includes("HDM_NOT_PRINTED")) return dt(locale, "error.hdmNotPrinted");
   if (text.includes("HDM_UNCONFIRMED")) return dt(locale, "error.hdmUnconfirmed");

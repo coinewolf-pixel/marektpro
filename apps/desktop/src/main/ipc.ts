@@ -5,6 +5,8 @@ import type { ProblemArea } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
 import { resolveScan } from "./runtime.js";
 import { listWindowsPrinters, printLabels } from "../devices/label-printer.js";
+import { SerialScales, listSerialPorts } from "../devices/scales.js";
+import { EscPosPrinter } from "../devices/thermal-printer.js";
 import { customReportPeriod, shiftReportPeriod } from "./report-period.js";
 import { TEST_RECEIPT_AMD, executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnTestReceipt } from "./checkout.js";
 import { recheckPending, resolvePending } from "./fiscal.js";
@@ -13,7 +15,7 @@ import { HELP_LINKS, remoteTools, startTool, supportContacts } from "./remote-he
 import { cloudPageUrl } from "../shared/cloud-url.js";
 import { cartTotalAmd } from "../shared/money.js";
 import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
-import type { CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, RegisterInput, RemoteTool, ReturnInput, StockReceiveInput, UserRecord } from "../shared/types.js";
+import type { CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, PrintImage, RegisterInput, RemoteTool, ReturnInput, SlipTag, StockReceiveInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
 let pendingLoginUserId: string | null = null;
@@ -62,39 +64,31 @@ async function watched<T>(runtime: DesktopRuntime, area: ProblemArea, action: ()
   }
 }
 
-async function printTags(runtime: DesktopRuntime, items: Array<{ productId: string; copies: number }>): Promise<void> {
+/** Без принтера этикеток ценники печатает чековый принтер в сети: их рисует экран. */
+async function printTags(runtime: DesktopRuntime, items: Array<{ productId: string; copies: number }>): Promise<SlipTag[]> {
   const { db } = runtime;
-  const labels = items.map(({ productId, copies }) => {
+  const tags = items.map(({ productId, copies }): SlipTag => {
     const product = db.getProduct(productId);
     if (!product) throw new Error("product_not_found");
-    return { product, copies: Math.max(1, Math.min(500, Math.round(copies) || 1)) };
+    return {
+      name: product.nameHy || product.nameRu,
+      priceAmd: product.salePriceAmd,
+      unit: product.unit,
+      adgCode: product.adgCode,
+      barcode: product.barcodes[0] ?? "",
+      copies: copyCount(copies),
+    };
   });
   const { labelPrinter, labelSize } = db.getSettings();
   if (labelPrinter) {
-    await printLabels(
-      labels.map(({ product, copies }) => ({
-        name: product.nameHy || product.nameRu,
-        priceAmd: product.salePriceAmd,
-        unit: product.unit,
-        barcode: product.barcodes[0] ?? "",
-        copies,
-      })),
-      { printer: labelPrinter, size: labelSize }
-    );
-    return;
+    await printLabels(tags, { printer: labelPrinter, size: labelSize });
+    return [];
   }
-  for (const { product, copies } of labels) {
-    for (let i = 0; i < copies; i++) {
-      await runtime.printer.printPriceTag({
-        productName: product.nameHy,
-        barcode: product.barcodes[0] ?? "",
-        priceAmd: product.salePriceAmd,
-        unit: product.unit,
-        adgCode: product.adgCode,
-      });
-    }
-  }
+  if (!runtime.printer().configured) throw new Error("PRINTER_NOT_SET");
+  return tags;
 }
+
+const copyCount = (copies: number) => Math.max(1, Math.min(500, Math.round(copies) || 1));
 
 function requireOwner(): UserRecord {
   const user = requireUser();
@@ -102,24 +96,10 @@ function requireOwner(): UserRecord {
   return user;
 }
 
-async function printSlip(runtime: DesktopRuntime, result: CheckoutResult): Promise<void> {
-  const { locale, printerHost, printerSimulation } = runtime.db.getSettings();
-  if (!printerHost.trim() && !printerSimulation) return;
-  const { receipt } = result;
-  const row = (key: Parameters<typeof t>[1], amount: number) => `${t(locale, key)}: ${formatAmdAmount(amount)} ֏`;
-  try {
-    if (receipt.cashAmd > 0) await runtime.printer.openCashDrawer();
-    await runtime.printer.printNonFiscalSlip([
-      `${t(locale, "slip.receipt")} ${receipt.hdmRseq ?? ""}`,
-      ...receipt.items.map((i) => `${i.productName} ${i.qty} x ${formatAmdAmount(i.unitPriceAmd)} = ${formatAmdAmount(i.lineTotalAmd)}`),
-      row("slip.total", receipt.totalAmd),
-      row("pos.cash", receipt.cashAmd),
-      row("slip.tendered", result.tenderedAmd),
-      row("slip.change", result.changeAmd),
-    ]);
-  } catch {
-    // листок необязателен: фискальный чек уже напечатан
-  }
+/** Ящик открывается после наличной продажи. Сломанный ящик продаже не мешает, но владелец о нём узнает. */
+function openDrawer(runtime: DesktopRuntime, result: CheckoutResult): void {
+  const printer = runtime.printer();
+  if (result.receipt.cashAmd > 0 && printer.configured) void watched(runtime, "label", () => printer.openCashDrawer()).catch(() => undefined);
 }
 
 function publicProduct<T extends { costPriceAmd: number | null }>(role: Role, product: T): T {
@@ -382,7 +362,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     );
 
     // ящик и нефискальный листок не задерживают кассира: принтера может не быть, и ответа от него ждали бы секунды
-    void printSlip(runtime, result);
+    openDrawer(runtime, result);
     return result;
   });
 
@@ -497,12 +477,48 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
 
   ipcMain.handle("hardware:readScale", async () => {
     requirePerm("pos");
-    return runtime.scales.readWeight();
+    return runtime.scales().readWeight();
+  });
+
+  ipcMain.handle("hardware:testScales", async (_e, target: { comPort: string; baudRate: number }) => {
+    requirePerm("shift_admin");
+    // порт один: пока им владеет касса, пробное подключение его не получит
+    runtime.scales().disconnect();
+    const scales = new SerialScales({ comPort: String(target.comPort), baudRate: Number(target.baudRate) });
+    try {
+      return await scales.readWeight();
+    } finally {
+      scales.disconnect();
+    }
+  });
+
+  ipcMain.handle("hardware:serialPorts", async () => {
+    requirePerm("shift_admin");
+    return listSerialPorts();
+  });
+
+  ipcMain.handle("printer:slip", async (_e, image: PrintImage) => {
+    requirePerm("pos");
+    await watched(runtime, "label", () => runtime.printer().printPage(image));
+  });
+
+  ipcMain.handle("printer:tag", async (_e, page: { image: PrintImage; barcode: string; copies: number }) => {
+    requireAny("pos", "stock");
+    await watched(runtime, "label", async () => {
+      for (let i = 0; i < copyCount(page.copies); i += 1) await runtime.printer().printPage(page.image, String(page.barcode ?? ""));
+    });
+  });
+
+  ipcMain.handle("printer:test", async (_e, target: { host: string; image: PrintImage }) => {
+    requirePerm("shift_admin");
+    const printer = new EscPosPrinter({ host: String(target.host), port: db.getSettings().printerPort });
+    await printer.printPage(target.image);
+    await printer.openCashDrawer();
   });
 
   ipcMain.handle("labels:print", async (_e, items: Array<{ productId: string; copies: number }>) => {
     requireAny("pos", "stock");
-    await watched(runtime, "label", () => printTags(runtime, items));
+    return watched(runtime, "label", () => printTags(runtime, items));
   });
 
   ipcMain.handle("labels:printers", async () => {

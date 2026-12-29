@@ -51,12 +51,10 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   hdmCrn: "",
   useExtPOS: false,
   cashViaPartial: false,
-  scalesComPort: "COM3",
+  scalesComPort: "",
   scalesBaudRate: 9600,
-  scalesSimulation: false,
-  printerHost: "192.168.1.60",
+  printerHost: "",
   printerPort: 9100,
-  printerSimulation: false,
   labelPrinter: "",
   labelSize: "58x40",
   lastSyncAt: null,
@@ -1463,11 +1461,25 @@ export class MarketProDb {
     }
     this.seedClassifiers();
     this.purgeUnboundDemoSeed();
+    this.dropInventedDevices();
     for (let slot = 1; slot <= 9; slot++) {
       if (!this.loadHeldQueue(slot)) {
         this.saveHeldQueue(slot, "unassigned", []);
       }
     }
+  }
+
+  /**
+   * Раньше касса сама вписывала порт весов и адрес принтера, которых в магазине нет, и после каждой продажи
+   * искала этот принтер в сети. Один раз убираем придуманное; введённое человеком позже остаётся.
+   */
+  private dropInventedDevices(): void {
+    if (this.getMeta("devicesCleaned")) return;
+    const { scalesComPort, printerHost } = this.getSettings();
+    if (scalesComPort === "COM3" || printerHost === "192.168.1.60") {
+      this.saveSettings({ scalesComPort: scalesComPort === "COM3" ? "" : scalesComPort, printerHost: printerHost === "192.168.1.60" ? "" : printerHost });
+    }
+    this.setMeta("devicesCleaned", "1");
   }
 
   private purgeUnboundDemoSeed(): void {

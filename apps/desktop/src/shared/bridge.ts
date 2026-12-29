@@ -88,7 +88,15 @@ export interface MarketProBridge {
   saveSettings(patch: Partial<DesktopSettings>): Promise<DesktopSettings>;
   getHardwareStatus(): Promise<HardwareStatus>;
   readScaleWeight(): Promise<{ weightKg: number; stable: boolean }>;
-  printLabels(items: Array<{ productId: string; copies: number }>): Promise<void>;
+  /** Проверка весов с ещё не сохранёнными настройками. */
+  testScales(target: { comPort: string; baudRate: number }): Promise<{ weightKg: number; stable: boolean }>;
+  listSerialPorts(): Promise<Array<{ path: string; name: string }>>;
+  printSlip(image: import("./types.js").PrintImage): Promise<void>;
+  printTagPage(page: { image: import("./types.js").PrintImage; barcode: string; copies: number }): Promise<void>;
+  /** Печатает пробный листок и открывает ящик. */
+  testPrinter(target: { host: string; image: import("./types.js").PrintImage }): Promise<void>;
+  /** Печатает принтер этикеток; если его нет, возвращает ценники, которые экран рисует для чекового принтера. */
+  printLabels(items: Array<{ productId: string; copies: number }>): Promise<import("./types.js").SlipTag[]>;
   listPrinters(): Promise<string[]>;
   testLabel(target: { printer: string; size: string }): Promise<void>;
   testHdm(target?: { host?: string; port?: number }): Promise<HdmTestResult>;

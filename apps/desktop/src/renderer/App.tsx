@@ -46,7 +46,7 @@ import type {
 import { ActivateScreen, PinScreen } from "./AuthScreens";
 import { LanguageToggle } from "./LanguageToggle";
 import { dt, unitLabel, type DesktopI18nKey } from "./i18n";
-import { CartRow } from "./CartRow";
+import { CartRow, WEIGHT_UNIT } from "./CartRow";
 import { Icon, type IconName } from "./Icon";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type ProductForm } from "./ProductDrawer";
 import { CameraButton, CameraScan, onPhone } from "./Camera";
@@ -54,6 +54,8 @@ import { HelpButton } from "./HelpPanel";
 import { LowStock, stockLeft, type StockAlerts } from "./LowStock";
 import { ReceiveView } from "./ReceiveView";
 import { ThemeToggle } from "./ThemeToggle";
+import { DevicesCard } from "./DevicesCard";
+import { printSlip, printTags } from "./slips";
 import { savePref, savedMenuMini } from "./prefs";
 import { ShiftView, type ShiftInfo } from "./ShiftView";
 import { deviceErrorText, useDeviceAction } from "./useDeviceAction";
@@ -403,6 +405,8 @@ export function App() {
       if (!result.fiscal?.rseq || !result.fiscal.crn || !result.fiscal.fiscal) {
         throw new Error("HDM_MISSING_FISCAL");
       }
+      // листок необязателен: чек на ՀԴՄ уже напечатан
+      if (settings?.printerHost) void printSlip(locale, result).catch(() => undefined);
       await persistCart(cartAfterFiscalCheckout(cart, "confirmed"));
       await refreshCatalog();
       setTenderInput("");
@@ -480,18 +484,22 @@ export function App() {
   const heldSlots = new Set(queues.filter((q) => q.items.length > 0).map((q) => q.slot));
   const freeSlot = QUEUE_SLOTS.find((n) => n !== slot && !heldSlots.has(n));
 
-  const addFromScales = async () => {
-    const weight = await api.readScaleWeight();
-    // вес добавляем только с устойчивых весов и только для выбранного кассиром весового товара
-    if (!weight.stable || !(weight.weightKg > 0)) return;
-    const weighedGoods = products.filter((p) => p.weightPlu);
-    const weighed = needle
-      ? weighedGoods.find((p) => [p.nameHy, p.nameRu, p.sku, p.weightPlu ?? "", ...p.barcodes].some((value) => value.toLowerCase().includes(needle)))
-      : weighedGoods.length === 1
-        ? weighedGoods[0]
-        : undefined;
-    if (weighed) await addProduct(weighed, weight.weightKg);
+  /** Весовой товар берёт вес с весов. Если они молчат, продажа не встаёт: кассир вводит вес сам. */
+  const weigh = async (product: ProductRecord | undefined) => {
+    setError(null);
+    if (!product) return setError(dt(locale, "scales.choose"));
+    try {
+      const { weightKg, stable } = await api.readScaleWeight();
+      if (!stable) return setError(dt(locale, "scales.wait"));
+      if (!(weightKg > 0)) return setError(dt(locale, "scales.empty"));
+      await addProduct(product, weightKg);
+    } catch (err) {
+      setError(deviceErrorText(locale, err instanceof Error ? err.message : String(err)));
+    }
   };
+  const hasScales = Boolean(settings?.scalesComPort);
+  const byWeight = (product: ProductRecord) => product.unit === WEIGHT_UNIT;
+  const pickGood = (product: ProductRecord) => void (hasScales && byWeight(product) ? weigh(product) : addProduct(product, 1));
 
   const setQty = (idx: number, value: number) => {
     const qty = Math.max(0.001, Number(value.toFixed(3)));
@@ -662,8 +670,8 @@ export function App() {
                 ) : null}
                 <CameraButton locale={locale} active={camera} onClick={() => setCamera(!camera)} />
               </label>
-              {products.some((p) => p.weightPlu) ? (
-                <button className="scale-btn" onClick={() => void addFromScales()}><Icon name="scales" />{dt(locale, "status.scales")}</button>
+              {hasScales ? (
+                <button className="scale-btn" onClick={() => void weigh(needle ? goods.find(byWeight) : undefined)}><Icon name="scales" />{dt(locale, "status.scales")}</button>
               ) : null}
               <div className="till-slots" role="group" aria-label={dt(locale, "pos.holdQueue")}>
                 {QUEUE_SLOTS.map((n) => (
@@ -700,7 +708,7 @@ export function App() {
               ) : null}
               <div className="goods-grid">
                 {goods.map((p) => (
-                  <button key={p.id} className="good" onClick={() => void addProduct(p, 1)}>
+                  <button key={p.id} className="good" onClick={() => pickGood(p)}>
                     <b>{productName(locale, p)}</b>
                     <span>{formatAmdAmount(p.salePriceAmd)} ֏</span>
                     {alerts.has(p.id) ? <em className={alerts.get(p.id)!.level}>{stockLeft(locale, p, alerts.get(p.id)!)}</em> : null}
@@ -1030,7 +1038,7 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
                 {canCost && <td className="num muted" data-label={dt(locale, "products.cost")}>{p.costPriceAmd == null ? "—" : `${formatAmdAmount(p.costPriceAmd)} ֏`}</td>}
                 <td className="num" data-label={dt(locale, "products.stock")}><span className={p.stockQty <= 0 ? "tag bad" : alerts.has(p.id) ? "tag warn" : "tag"} title={alerts.has(p.id) ? stockLeft(locale, p, alerts.get(p.id)!) : undefined}>{p.stockQty} {unitLabel(locale, p.unit)}</span></td>
                 <td className="actions">
-                  <button disabled={busy} onClick={() => void run(() => window.marketpro.printLabels([{ productId: p.id, copies: 1 }]))}>{dt(locale, "products.printTag")}</button>
+                  <button disabled={busy} onClick={() => void run(() => printTags([{ productId: p.id, copies: 1 }]))}>{dt(locale, "products.printTag")}</button>
                   {canStock && <button title={dt(locale, "products.receive")} aria-label={dt(locale, "products.receive")} onClick={() => setReceiving({ startWith: p.id })}>+</button>}
                   {canStock && <button onClick={() => setForm(productToForm(p))}>{dt(locale, "products.edit")}</button>}
                   {canStock && (
@@ -1116,7 +1124,6 @@ function hdmTestMessage(locale: Locale, result: HdmTestResult): string {
   if (result.code === "ok") {
     return result.detail && result.detail !== "ok" ? `${dt(locale, "hw.testOk")} · ${result.detail}` : dt(locale, "hw.testOk");
   }
-  if (result.code === "simulation") return dt(locale, "hw.testSimulation");
   if (result.code === "empty_host") return dt(locale, "hw.testEmptyIp");
   if (result.code === "timeout") return dt(locale, "hw.testTimeout");
   // причина показывается кассиру и в поддержке: код ошибки ՀԴՄ или сообщение сети (пароль и токены сюда не попадают)
@@ -1270,15 +1277,7 @@ function HardwareView({ locale, settings, isOwner, onSaved }: { locale: Locale; 
         {onPhone() && <p className="low-note">{dt(locale, "hw.phoneHdm")}</p>}
       </section>
         <UpdateSettingsCard locale={locale} />
-        <section className="block">
-          <h3>{dt(locale, "hw.sectionDevices")}</h3>
-          <div className="formgrid">
-            <label>{dt(locale, "hw.scalesPort")}<input value={form.scalesComPort} onChange={(e) => setForm({ ...form, scalesComPort: e.target.value })} /></label>
-            <label>{dt(locale, "hw.printerHost")}<input value={form.printerHost} onChange={(e) => setForm({ ...form, printerHost: e.target.value })} /></label>
-          </div>
-          <label className="check"><input type="checkbox" checked={form.scalesSimulation} onChange={(e) => setForm({ ...form, scalesSimulation: e.target.checked })} /> {dt(locale, "status.scales")}: {dt(locale, "hw.simulation")}</label>
-          <label className="check"><input type="checkbox" checked={form.printerSimulation} onChange={(e) => setForm({ ...form, printerSimulation: e.target.checked })} /> {dt(locale, "status.printer")}: {dt(locale, "hw.simulation")}</label>
-        </section>
+        <DevicesCard locale={locale} form={form} onChange={(patch) => setForm({ ...form, ...patch })} />
         <LabelPrinterCard locale={locale} form={form} onChange={(patch) => setForm({ ...form, ...patch })} />
         <section className="block">
           <h3>{dt(locale, "hw.sectionService")}</h3>
