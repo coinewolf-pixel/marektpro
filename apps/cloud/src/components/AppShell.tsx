@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { formatAmdAmount, hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { Icon, type IconName } from "./Icon";
 import { useLocale } from "./LocaleProvider";
+import { CompanySwitch } from "./CompanySwitch";
 import { ShellFrame } from "./ShellFrame";
 import { useUi } from "./UiProvider";
 import { supportUrl } from "@/lib/contacts";
@@ -51,13 +52,20 @@ function store(key: string, value: string): void {
 }
 
 /** Роль из сессии показывает экран сразу; ответ сервера уточняет её, если владелец успел её сменить. */
-export function AppShell({ initialRole, initialName, children }: { initialRole: Role; initialName: string; children: ReactNode }) {
+export function AppShell({ initialRole, initialName, storeId, children }: {
+  initialRole: Role;
+  initialName: string;
+  /** Бухгалтер с несколькими магазинами: какой открыт. У сотрудника магазина пусто. */
+  storeId: string;
+  children: ReactNode;
+}) {
   const { t, locale } = useLocale();
   const { contacts } = useUi();
   const pathname = usePathname();
   const router = useRouter();
   const [role, setRole] = useState<Role>(initialRole);
   const [name, setName] = useState(initialName);
+  const entry = storeId ? "/accountant" : "/login";
   const [suspended, setSuspended] = useState(false);
   const [billing, setBilling] = useState<{ status: string; endsAt: string; billNo: string | null } | null>(null);
   const [raise, setRaise] = useState<{ at: string; oldAmd: number; newAmd: number } | null>(null);
@@ -66,7 +74,7 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
   useEffect(() => {
     void fetch("/api/auth/me").then(async (res) => {
       if (!res.ok) {
-        router.replace("/login");
+        router.replace(entry);
         return;
       }
       const data = (await res.json()) as { user: { role: Role; name: string }; suspended?: boolean; billing?: typeof billing; promo?: typeof promo; raise?: typeof raise };
@@ -77,11 +85,11 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
       setRole(data.user.role);
       setName(data.user.name);
     });
-  }, [router]);
+  }, [router, entry]);
 
   async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
+    await fetch(storeId ? "/api/accountant/logout" : "/api/auth/logout", { method: "POST" });
+    router.push(entry);
   }
 
   const allowed = LINKS.filter((link) => hasPermission(role, link.perm));
@@ -96,7 +104,8 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
     <ShellFrame
       links={links}
       brand="MarketPro"
-      user={name}
+      user={storeId ? <span className="company-top"><CompanySwitch storeId={storeId} /></span> : name}
+      back={storeId ? { href: "/accountant", label: t("acc.all") } : undefined}
       onLogout={() => void logout()}
       foot={
         <a href={supportUrl(contacts)} title={t("app.support")} target="_blank" rel="noopener noreferrer">
@@ -105,6 +114,7 @@ export function AppShell({ initialRole, initialName, children }: { initialRole: 
         </a>
       }
     >
+      {storeId ? <div className="company-line"><CompanySwitch storeId={storeId} /></div> : null}
       {suspended && pathname !== "/app/billing" ? (
         <div className="card empty">
           <Icon name="alert" size={34} />

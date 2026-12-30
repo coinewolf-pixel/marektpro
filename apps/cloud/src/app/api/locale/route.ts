@@ -1,3 +1,5 @@
+import { setAccountantLocale } from "@/lib/accountant-store";
+import { readAccountant } from "@/lib/accountants";
 import { isLocale } from "@/lib/i18n";
 import { LOCALE_COOKIE } from "@/lib/session";
 import { ok, readJson } from "@/lib/api";
@@ -9,7 +11,9 @@ export async function POST(request: Request) {
   const locale = isLocale(body.locale) ? body.locale : "hy";
   // письма магазину идут на том же языке
   const session = sessionFromRequest(request);
-  if (session) await rememberLocale(session.userId, locale).catch(() => undefined);
+  const accountant = session?.guest ? session.userId : (await readAccountant(request))?.id;
+  if (accountant) await setAccountantLocale(accountant, locale).catch(() => undefined);
+  if (session && !session.guest) await rememberLocale(session.userId, locale).catch(() => undefined);
   const response = ok({ locale });
   response.headers.append(
     "set-cookie",

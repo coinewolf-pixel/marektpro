@@ -1,4 +1,5 @@
 import { roundMoney, roundQty, sumMoney } from "@marketpro/shared";
+import type { Company, CompanySummary } from "./accountants";
 import type { CloudI18nKey } from "./i18n";
 import type { MoneyReport } from "./money";
 import { kindKey } from "./money-kinds";
@@ -168,6 +169,21 @@ export const statementColumns = (t: Translate): Column<StatementLine>[] => [
 ];
 
 /** Итог колонки. Если хоть у одной строки числа нет, сумма была бы неполной: её показываем, но помечаем рядом. */
+/** Магазины бухгалтера: один ряд на магазин. */
+export const COMPANY_COLUMNS: Column<Company & CompanySummary>[] = [
+  { label: "admin.store", kind: "text", value: (r) => r.name, width: 34 },
+  { label: "sup.tin", kind: "text", value: (r) => r.tin, width: 12 },
+  { label: "acc.sales", kind: "money", value: (r) => r.salesAmd, sum: true },
+  { label: "acc.returns", kind: "money", value: (r) => r.returnsAmd, sum: true },
+  { label: "acc.net", kind: "money", value: (r) => r.netAmd, sum: true },
+  { label: "rep.cash", kind: "money", value: (r) => r.cashAmd, sum: true },
+  { label: "rep.card", kind: "money", value: (r) => r.cardAmd, sum: true },
+  { label: "acc.cost", kind: "money", value: (r) => r.costAmd, sum: true },
+  { label: "acc.expenses", kind: "money", value: (r) => r.expensesAmd, sum: true },
+  { label: "acc.profit", kind: "money", value: (r) => r.profitAmd, sum: true },
+  { label: "acc.debt", kind: "money", value: (r) => r.debtAmd, sum: true },
+];
+
 export function totalOf<T>(rows: T[], column: Column<T>): number | null {
   if (!column.sum) return null;
   const values = rows.map(column.value).filter((v): v is number => typeof v === "number");

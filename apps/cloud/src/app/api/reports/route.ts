@@ -2,22 +2,13 @@ import { hasPermission } from "@marketpro/shared";
 import { branchParam, handleDomain, ok } from "@/lib/api";
 import { getStore } from "@/lib/domain";
 import { ct, isLocale, type CloudI18nKey, type Locale } from "@/lib/i18n";
-import { addDays, dayOf, isDay, type Period } from "@/lib/period";
+import { dayOf, readPeriod } from "@/lib/period";
 import { jsonError, requirePermission, scopedBranchId } from "@/lib/rbac-http";
 import { BALANCE_COLUMNS, CASHIER_COLUMNS, PURCHASE_COLUMNS, SUPPLIER_COLUMNS, dayColumns, goodsColumns, goodsLines, stockColumns, summarySheet, toSheet } from "@/lib/report-tables";
 import { hideCosts, hideStockCosts, purchasesReport, salesReport, stockReport } from "@/lib/reports";
 import { listSuppliers } from "@/lib/suppliers";
 import { unitLabel } from "@/lib/units";
 import { writeXlsx } from "@/lib/xlsx-write";
-
-/** Больше года за раз не считаем: такой отчёт не прочитать, а базу он нагрузит у всех магазинов. */
-const MAX_DAYS = 366;
-
-function readPeriod(url: URL): Period | null {
-  const from = url.searchParams.get("from");
-  const to = url.searchParams.get("to");
-  return isDay(from) && isDay(to) && from <= to && addDays(from, MAX_DAYS) > to ? { from, to } : null;
-}
 
 const day = (value: string) => value.split("-").reverse().join(".");
 

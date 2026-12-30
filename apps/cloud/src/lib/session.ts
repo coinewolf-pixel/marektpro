@@ -12,6 +12,8 @@ export interface SessionPayload {
   name: string;
   branchId?: string | null;
   terminalId?: string | null;
+  /** Бухгалтер, который ведёт этот магазин вместе с другими: `userId` тогда его, а не сотрудника. */
+  guest?: boolean;
   exp: number;
 }
 

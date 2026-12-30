@@ -6,6 +6,7 @@ import { nowIso } from "./ids";
 import { addDays, dayOf } from "./period";
 import { rateLimit } from "./rate-limit";
 import { seal, unseal } from "./secret-box";
+import { shared } from "./shared-state";
 import { taxMessage } from "./tax-words";
 import { TAX_PAGE, TaxError, taxList, taxLogin, taxXml, type TaxListItem } from "./tax-client";
 import { tunnelTill } from "./tax-tunnel";
@@ -45,7 +46,7 @@ export interface TaxState {
   till: boolean;
 }
 
-const running = new Map<string, { loaded: number }>();
+const running = shared("tax-running", () => new Map<string, { loaded: number }>());
 
 /** Ошибка для экрана и журнала: вид и слова налоговой. Показывает её экран на своём языке. */
 const errorOf = (error: unknown): string => {
@@ -121,7 +122,7 @@ async function readInvoice(token: string, item: TaxListItem): Promise<EInvoice> 
 }
 
 /** Пропуск, который налоговая даёт после входа. Пока он действует, входить заново и держать кассу включённой не нужно. */
-const passes = new Map<string, { sealed: string; token: string; until: number }>();
+const passes = shared("tax-passes", () => new Map<string, { sealed: string; token: string; until: number }>());
 const PASS_MAX_MS = 12 * 3_600_000;
 
 function keepPass(storeId: string, sealed: string, token: string): void {

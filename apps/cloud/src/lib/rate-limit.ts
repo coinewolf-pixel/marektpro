@@ -1,4 +1,5 @@
 import { DomainError } from "./domain";
+import { shared } from "./shared-state";
 
 /**
  * Простой ограничитель попыток в памяти процесса (MarketPro Cloud работает одним экземпляром).
@@ -9,7 +10,7 @@ interface Bucket {
   resetAt: number;
 }
 
-const buckets = new Map<string, Bucket>();
+const buckets = shared("rate-limit", () => new Map<string, Bucket>());
 const MAX_BUCKETS = 50_000;
 
 export function clientIp(request: Request): string {

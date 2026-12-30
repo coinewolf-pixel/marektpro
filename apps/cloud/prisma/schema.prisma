@@ -61,6 +61,7 @@ enum OtpPurpose {
   login
   recovery
   admin
+  accountant
 }
 
 model Organization {
@@ -110,6 +111,7 @@ model Store {
   moneyLines MoneyLine[]
   taxAccount TaxAccount?
   taxInvoices TaxInvoice[]
+  accountants AccountantAccess[]
 
   @@index([organizationId])
 }
@@ -185,6 +187,27 @@ model User {
   createdAt      DateTime     @default(now())
 
   @@index([organizationId])
+}
+
+/// Бухгалтер ведёт несколько магазинов. Пароль придумывает сам, владельцы магазинов его не знают.
+model Accountant {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  locale       String?
+  createdAt    DateTime @default(now())
+}
+
+/// Магазин открыл доступ бухгалтеру с этой почтой. Зарегистрироваться он может и позже.
+model AccountantAccess {
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  email     String
+  createdAt DateTime @default(now())
+
+  @@id([storeId, email])
+  @@index([email])
 }
 
 model EmailOtp {

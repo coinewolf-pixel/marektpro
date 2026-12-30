@@ -17,10 +17,12 @@ export interface ShellLink {
 const MOBILE_TABS = 4;
 
 /** Общий каркас кабинета магазина и панели владельца платформы: меню сбоку, на телефоне снизу. */
-export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
+export function ShellFrame({ links, brand, user, back, foot, onLogout, children }: {
   links: ShellLink[];
   brand: string;
-  user: string;
+  user: ReactNode;
+  /** Выход к списку, из которого сюда пришли. */
+  back?: { href: string; label: string };
   foot?: ReactNode;
   onLogout: () => void;
   children: ReactNode;
@@ -35,9 +37,10 @@ export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
   const active = links
     .filter((link) => pathname === link.href || pathname.startsWith(`${link.href}/`))
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
-  const fits = links.length <= MOBILE_TABS + 1 && !foot;
-  const tabs = fits ? links : links.slice(0, MOBILE_TABS);
-  const rest = fits ? [] : links.slice(MOBILE_TABS);
+  const fits = links.length <= MOBILE_TABS + 1 && !foot && !back;
+  const all = back ? [{ ...back, icon: "stock" as const }, ...links] : links;
+  const tabs = fits ? all : all.slice(0, MOBILE_TABS);
+  const rest = fits ? [] : all.slice(MOBILE_TABS);
   const item = (link: ShellLink) => (
     <Link key={link.href} href={link.href} className={active === link.href ? "active" : ""} aria-current={active === link.href ? "page" : undefined} title={link.label}>
       <Icon name={link.icon} />
@@ -46,7 +49,7 @@ export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
   );
 
   // раздел один (кассир): меню сбоку ни к чему, экран целиком отдан кассе
-  const solo = links.length === 1;
+  const solo = links.length === 1 && !back;
 
   return (
     <div className={`app-shell ${solo ? "solo" : menuMini ? "mini" : ""}`}>
@@ -55,6 +58,12 @@ export function ShellFrame({ links, brand, user, foot, onLogout, children }: {
           <span className="brand-mark">MP</span>
           <span>{brand}</span>
         </div>
+        {back ? (
+          <Link href={back.href} className="back-link" title={back.label}>
+            <Icon name="stock" />
+            <span>{back.label}</span>
+          </Link>
+        ) : null}
         <nav>{links.map(item)}</nav>
         {foot ? <div className="sidebar-foot">{foot}</div> : null}
       </aside>

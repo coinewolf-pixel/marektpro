@@ -331,11 +331,13 @@ describe("supplier invoices loaded from the tax service", () => {
     expect(await taxInbox(other.storeId)).toHaveLength(0);
   });
 
-  it("lets only the owner see and change the login, and only stock with cost see the invoices", async () => {
+  it("lets only the owner and the accountant see and change the login, and only stock with cost see the invoices", async () => {
     const s = await shop();
     taxOffice([{ id: uuid(1), status: "ISSUED", issuedAt: ago(1), xml: s.tax }]);
     await s.connect();
-    for (const role of ["cashier", "warehouse", "manager", "accountant"]) {
+    // бухгалтер подключает e-Invoicing сам: логин налоговой обычно у него
+    expect((await s.call(undefined, "accountant")).data).toMatchObject({ connected: true });
+    for (const role of ["cashier", "warehouse", "manager"]) {
       expect((await s.call(undefined, role)).status).toBe(403);
       expect((await s.call({ action: "disconnect" }, role)).status).toBe(403);
     }

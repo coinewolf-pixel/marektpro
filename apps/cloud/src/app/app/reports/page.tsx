@@ -6,6 +6,7 @@ import { BranchFilter, readStoredBranch } from "@/components/BranchFilter";
 import { Icon } from "@/components/Icon";
 import { useLocale } from "@/components/LocaleProvider";
 import { MoreButton, useMoreRows } from "@/components/MoreRows";
+import { PeriodPicker } from "@/components/PeriodPicker";
 import { useAutoRefresh } from "@/components/useAutoRefresh";
 import type { CloudI18nKey } from "@/lib/i18n";
 import { PERIODS, periodOf, type Period, type PeriodId } from "@/lib/period";
@@ -27,9 +28,6 @@ import { unitLabel } from "@/lib/units";
 
 type Tab = "days" | "goods" | "stock" | "suppliers";
 
-const PERIOD_KEYS: Record<PeriodId, CloudI18nKey> = {
-  today: "rep.today", yesterday: "rep.yesterday", week: "rep.week", month: "rep.month", lastMonth: "rep.lastMonth", quarter: "rep.quarter", year: "rep.year",
-};
 const GROUP_KEYS: Record<GoodsGroup, CloudI18nKey> = { product: "rep.product", brand: "rep.brand", adg: "rep.adg", dep: "rep.dep" };
 const TAB_KEYS: Record<Tab, CloudI18nKey> = { days: "rep.tabDays", goods: "rep.tabGoods", stock: "rep.tabStock", suppliers: "rep.tabSuppliers" };
 
@@ -167,38 +165,7 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      <div className="report-period">
-        <div className="chips" role="group" aria-label={t("rep.period")}>
-          {PERIODS.map((id) => (
-            <button
-              key={id}
-              type="button"
-              className={preset === id ? "active" : ""}
-              aria-pressed={preset === id}
-              onClick={() => {
-                setPreset(id);
-                setPeriod(periodOf(id));
-              }}
-            >
-              {t(PERIOD_KEYS[id])}
-            </button>
-          ))}
-        </div>
-        <div className="row dates">
-          {(["from", "to"] as const).map((side) => (
-            <input
-              key={side}
-              type="date"
-              aria-label={t(side === "from" ? "rep.from" : "rep.to")}
-              value={period[side]}
-              onChange={(e: any) => {
-                setPreset(null);
-                setPeriod({ ...period, [side]: e.target.value });
-              }}
-            />
-          ))}
-        </div>
-      </div>
+      <PeriodPicker presets={PERIODS} preset={preset} period={period} onChange={(next, id) => { setPeriod(next); setPreset(id); }} />
       {error || !valid ? <p className="error">{error || t("rep.badPeriod")}</p> : null}
 
       {totals ? (

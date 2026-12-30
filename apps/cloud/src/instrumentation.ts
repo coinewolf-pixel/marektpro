@@ -5,6 +5,8 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NODE_ENV === "production" && prismaEnabled()) {
     const { warmAccess } = await import("./lib/persistence");
     await warmAccess().catch(() => undefined);
+    const { warmGuests } = await import("./lib/accountants");
+    await warmGuests().catch(() => undefined);
     const { startBillingSchedule } = await import("./lib/billing-auto");
     startBillingSchedule();
     const { startOpenCatalogSchedule } = await import("./lib/open-catalog");

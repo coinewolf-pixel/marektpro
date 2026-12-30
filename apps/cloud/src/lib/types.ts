@@ -13,7 +13,7 @@ export type BranchFilter = string | "all";
 export type StoreStatus = "active" | "suspended";
 export type TerminalStatus = "unbound" | "bound" | "disabled";
 /** `admin`: новый пароль для /admin. Код магазина с той же почты сюда не подходит, и наоборот. */
-export type OtpPurpose = "verify_email" | "login" | "recovery" | "admin";
+export type OtpPurpose = "verify_email" | "login" | "recovery" | "admin" | "accountant";
 
 export interface Organization {
   id: string;

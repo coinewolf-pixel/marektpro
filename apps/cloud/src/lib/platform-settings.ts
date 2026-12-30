@@ -1,17 +1,18 @@
 import { prismaEnabled } from "./db-mode";
 import { getPrismaClient } from "./prisma-client";
+import { shared } from "./shared-state";
 
 /**
  * Настройки платформы. Читаются почти на каждой странице, а меняются раз в месяц, поэтому лежат в памяти процесса
  * (сайт работает одним экземпляром) и обновляются в момент сохранения.
  */
-let cache: Map<string, unknown> | null = null;
+const memory = shared("platform-settings", () => ({ cache: null as Map<string, unknown> | null }));
 
 async function all(): Promise<Map<string, unknown>> {
-  if (cache) return cache;
+  if (memory.cache) return memory.cache;
   const rows = prismaEnabled() ? await getPrismaClient().platformSetting.findMany() : [];
-  cache = new Map(rows.map((row) => [row.key, row.value as unknown]));
-  return cache;
+  memory.cache = new Map(rows.map((row) => [row.key, row.value as unknown]));
+  return memory.cache;
 }
 
 export async function readSetting<T>(key: string): Promise<T | null> {
@@ -32,5 +33,5 @@ export async function writeSetting(key: string, value: object | null): Promise<v
 
 export async function resetPlatformSettingsForTests(): Promise<void> {
   if (prismaEnabled()) await getPrismaClient().platformSetting.deleteMany();
-  cache = null;
+  memory.cache = null;
 }

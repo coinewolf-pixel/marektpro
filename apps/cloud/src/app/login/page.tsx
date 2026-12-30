@@ -166,6 +166,9 @@ export default function LoginPage() {
       <p>
         {t("auth.noAccount")} <Link href="/register">{t("nav.register")}</Link>
       </p>
+      <p>
+        <Link href="/accountant">{t("acc.title")}</Link>
+      </p>
     </AuthCard>
   );
 }
