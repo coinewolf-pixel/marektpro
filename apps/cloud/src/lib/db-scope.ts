@@ -48,6 +48,8 @@ export interface SalesPick {
   /** Чеки по номерам (и товары из них, если нужны `products`). */
   receipts?: string[];
   receiptKeys?: string[];
+  /** Чеки по номеру в ՀԴՄ, без строк: не записан ли уже этот чек с другой кассы. */
+  fiscal?: Array<{ crn: string; rseq: number }>;
   /** Чеки не раньше этого времени, без строк (товаров в чеке). */
   since?: string;
   /** Последние чеки со строками: журнал чеков листают, а не читают целиком. */
@@ -157,7 +159,7 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
       : []
   );
   const receipts = sales
-    ? db.receipts.filter((r) => own(r) && (listed.has(r.id) || has(sales.receipts, r.id) || has(sales.receiptKeys, r.idempotencyKey) || counted.has(r.shiftId) || (sales.since !== undefined && r.createdAt >= sales.since)))
+    ? db.receipts.filter((r) => own(r) && (listed.has(r.id) || has(sales.receipts, r.id) || has(sales.receiptKeys, r.idempotencyKey) || sales.fiscal?.some((f) => f.crn === r.hdmCrn && f.rseq === r.hdmRseq) || counted.has(r.shiftId) || (sales.since !== undefined && r.createdAt >= sales.since)))
         .map((r) => (listed.has(r.id) || has(sales.receipts, r.id) || has(sales.receiptKeys, r.idempotencyKey) ? r : { ...r, items: [] }))
     : [];
 

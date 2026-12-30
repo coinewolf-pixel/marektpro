@@ -66,6 +66,27 @@ describe("till events become receipts, stock and shifts the owner sees on the we
     expect(JSON.stringify(dash)).toContain("750");
   });
 
+  it("counts a receipt punched on the ՀԴՄ itself once, whichever till reads it", async () => {
+    const { storeId, product } = await shop("sync-device@shop.am");
+    const at = new Date().toISOString();
+    const sale = (id: string, rseq: number, fiscal: string, fromDevice?: true, crn = "31008940") =>
+      ev(storeId, `k-${id}`, "SALE_COMPLETED", {
+        receiptId: id, shiftId: `sh-${id}`, cashierId: "c1", totalAmd: 250, cashAmd: 250, cardAmd: 0, fiscal: { rseq, crn, fiscal }, fromDevice, createdAt: at,
+        items: [{ rpid: 0, productId: product.id, qty: 1, unitPriceAmd: 250, lineTotalAmd: 250 }],
+      });
+    // компьютер и телефон забрали с аппарата один и тот же чек
+    await ingestSyncEvents(storeId, [sale("pc", 102, "—", true)]);
+    await ingestSyncEvents(storeId, [sale("phone", 102, "—", true)]);
+    // чек телефона дошёл до кабинета раньше и позже, чем его прочитали с аппарата на компьютере
+    await ingestSyncEvents(storeId, [sale("own-1", 103, "90000103"), sale("read-1", 103, "—", true)]);
+    await ingestSyncEvents(storeId, [sale("read-2", 104, "—", true)]);
+    await ingestSyncEvents(storeId, [sale("own-2", 104, "90000104")]);
+    // другой аппарат и чек без номера аппарата остаются отдельными продажами
+    await ingestSyncEvents(storeId, [sale("other", 102, "—", true, "31000001"), sale("lost-a", 9, "—", undefined, "—"), sale("lost-b", 9, "—", undefined, "—")]);
+    expect((await listReceipts(storeId, "all")).map((r) => r.id).sort()).toEqual(["lost-a", "lost-b", "other", "own-1", "pc", "read-2"]);
+    expect((await listProducts(storeId, "all")).find((p) => p.id === product.id)!.stockQty).toBe(10 - 6);
+  });
+
   it("never mixes two stores", async () => {
     const a = await shop("sync-a@shop.am");
     const b = await shop("sync-b@shop.am");

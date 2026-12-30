@@ -9,6 +9,7 @@ import { SerialScales, listSerialPorts } from "../devices/scales.js";
 import { EscPosPrinter } from "../devices/thermal-printer.js";
 import { customReportPeriod, shiftReportPeriod } from "./report-period.js";
 import { TEST_RECEIPT_AMD, executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnTestReceipt } from "./checkout.js";
+import { DeviceSales, deviceSalesStart } from "./device-sales.js";
 import { recheckPending, resolvePending } from "./fiscal.js";
 import { CloudAuthClient, DEFAULT_CLOUD_URL } from "./cloud-auth.js";
 import { lookupBarcodeOnline } from "./barcode-lookup.js";
@@ -422,6 +423,31 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     // ответ кассира виден владельцу: «чека нет» он сможет сверить с отчётом ՀԴՄ
     if (job) db.logProblem({ area: "pending", message: rseq === null ? "ANSWER_ABSENT" : `ANSWER_PRINTED ${rseq}`, userName: currentUser?.nameHy, amountAmd: job.totalAmd });
     return db.listPendingFiscal();
+  });
+
+  // чеки, пробитые прямо на аппарате: новые товары создаются из чека, поэтому нужны оба права
+  const deviceSales = new DeviceSales(db);
+  const requireOwnerOfSales = () => {
+    requirePerm("stock");
+    return requirePerm("shift_admin");
+  };
+  ipcMain.handle("deviceSales:start", async () => {
+    requireOwnerOfSales();
+    return deviceSalesStart(db);
+  });
+
+  ipcMain.handle("deviceSales:read", async (_e, from?: number) => {
+    requireOwnerOfSales();
+    requireConfiguredHdm(db.getSettings());
+    const hdm = runtime.getHdm();
+    return deviceSales.read(hdm, from).finally(() => hdm.logout().catch(() => undefined));
+  });
+
+  ipcMain.handle("deviceSales:add", async () => {
+    const user = requireOwnerOfSales();
+    const result = deviceSales.add(user.id);
+    if (result.added > 0) void runtime.sync.syncNow();
+    return result;
   });
 
   ipcMain.handle("returns:preview", async (_e, input: ReturnInput) => {

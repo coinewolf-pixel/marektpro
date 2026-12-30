@@ -152,6 +152,7 @@ async function loadSales(client: Tx, scope: DbScope) {
   const or: Prisma.ReceiptWhereInput[] = [];
   if (pick.receipts?.length) or.push({ id: { in: pick.receipts } });
   if (pick.receiptKeys?.length) or.push({ idempotencyKey: { in: pick.receiptKeys } });
+  if (pick.fiscal?.length) or.push({ hdmRseq: { in: pick.fiscal.map((f) => f.rseq) }, hdmCrn: { in: [...new Set(pick.fiscal.map((f) => f.crn))] } });
   if (counted.length) or.push({ shiftId: { in: counted } });
   if (pick.since !== undefined) or.push({ createdAt: { gte: new Date(pick.since) } });
   const receipts = or.length ? await client.receipt.findMany({ where: { storeId, OR: or } }) : [];

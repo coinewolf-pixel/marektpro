@@ -832,11 +832,14 @@ export class MarketProDb {
 
   checkoutSale(input: {
     cashierId: string;
-    items: CartLine[];
+    /** `paidAmd`: сумма строки с уже напечатанного чека, её не пересчитываем. */
+    items: Array<CartLine & { paidAmd?: number }>;
     cashAmd: number;
     cardAmd: number;
     useExtPOS: boolean;
     fiscal: { rseq: number; crn: string; fiscal: string };
+    /** Чек пробит на самом аппарате, без программы. */
+    fromDevice?: boolean;
     /** Ключ задания от кассы в браузере: одна продажа печатается один раз. */
     idempotencyKey?: string;
     /** Чек уже напечатан: пишем его, даже если смену или товар успели закрыть. */
@@ -862,8 +865,8 @@ export class MarketProDb {
       // в журнал идёт то, что напечатано на чеке, даже если карточку товара за это время изменили или удалили
       const product = { id: item.productId, nameHy: item.nameHy, adgCode: item.adgCode, dep: item.dep, unit: item.unit };
       if (!product.adgCode) throw new Error("Missing ԱՏԳ ԱԱ");
-      const discountAmd = lineDiscountAmd(item.qty, item.unitPriceAmd, item.discountPct);
-      const total = lineTotalAmd(item.qty, item.unitPriceAmd, item.discountPct);
+      const total = item.paidAmd ?? lineTotalAmd(item.qty, item.unitPriceAmd, item.discountPct);
+      const discountAmd = item.paidAmd === undefined ? lineDiscountAmd(item.qty, item.unitPriceAmd, item.discountPct) : Math.max(0, roundMoney(item.qty * item.unitPriceAmd - item.paidAmd));
       return { item, product, rpid: idx, discountAmd, total };
     });
     const totalAmd = sumMoney(normalized.map((row) => row.total));
@@ -938,13 +941,20 @@ export class MarketProDb {
           ...(row.item.marks?.length ? { marks: row.item.marks } : {}),
         })),
         fiscal: input.fiscal,
+        ...(input.fromDevice ? { fromDevice: true } : {}),
         createdAt,
       });
-      this.setMeta("lastRseq", `${input.fiscal.crn}:${input.fiscal.rseq}`);
+      this.rememberRseq(input.fiscal, input.fromDevice);
       if (input.pendingId) this.endFiscal(input.pendingId);
     });
     tx();
     return this.getReceipt(receiptId)!;
+  }
+
+  /** Чек, забранный с аппарата задним числом, последним не становится. */
+  private rememberRseq(fiscal: { crn: string; rseq: number }, fromDevice = false): void {
+    const [crn, rseq] = this.getMeta("lastRseq").split(":");
+    if (!fromDevice || crn !== fiscal.crn || fiscal.rseq > Number(rseq)) this.setMeta("lastRseq", `${fiscal.crn}:${fiscal.rseq}`);
   }
 
   private lastShift(): ShiftRecord | null {
@@ -960,6 +970,11 @@ export class MarketProDb {
       .prepare("SELECT hdm_crn AS crn, hdm_rseq AS rseq FROM receipts WHERE hdm_rseq > 0 AND hdm_crn <> '' ORDER BY created_at DESC, rowid DESC LIMIT 1")
       .get() as { crn: string; rseq: number } | undefined;
     return row ?? null;
+  }
+
+  receiptByRseq(crn: string, rseq: number): ReceiptRecord | null {
+    const row = this.sqlite.prepare("SELECT id FROM receipts WHERE hdm_crn = ? AND hdm_rseq = ? LIMIT 1").get(crn, rseq) as { id: string } | undefined;
+    return row ? this.getReceipt(row.id) : null;
   }
 
   rseqTaken(crn: string, rseq: number): boolean {
@@ -1082,7 +1097,7 @@ export class MarketProDb {
     return { original, refundAmount, split, returnItems, whole };
   }
 
-  commitReturn(input: ReturnInput & { fiscal: { rseq: number; crn: string; fiscal: string }; useExtPOS: boolean; pendingId?: string; createdAt?: string }): ReceiptRecord {
+  commitReturn(input: ReturnInput & { fiscal: { rseq: number; crn: string; fiscal: string }; useExtPOS: boolean; pendingId?: string; createdAt?: string; fromDevice?: boolean }): ReceiptRecord {
     if (
       !Number.isInteger(input.fiscal.rseq) ||
       input.fiscal.rseq <= 0 ||
@@ -1155,7 +1170,7 @@ export class MarketProDb {
         fiscal: input.fiscal,
         createdAt,
       });
-      this.setMeta("lastRseq", `${input.fiscal.crn}:${input.fiscal.rseq}`);
+      this.rememberRseq(input.fiscal, input.fromDevice);
       if (input.pendingId) this.endFiscal(input.pendingId);
     });
     tx();

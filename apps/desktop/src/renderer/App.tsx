@@ -63,6 +63,7 @@ import { HelpButton } from "./HelpPanel";
 import { LowStock, stockLeft, type StockAlerts } from "./LowStock";
 import { ReceiveView } from "./ReceiveView";
 import { ThemeToggle } from "./ThemeToggle";
+import { DeviceSalesCard } from "./DeviceSalesCard";
 import { DevicesCard } from "./DevicesCard";
 import { printSlip, printTags } from "./slips";
 import { savePref, savedMenuMini } from "./prefs";
@@ -1448,6 +1449,7 @@ function HardwareView({ locale, settings, isOwner, onSaved }: { locale: Locale; 
         <h3>{dt(locale, "hw.scannerTitle")}</h3>
         <p className="hint">{dt(locale, "hw.scannerHint")}</p>
       </section>
+        <DeviceSalesCard locale={locale} />
         <UpdateSettingsCard locale={locale} />
         <DevicesCard locale={locale} form={form} onChange={(patch) => setForm({ ...form, ...patch })} />
         <LabelPrinterCard locale={locale} form={form} onChange={(patch) => setForm({ ...form, ...patch })} />

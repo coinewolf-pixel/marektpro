@@ -288,6 +288,7 @@ model Receipt {
   @@unique([storeId, idempotencyKey])
   @@index([storeId, terminalId, createdAt])
   @@index([storeId, createdAt])
+  @@index([storeId, hdmRseq])
   @@index([shiftId])
 }
 

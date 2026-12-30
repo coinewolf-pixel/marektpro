@@ -1,0 +1,186 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { HDM_OP, parseDeviceReceipt } from "@marketpro/hdm-protocol";
+import { executeFiscalSale, printTestReceipt } from "../main/checkout";
+import { openDatabase, type MarketProDb } from "../main/db";
+import { DeviceSales, deviceSalesStart } from "../main/device-sales";
+import { TcpHdmClient } from "../devices/hdm-client";
+import type { CartLine } from "../shared/types";
+import { FakeHdm, type FakeHdmOptions } from "./fake-hdm";
+import { seedTillFixture } from "./helpers";
+
+const opened: MarketProDb[] = [];
+const devices: FakeHdm[] = [];
+afterEach(async () => {
+  while (opened.length) opened.pop()?.close();
+  while (devices.length) await devices.pop()?.stop();
+});
+
+async function till(options?: FakeHdmOptions) {
+  const db = openDatabase({
+    dbPath: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "marketpro-device-")), "till.sqlite"),
+    schemaPath: path.resolve(__dirname, "../../db/schema.sql"),
+    classifiersDir: path.resolve(__dirname, "../../../../data/classifiers"),
+  });
+  opened.push(db);
+  seedTillFixture(db);
+  const device = await new FakeHdm(options).start();
+  devices.push(device);
+  db.saveSettings({ hdmHost: "127.0.0.1", hdmPort: device.port, hdmPassword: "hdm-pass", hdmCashier: 3, hdmPin: "3" });
+  const hdm = new TcpHdmClient({ host: "127.0.0.1", port: device.port, password: "hdm-pass", cashierId: 3, cashierPin: "3", terminalConfig: { useExtPOS: false }, timeoutMs: 2_000 });
+  const line: CartLine = { productId: "milk-1", sku: "MILK-1L", nameHy: "Կաթ 1լ", nameRu: "Молоко 1л", adgCode: "0401", dep: 1, unit: "հատ", qty: 1, unitPriceAmd: 520, discountPct: 0, lineTotalAmd: 520 };
+  const sell = () => executeFiscalSale({ db, cashierId: "cashier-1", hdm, input: { items: [line], paymentMethod: "cash", cashAmd: 0, cardAmd: 0, tenderedAmd: 0 } });
+  const stock = (id: string) => db.getProduct(id)!.stockQty;
+  return { db, device, hdm, sell, stock, sales: new DeviceSales(db) };
+}
+
+const MILK = { name: "Կաթ 1լ", code: "4850001000016", adg: "0401", qty: 2, price: 520, total: 1040 };
+const BREAD = { name: "ՀԱՑ", code: "007", adg: "1905", qty: 1, price: 250, total: 250 };
+const COLA = { name: "Cola 0.5", code: "5449000000996", adg: "2202", qty: 3, price: 400, total: 1200, dep: 2, unit: "шт" };
+
+describe("чеки, пробитые прямо на ՀԴՄ", () => {
+  it("становятся продажами: склад, смена и деньги сходятся с аппаратом", async () => {
+    const t = await till();
+    await t.sell();
+    t.device.punch({ total: 1290, card: 290, items: [MILK, BREAD] });
+    const last = t.device.punch({ total: 520, items: [{ ...MILK, qty: 1, total: 520 }], time: 1_798_000_000_000 });
+
+    const page = await t.sales.read(t.hdm);
+    expect(page).toMatchObject({ from: 102, upTo: last, more: false });
+    expect(page.rows.map((r) => [r.rseq, r.state, r.totalAmd])).toEqual([[102, "ready", 1290], [103, "ready", 520]]);
+    // пока владелец не нажал «Добавить», ничего не меняется
+    expect(t.stock("milk-1")).toBe(47);
+
+    expect(t.sales.add("owner-1")).toEqual({ added: 2, products: 0, left: [] });
+    expect(t.stock("milk-1")).toBe(44);
+    expect(t.stock("bread-1")).toBe(59);
+    expect(t.db.receiptByRseq("31008940", 102)).toMatchObject({ hdmRseq: 102, totalAmd: 1290, cashAmd: 1000, cardAmd: 290 });
+    expect(t.db.receiptByRseq("31008940", 103)).toMatchObject({ totalAmd: 520, createdAt: new Date(1_798_000_000_000).toISOString() });
+    // только чтение: на аппарате ничего не напечатано
+    expect(t.device.requests.filter((r) => r.op === HDM_OP.SALE_RECEIPT)).toHaveLength(1);
+  });
+
+  it("второй раз не добавляются, а свои чеки программа не спрашивает", async () => {
+    const t = await till();
+    await t.sell();
+    t.device.punch({ total: 1040, items: [MILK] });
+    await t.sell();
+    // после своего чека последним номером стал 103, но 102-й программа ещё не видела
+    const page = await t.sales.read(t.hdm, 101);
+    expect(page.rows.map((r) => r.rseq)).toEqual([102]);
+    expect(t.sales.add("owner-1").added).toBe(1);
+    expect(t.stock("milk-1")).toBe(48 - 1 - 2 - 1);
+    expect(deviceSalesStart(t.db)).toBe(104);
+    expect((await t.sales.read(t.hdm, 101)).rows).toEqual([]);
+    expect(t.db.lastFiscal()).toMatchObject({ rseq: 103 });
+    expect(() => t.sales.add("owner-1")).not.toThrow();
+    expect(t.db.listReceipts()).toHaveLength(3);
+  });
+
+  it("пропущенный между своими чеками номер находится и без подсказки", async () => {
+    const t = await till();
+    await t.sell();
+    await t.sales.read(t.hdm);
+    t.device.punch({ total: 1040, items: [MILK] });
+    await t.sell();
+    expect((await t.sales.read(t.hdm)).rows.map((r) => r.rseq)).toEqual([102]);
+  });
+
+  it("новый товар появляется из чека один раз, со штрихкодом, кодом и ценой", async () => {
+    const t = await till();
+    await t.sell();
+    t.device.punch({ total: 2400, items: [COLA, COLA] });
+    t.device.punch({ total: 400, items: [{ ...COLA, qty: 1, total: 400 }] });
+    const page = await t.sales.read(t.hdm);
+    expect(page.rows[0]!.lines[0]).toMatchObject({ name: "Cola 0.5", known: false });
+    expect(t.sales.add("owner-1")).toEqual({ added: 2, products: 1, left: [] });
+    expect(t.db.findProductByBarcode("5449000000996")).toMatchObject({ nameHy: "Cola 0.5", adgCode: "2202", dep: 2, salePriceAmd: 400, stockQty: -7 });
+  });
+
+  it("код «001» из аппарата не принимается за артикул магазина", async () => {
+    const t = await till();
+    await t.sell();
+    t.db.upsertProduct({ ...t.db.getProduct("bread-1")!, sku: "001" });
+    t.device.punch({ total: 300, items: [{ name: "Լուցկի", code: "001", adg: "3605", qty: 1, total: 300 }] });
+    await t.sales.read(t.hdm);
+    expect(t.sales.add("owner-1")).toMatchObject({ added: 1, products: 1 });
+    expect(t.stock("bread-1")).toBe(60);
+    expect(t.db.listProducts().find((p) => p.nameHy === "Լուցկի")).toMatchObject({ sku: "Լուցկի", stockQty: -1 });
+  });
+
+  it("сумма берётся с чека до сотых, даже со скидкой и дробным весом", async () => {
+    const t = await till();
+    await t.sell();
+    t.device.punch({ total: 333.33, items: [{ ...BREAD, qty: 1.347, price: 250, total: 333.33 }] });
+    await t.sales.read(t.hdm);
+    t.sales.add("owner-1");
+    const receipt = t.db.receiptByRseq("31008940", 102)!;
+    expect(receipt).toMatchObject({ totalAmd: 333.33, cashAmd: 333.33 });
+    expect(receipt.items[0]).toMatchObject({ qty: 1.347, lineTotalAmd: 333.33, discountAmd: 3.42 });
+  });
+
+  it("возврат, сделанный на аппарате, возвращает товар на склад", async () => {
+    const t = await till();
+    await t.sell();
+    const sale = t.device.punch({ total: 1040, items: [MILK] });
+    t.device.punch({ type: "return", total: 520, returnOf: sale, items: [{ ...MILK, qty: 1, total: 520 }] });
+    const page = await t.sales.read(t.hdm);
+    expect(page.rows.map((r) => r.state)).toEqual(["ready", "ready"]);
+    expect(t.sales.add("owner-1")).toMatchObject({ added: 2, left: [] });
+    expect(t.stock("milk-1")).toBe(48 - 1 - 2 + 1);
+  });
+
+  it("чеки без товаров, предоплату и товар без кода называет владельцу, а не угадывает", async () => {
+    const t = await till();
+    await t.sell();
+    t.device.punch({ total: 700 });
+    t.device.punch({ total: 900, saleType: "3" });
+    t.device.punch({ total: 100, items: [{ name: "Без кода", qty: 1, total: 100 }] });
+    t.device.punch({ type: "return", total: 50, returnOf: 7 });
+    t.device.punch({ total: 520, items: [{ ...MILK, qty: 1, total: 520 }] });
+    const page = await t.sales.read(t.hdm);
+    expect(page.rows.map((r) => r.state)).toEqual(["simple", "prepayment", "noCode", "returnUnknown", "ready"]);
+    expect(t.sales.add("owner-1")).toEqual({ added: 1, products: 0, left: [102, 103, 104, 105] });
+    expect(t.db.listProblems().filter((p) => p.message.startsWith("DEVICE_RECEIPT"))).toHaveLength(4);
+  });
+
+  it("проверочный чек программы продажей не считается", async () => {
+    const t = await till();
+    await t.sell();
+    await t.sales.read(t.hdm);
+    await printTestReceipt(t.db, t.hdm);
+    expect((await t.sales.read(t.hdm)).rows).toEqual([]);
+    expect(deviceSalesStart(t.db)).toBe(103);
+  });
+
+  it("чек, про который касса ещё не знает ответа, не записывается дважды", async () => {
+    const t = await till();
+    await t.sell();
+    t.device.dropAfterPrint = true;
+    await t.sell().catch(() => undefined);
+    await t.sales.read(t.hdm);
+    t.sales.add("owner-1");
+    expect(t.db.listReceipts().filter((r) => r.hdmRseq === 102)).toHaveLength(1);
+    expect(t.stock("milk-1")).toBe(46);
+  });
+
+  it("без смены не добавляет, прочитанное остаётся", async () => {
+    const t = await till();
+    await t.sell();
+    t.device.punch({ total: 1040, items: [MILK] });
+    await t.sales.read(t.hdm);
+    t.db.closeShift(0, null);
+    expect(() => t.sales.add("owner-1")).toThrow("No open shift");
+    t.db.openShift("owner-1", 0);
+    expect(t.sales.add("owner-1").added).toBe(1);
+  });
+
+  it("разбирает ответ из руководства: числа строками и числами, время в секундах", () => {
+    const receipt = parseDeviceReceipt("1", 5, { time: 1450260000, ta: "3000,50", card: 1000, saleType: 0, totals: [{ gc: "001", gn: "Product1", qty: "1", p: 1000, mu: "տուփ", did: 1, tt: 1000.0 }] });
+    expect(receipt).toMatchObject({ kind: "sale", createdAt: "2015-12-16T10:00:00.000Z", totalAmd: 3000.5, cardAmd: 1000, marks: [], returnOf: 0 });
+    expect(receipt.lines[0]).toEqual({ rpid: 0, code: "001", name: "Product1", adgCode: "", dep: 1, unit: "տուփ", qty: 1, priceAmd: 1000, totalAmd: 1000 });
+    expect(parseDeviceReceipt("1", 6, { ta: 5, totals: null }).lines).toEqual([]);
+  });
+});

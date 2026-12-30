@@ -1667,6 +1667,27 @@ function shiftForReceipt(db: Awaited<ReturnType<typeof readDb>>, storeId: string
   return shift;
 }
 
+/** Номер ФН аппарат называет только сразу после печати: у чека, прочитанного позже, вместо него прочерк. */
+const FISCAL_UNKNOWN = "—";
+
+/** Номер чека в ՀԴՄ. «—» вместо аппарата: касса его не узнала. */
+function fiscalNumber(p: Record<string, unknown>): { crn: string; rseq: number } | null {
+  const fiscal = (p.fiscal ?? {}) as Record<string, unknown>;
+  const crn = String(fiscal.crn ?? "");
+  const rseq = Number(fiscal.rseq);
+  return crn && crn !== FISCAL_UNKNOWN && Number.isInteger(rseq) && rseq > 0 ? { crn, rseq } : null;
+}
+
+/**
+ * Этот чек аппарата уже записан. Продажу, пробитую прямо на ՀԴՄ, могут забрать и компьютер, и телефон,
+ * а чек одной кассы может прочитать с аппарата другая: склад и выручка меняются один раз.
+ */
+function sameDeviceReceipt(db: Awaited<ReturnType<typeof readDb>>, storeId: string, p: Record<string, unknown>): boolean {
+  const printed = fiscalNumber(p);
+  const twin = printed && db.receipts.find((r) => r.storeId === storeId && r.hdmCrn === printed.crn && r.hdmRseq === printed.rseq);
+  return Boolean(twin && (p.fromDevice === true || twin.hdmFiscal === FISCAL_UNKNOWN));
+}
+
 /** Что нужно прочитать, чтобы применить события кассы: только товары, чеки и смены, которые в них названы. */
 function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
   const ids = new Set<string>();
@@ -1676,6 +1697,7 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
   const shifts = new Set<string>();
   const closing = new Set<string>();
   const cashOps = new Set<string>();
+  const fiscal: Array<{ crn: string; rseq: number }> = [];
   const keys: string[] = [];
   let opens = false;
   let snapshot = false;
@@ -1693,6 +1715,8 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
     }
     add(receipts, p.receiptId);
     add(receipts, p.originalReceiptId);
+    const printed = event.eventType === "SALE_COMPLETED" || event.eventType === "RETURN_COMPLETED" ? fiscalNumber(p) : null;
+    if (printed) fiscal.push(printed);
     if (typeof p.shiftId === "string" && p.shiftId) for (const id of [p.shiftId, lostShiftId(storeId, p.shiftId)]) add(event.eventType === "SHIFT_CLOSED" ? closing : shifts, id);
     add(cashOps, p.cashOpId);
     if (event.eventType === "SHIFT_OPENED") opens = true;
@@ -1707,7 +1731,7 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
   return {
     store: storeId,
     products: { ids: [...ids], skus: [...skus], barcodes: [...barcodes] },
-    sales: { receipts: [...receipts], shifts: [...shifts], closing: [...closing], closingOpen: opens, cashOps: [...cashOps] },
+    sales: { receipts: [...receipts], shifts: [...shifts], closing: [...closing], closingOpen: opens, cashOps: [...cashOps], fiscal },
     moves: snapshot ? { all: true } : { batches: events.flatMap((e) => (e?.eventType === "STOCK_MOVED" ? [`${storeId}:${e.idempotencyKey}`] : [])) },
     deliveries: {},
     events: { keys, perTill: snapshot },
@@ -1846,7 +1870,7 @@ function applyOperationalSyncEvent(
     }
     case "SALE_COMPLETED": {
       const receiptId = String(p.receiptId ?? "");
-      if (!receiptId || db.receipts.some((r) => r.id === receiptId)) return;
+      if (!receiptId || db.receipts.some((r) => r.id === receiptId) || sameDeviceReceipt(db, storeId, p)) return;
       const shift = shiftForReceipt(db, storeId, p, at, branchId, terminalId);
       const fiscal = (p.fiscal ?? {}) as Record<string, unknown>;
       const rawItems = Array.isArray(p.items) ? (p.items as Array<Record<string, unknown>>) : [];
@@ -1899,7 +1923,7 @@ function applyOperationalSyncEvent(
     }
     case "RETURN_COMPLETED": {
       const receiptId = String(p.receiptId ?? "");
-      if (!receiptId || db.receipts.some((r) => r.id === receiptId)) return;
+      if (!receiptId || db.receipts.some((r) => r.id === receiptId) || sameDeviceReceipt(db, storeId, p)) return;
       // продажа могла быть до подключения к кабинету: возврат всё равно меняет склад и деньги
       const original = db.receipts.find((r) => r.id === String(p.originalReceiptId ?? "") && r.storeId === storeId && r.type === "sale");
       const shift = shiftForReceipt(db, storeId, p, at, original?.branchId ?? branchId, original?.terminalId ?? terminalId);
