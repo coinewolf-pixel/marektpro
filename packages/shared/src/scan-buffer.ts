@@ -48,6 +48,14 @@ export interface ScanKey {
   altKey?: boolean;
 }
 
+/**
+ * Когда клавишу нажали. Слабый телефон разбирает быстрый код дольше, чем сканер его печатает, и по часам
+ * в момент разбора между знаками видны паузы, которых не было: код терял начало, а QR разделитель.
+ */
+export function pressedAt(event: { timeStamp?: number }): number {
+  return event.timeStamp || Date.now();
+}
+
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "CapsLock"]);
 
 /**
@@ -155,6 +163,7 @@ interface TextField {
 
 export interface ScanEvent extends ScanKey {
   target?: unknown;
+  timeStamp?: number;
   ctrlKey: boolean;
   altKey: boolean;
   metaKey: boolean;
@@ -198,7 +207,7 @@ export function attachScanner(target: ScanTarget, onScan: (code: string) => void
   let textBefore = "";
   const onKey: ScanListener = (event) => {
     if (isBlocked() || event.metaKey || ((event.ctrlKey || event.altKey) && !isScannerControl(event))) return buffer.reset();
-    const now = Date.now();
+    const now = pressedAt(event);
     if (event.key.length === 1 && buffer.startsAt(now)) {
       field = textField(event.target);
       textBefore = field?.value ?? "";

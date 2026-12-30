@@ -106,6 +106,8 @@ Since 01.01.2027 most groceries, sweets, frozen food, cosmetics, phones, tyres a
 - Each code: 29–110 characters, ASCII 33–126 plus the separator GS (29, `\u001d` in JSON). Case and every sign matter. Refusals: 195 (bad code), 196 (another country).
 - Forms: `01` + GTIN-14 + `21` + serial + GS + `91`/`92`/`93` + check; cigarette pack: 29 characters, GTIN-14 + serial 7 + price 4 + check 4.
 - Parsing, the barcode behind the code and the rules of the cart live in `packages/shared/src/emark.ts`; keyboard-wedge reading (any layout, Caps Lock, GS as Ctrl+], F8 or Alt+029) in `scan-buffer.ts`; the camera in `packages/camera`.
+- The device never hands over what its own scanner read: §4.4.1 has no such operation. A scanner plugged into the ՀԴՄ must be moved to the till (USB or Bluetooth HID).
+- Pauses between scanner keys are measured by `event.timeStamp` (`pressedAt()`), never by `Date.now()`: a slow phone handles keys later than they were pressed.
 - One code is sold once: table `emarks` in the till's SQLite. A return frees it and finds the receipt by the pack itself.
 - A missing code never blocks the sale: the cashier sees which packs are left and may sell without it.
 

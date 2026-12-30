@@ -1,6 +1,6 @@
 /**
  * Проверка собранного приложения на настоящем Android (эмулятор в GitHub Actions):
- * вход, продажа, чек на ՀԴՄ по TCP, отправка в кабинет, перезапуск без потери данных, камера.
+ * вход, продажа, чек на ՀԴՄ по TCP, отправка в кабинет, перезапуск без потери данных, внешний сканер, камера.
  * ՀԴՄ и сайт здесь ненастоящие и работают на компьютере, телефон видит его по адресу 10.0.2.2.
  */
 import assert from "node:assert/strict";
@@ -9,7 +9,9 @@ import { mkdirSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { _android, type Page } from "playwright";
+import { HDM_OP } from "@marketpro/hdm-protocol";
 import { FakeHdm } from "../../desktop/src/__tests__/fake-hdm";
+import { plugScanner } from "./hid-scanner";
 
 const APP = "am.marketpro.pos";
 const HOST = "10.0.2.2";
@@ -28,7 +30,7 @@ const events: Array<{ eventType: string; payload: Record<string, unknown> }> = [
 const answers: Record<string, (body: any) => unknown> = {
   "/api/desktop/login": () => ({ token: "session", user: { id: "u1", name: "Арам", role: "owner", email: "a@b.am" }, store, branches: [branch], terminals: [seat] }),
   "/api/desktop/bind-terminal": () => ({ store, terminal: { ...seat, bindToken: "bind" }, syncToken: "tok" }),
-  "/api/desktop/bootstrap": () => ({ store, branch, terminal: { ...seat, bindToken: "bind" }, syncToken: "tok", products: [product("bread", "Հաց", 250.5, "4850001000030"), product("milk", "Կաթ", 520, "4850001000016")], staff: [{ id: "u1", nameHy: "Արամ", nameRu: "Арам", role: "owner", pinHash: null }] }),
+  "/api/desktop/bootstrap": () => ({ store, branch, terminal: { ...seat, bindToken: "bind" }, syncToken: "tok", products: [product("bread", "Հաց", 250.5, "4850001000037"), product("milk", "Կաթ", 520, "4850001000013")], staff: [{ id: "u1", nameHy: "Արամ", nameRu: "Арам", role: "owner", pinHash: null }] }),
   "/api/sync/push": (body) => {
     events.push(...body.events);
     return { acceptedKeys: body.events.map((event: { idempotencyKey: string }) => event.idempotencyKey) };
@@ -55,8 +57,10 @@ async function until<T>(what: string, check: () => T | Promise<T>, seconds = 60)
   throw new Error(`Не дождались: ${what}`);
 }
 
+const hdm = new FakeHdm({});
+
 async function main(): Promise<void> {
-  const hdm = await new FakeHdm({}).start();
+  await hdm.start();
   await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
   const cloudUrl = `http://${HOST}:${(site.address() as AddressInfo).port}`;
 
@@ -133,9 +137,59 @@ async function main(): Promise<void> {
   assert.equal(hdm.sales.length, 2, "после обрыва связи чек не должен печататься второй раз");
   console.log("обрыв связи после печати: чек один, касса его нашла");
 
+  // сканер подключён к самому телефону: Bluetooth или USB через переходник
+  const rows = page.locator(".cart-row");
+  const GS = "\u001d";
+  const pack = (serial: string) => `0104850001000013215${serial}${GS}93dGVz`;
+  await until("касса готова к новому чеку", async () => (await rows.count()) === 0);
+  const scanner = await plugScanner();
+  // если касса прочитает код не так, в журнале видно каждое нажатие и его время
+  await page.evaluate(() => {
+    const log = ((window as any).keyLog = [] as string[]);
+    window.addEventListener("keydown", (event) => log.push(`${event.key} ${Math.round(event.timeStamp)}/${Math.round(performance.now())}`), true);
+  });
+  const scanned = async (what: string, check: () => Promise<boolean>) => {
+    try {
+      await until(what, check, 20);
+    } catch (error) {
+      console.log("нажатия:", (await page.evaluate(() => (window as any).keyLog)).join(" | "));
+      console.log("поля:", await page.evaluate(() => [...document.querySelectorAll("input")].map((input) => input.value).join(" | ")));
+      throw error;
+    }
+    await page.evaluate(() => void ((window as any).keyLog.length = 0));
+  };
+  scanner.scan("4850001000013");
+  await scanned("товар от сканера в чеке", async () => (await rows.count()) === 1);
+  scanner.scan(pack("AbC!12"));
+  await scanned("QR той же пачки", async () => /1\/1/.test(await rows.first().innerText()));
+  // тот же разделитель другой клавишей: так настроена часть сканеров
+  scanner.scan(pack("xYz/34"), "F8");
+  await scanned("вторая пачка по одному QR", async () => /2\/2/.test(await rows.first().innerText()));
+  await shot("5-scanner");
+  await page.locator(".till-dock .primary").click();
+  await page.locator(".pay-now").click();
+  await until("чек по сканеру", () => hdm.sales.length === 3);
+  assert.deepEqual(hdm.requests.filter((request) => request.op === HDM_OP.SALE_RECEIPT).at(-1)!.body.eMarks, [pack("AbC!12"), pack("xYz/34")]);
+
+  // очередь у кассы: двадцать товаров подряд, ни одного промаха
+  for (let i = 1; i <= 20; i++) {
+    scanner.scan(i % 2 ? "4850001000037" : "4850001000013");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  await scanned("двадцать сканов подряд", async () => {
+    const qty = await page.locator(".cart-row input").evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+    return (await rows.count()) === 2 && qty.filter((value) => value === "10").length === 2;
+  });
+  // сканер проснулся и потерял первую цифру: новый товар с чужим кодом предлагать нельзя
+  scanner.scan("850001000013");
+  await scanned("обрывок кода не принят", async () => (await page.getByText("прочитан не полностью").count()) > 0 && (await page.locator(".drawer, [role=dialog]").count()) === 0);
+  await shot("6-odd-code");
+  scanner.unplug();
+  console.log("внешний сканер: штрихкод и QR маркировки дошли до ՀԴՄ без искажений");
+
   await page.locator(".till-main .camera-btn").click();
   await until("видео с камеры", () => page.evaluate(() => (document.querySelector<HTMLVideoElement>(".camera-scan video")?.videoWidth ?? 0) > 0));
-  await shot("5-camera");
+  await shot("7-camera");
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
   await until("«Назад» закрывает камеру", async () => (await page.locator(".camera-scan").count()) === 0, 10);
   const info = await page.evaluate(() => [navigator.userAgent, (window as any).MpNative.info(), (window as any).MpNative.networks()]);
@@ -150,7 +204,9 @@ main().then(
   () => process.exit(0),
   (error: unknown) => {
     console.error(error);
+    console.log("команды ՀԴՄ:", hdm.requests.map((request) => `${request.op}:${request.code}`).join(" "));
     try {
+      console.log(execFileSync("sh", ["-c", "adb shell dumpsys connectivity | grep -E 'NetworkAgentInfo\\{' | cut -c1-260 | head -8"], { encoding: "utf8" }));
       execFileSync("sh", ["-c", "mkdir -p e2e-shots; adb exec-out screencap -p > e2e-shots/failed.png; adb logcat -d -t 400 > e2e-shots/logcat.txt"]);
     } catch {
       // снимок не удался: причина уже выше

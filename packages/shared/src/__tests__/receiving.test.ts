@@ -51,6 +51,19 @@ describe("attachScanner", () => {
     expect(listener).toBeNull();
   });
 
+  it("reads the whole code on a phone that handles every key slower than the scanner types", () => {
+    vi.useFakeTimers();
+    let listener: ((e: ScanEvent) => void) | null = null;
+    const codes: string[] = [];
+    attachScanner({ addEventListener: (_t, l) => void (listener = l), removeEventListener: () => undefined }, (code) => codes.push(code), () => false);
+    [..."4850001000013", "Enter"].forEach((key, i) => {
+      vi.advanceTimersByTime(180);
+      listener!({ key, code: /\d/.test(key) ? `Digit${key}` : key, timeStamp: 5_000 + i * 5, ctrlKey: false, altKey: false, metaKey: false, preventDefault: () => undefined, stopPropagation: () => undefined });
+    });
+    vi.useRealTimers();
+    expect(codes).toEqual(["4850001000013"]);
+  });
+
   it("takes the code out of the field and keeps what was typed before it", () => {
     vi.useFakeTimers();
     let listener: ((e: ScanEvent) => void) | null = null;
