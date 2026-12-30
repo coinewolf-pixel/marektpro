@@ -119,7 +119,9 @@ A device in standard mode sells without the program (its own keyboard, its own s
 - Sums are taken from the receipt to the hundredth, never recalculated (`paidAmd`).
 - Receipts without goods, prepayments and returns of unknown receipts are listed and logged, never guessed.
 - The same device receipt is counted once in the cabinet even if two tills read it (`crn` + `rseq`).
-- Not yet confirmed on a real device: whether Op 10 returns receipts punched in standard mode.
+- Automatic mode (`DeviceSalesLive`, setting `deviceSalesAuto`, off by default): every 5 s, only with an open shift and nothing printing, one Op 10 for the next number in the session that is already open. A refusal «no such receipt» keeps the session: a new login per check used to freeze the device. After a failure the next try is in a minute.
+- `storedRefusal()`: 182 = the number is a return, 158/172/177/179 = exists but is not shown, 10x–12x, 155, 156, 185 = a real failure, the rest = no such receipt.
+- Not yet confirmed on a real device: whether Op 10 returns receipts punched without the program, and whether the device lets the cashier sell on it while «Integration» is on. If it does not, the scanner goes to the phone (Bluetooth or USB-OTG) or the phone camera scans.
 
 ### When the device does not answer
 A lost connection after Op 4 or Op 6 does not mean the receipt was not printed. The till writes `fiscal_pending` before printing and removes it in the same transaction that stores the receipt. On silence it reads the next receipt number with Op 10: found with the same total → recorded; the last known receipt is readable and the next is not → not printed (cash only); otherwise the cashier answers from the paper.

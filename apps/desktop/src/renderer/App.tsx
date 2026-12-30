@@ -238,6 +238,21 @@ export function App() {
     void applySession();
   }, [applySession]);
 
+  // чек пробили на самом аппарате: остатки уже другие, а кассир видит, какой чек пришёл
+  useEffect(
+    () =>
+      api.onDeviceSales(({ added, left }) => {
+        void refreshCatalog();
+        setSuccessNote(
+          [
+            ...added.map((row) => dt(locale, "ds.news").replace("{n}", String(row.rseq)).replace("{sum}", formatAmdAmount(row.totalAmd))),
+            ...left.map((rseq) => dt(locale, "ds.newsLeft").replace("{n}", String(rseq))),
+          ].join(" ")
+        );
+      }),
+    [api, locale, refreshCatalog]
+  );
+
   useEffect(() => {
     const tabs = visiblePosTabs(user?.role);
     if (tabs[0] && !tabs.includes(tab)) setTab(tabs[0]);
@@ -1449,7 +1464,14 @@ function HardwareView({ locale, settings, isOwner, onSaved }: { locale: Locale; 
         <h3>{dt(locale, "hw.scannerTitle")}</h3>
         <p className="hint">{dt(locale, "hw.scannerHint")}</p>
       </section>
-        <DeviceSalesCard locale={locale} />
+        <DeviceSalesCard
+          locale={locale}
+          auto={Boolean(form.deviceSalesAuto)}
+          onAuto={(deviceSalesAuto) => {
+            setForm({ ...form, deviceSalesAuto });
+            void window.marketpro.saveSettings({ deviceSalesAuto }).then(onSaved);
+          }}
+        />
         <UpdateSettingsCard locale={locale} />
         <DevicesCard locale={locale} form={form} onChange={(patch) => setForm({ ...form, ...patch })} />
         <LabelPrinterCard locale={locale} form={form} onChange={(patch) => setForm({ ...form, ...patch })} />

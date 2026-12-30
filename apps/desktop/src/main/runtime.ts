@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { app } from "electron";
+import { app, BrowserWindow } from "electron";
 import { matchProductByBarcode } from "@marketpro/shared";
 import { TcpHdmClient, isHdmEndpointConfigured, type HdmClient, type SaleFormat } from "../devices/hdm-client.js";
 import { discoverHdmOnLan } from "../devices/hdm-discover.js";
@@ -11,6 +11,7 @@ import { openDatabase, type MarketProDb } from "./db.js";
 import { assertFiscalLines, hdmConfigFromSettings } from "./checkout.js";
 import { SyncWorker } from "./sync-worker.js";
 import { BridgeWorker } from "./bridge-worker.js";
+import { DeviceSalesLive } from "./device-sales.js";
 import { hdmLinkState } from "../shared/hdm-status.js";
 import type { HardwareStatus, HdmDiscoverHit, HdmTestResult, LocalNetworkInfo } from "../shared/types.js";
 
@@ -138,6 +139,15 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
   // Кассы в браузере печатают чеки через этот компьютер
   const bridge = new BridgeWorker({ db, getHdm, version: appVersion(), afterSale: () => void sync.syncNow() });
   bridge.start();
+  const deviceSales = new DeviceSalesLive({
+    db,
+    getHdm,
+    onNews: (news) => {
+      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("deviceSales:news", news);
+      if (news.added.length > 0) void sync.syncNow();
+    },
+  });
+  deviceSales.start();
 
   return {
     db,

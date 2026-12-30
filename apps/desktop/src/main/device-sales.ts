@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { emarkBarcode, parseEmark, roundMoney, sumMoney, verifyGtin } from "@marketpro/shared";
 import type { DeviceReceipt, DeviceReceiptLine } from "@marketpro/hdm-protocol";
-import type { HdmClient } from "../devices/hdm-client.js";
-import type { DeviceSaleRow, DeviceSalesPage, DeviceSalesResult, ProductRecord } from "../shared/types.js";
+import { isHdmEndpointConfigured, type HdmClient } from "../devices/hdm-client.js";
+import type { DeviceSaleNews, DeviceSaleRow, DeviceSalesPage, DeviceSalesResult, ProductRecord } from "../shared/types.js";
 import type { MarketProDb } from "./db.js";
 import { FISCAL_UNKNOWN, recheckPending } from "./fiscal.js";
 
@@ -12,6 +12,11 @@ import { FISCAL_UNKNOWN, recheckPending } from "./fiscal.js";
  * которых у неё нет, и записывает их как обычные продажи: склад, смена и кабинет сходятся с аппаратом.
  */
 const PAGE = 200;
+/** За одну фоновую проверку: продажа с кассы не должна ждать долгого чтения. */
+const LIVE_PAGE = 5;
+const LIVE_MS = 5_000;
+/** Аппарат выключен или работает сам по себе: стучимся реже. */
+const LIVE_RETRY_MS = 60_000;
 const MARK = "deviceRead";
 /** Проверочный чек программы: это не продажа магазина. */
 const TEST_CODE = "TEST";
@@ -54,7 +59,7 @@ function describe(db: MarketProDb, products: ProductRecord[], receipt: DeviceRec
     return { name: product?.nameHy || line.name, qty: line.qty, unit: product?.unit || line.unit, totalAmd: line.totalAmd, known: product !== null };
   });
   const state = (): DeviceSaleRow["state"] => {
-    if (receipt.kind === "prepayment") return "prepayment";
+    if (receipt.kind === "prepayment" || receipt.kind === "unreadable") return receipt.kind;
     if (receipt.kind === "return") return db.receiptByRseq(receipt.crn, receipt.returnOf) ? "ready" : "returnUnknown";
     if (receipt.lines.length === 0) return "simple";
     return receipt.lines.every((line, i) => line.qty > 0 && (lines[i]!.known || canCreate(db, line))) ? "ready" : "noCode";
@@ -68,7 +73,7 @@ export class DeviceSales {
 
   constructor(private readonly db: MarketProDb) {}
 
-  async read(hdm: HdmClient, from?: number): Promise<DeviceSalesPage> {
+  async read(hdm: HdmClient, from?: number, live = false): Promise<DeviceSalesPage> {
     const { db } = this;
     this.page = null;
     const crn = deviceCrn(db);
@@ -76,7 +81,7 @@ export class DeviceSales {
     // чек без ответа тоже лежит в аппарате: сначала выясняем про него, иначе он запишется дважды
     if (db.listPendingFiscal().length > 0 && (await recheckPending(db, hdm)).left.length > 0) throw new Error("DEVICE_SALES_PENDING");
     const start = from !== undefined && Number.isInteger(from) && from > 0 ? from : deviceSalesStart(db);
-    const { receipts, upTo, more } = await hdm.readReceipts({ crn, from: start, limit: PAGE, skip: (rseq) => db.rseqTaken(crn, rseq) });
+    const { receipts, upTo, more } = await hdm.readReceipts({ crn, from: start, limit: live ? LIVE_PAGE : PAGE, live, skip: (rseq) => db.rseqTaken(crn, rseq) });
     const real = receipts.filter((receipt) => !isTest(receipt) && !(receipt.kind === "return" && receipts.some((r) => r.rseq === receipt.returnOf && isTest(r))));
     this.page = { receipts: real, upTo, crn };
     if (real.length === 0) this.done(upTo, crn);
@@ -203,6 +208,57 @@ export class DeviceSales {
       createdAt: receipt.createdAt || undefined,
     });
     return 0;
+  }
+}
+
+/**
+ * Живая связь: чек, пробитый на самом аппарате, появляется в кассе через несколько секунд, без кнопки.
+ * Работает, если аппарат в режиме «Интеграция» разрешает продавать и на нём; если нет, чеки придут,
+ * как только этот режим включат. Своей печати не мешает: пока касса печатает, ничего не спрашивает.
+ */
+export class DeviceSalesLive {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly sales: DeviceSales;
+
+  constructor(private readonly options: { db: MarketProDb; getHdm: () => HdmClient; onNews: (news: DeviceSaleNews) => void }) {
+    this.sales = new DeviceSales(options.db);
+  }
+
+  start(): void {
+    this.plan(LIVE_MS);
+  }
+
+  stop(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  private plan(ms: number): void {
+    this.timer = setTimeout(() => {
+      void this.check()
+        .then(() => LIVE_MS, () => LIVE_RETRY_MS)
+        .then((next) => {
+          if (this.timer) this.plan(next);
+        });
+    }, ms);
+  }
+
+  /** Чек печатается или ждёт ответа: он тоже есть в аппарате, и записать его должна сама печать. */
+  private busy(): boolean {
+    return this.options.db.listPendingFiscal(true).length > 0;
+  }
+
+  async check(): Promise<DeviceSaleNews | null> {
+    const { db } = this.options;
+    const settings = db.getSettings();
+    const shift = db.getOpenShift();
+    if (!settings.deviceSalesAuto || !isHdmEndpointConfigured(settings.hdmHost, settings.hdmPort) || !shift || !deviceCrn(db) || this.busy()) return null;
+    const page = await this.sales.read(this.options.getHdm(), undefined, true);
+    if (page.rows.length === 0 || this.busy()) return null;
+    const { left } = this.sales.add(shift.cashierId);
+    const news = { added: page.rows.filter((row) => !left.includes(row.rseq)).map(({ rseq, totalAmd }) => ({ rseq, totalAmd })), left };
+    this.options.onNews(news);
+    return news;
   }
 }
 

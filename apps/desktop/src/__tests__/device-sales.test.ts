@@ -2,12 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { HDM_OP, parseDeviceReceipt } from "@marketpro/hdm-protocol";
+import { HDM_OP, parseDeviceReceipt, storedRefusal } from "@marketpro/hdm-protocol";
 import { executeFiscalSale, printTestReceipt } from "../main/checkout";
 import { openDatabase, type MarketProDb } from "../main/db";
-import { DeviceSales, deviceSalesStart } from "../main/device-sales";
+import { DeviceSales, DeviceSalesLive, deviceSalesStart } from "../main/device-sales";
 import { TcpHdmClient } from "../devices/hdm-client";
-import type { CartLine } from "../shared/types";
+import type { CartLine, DeviceSaleNews } from "../shared/types";
 import { FakeHdm, type FakeHdmOptions } from "./fake-hdm";
 import { seedTillFixture } from "./helpers";
 
@@ -29,7 +29,7 @@ async function till(options?: FakeHdmOptions) {
   const device = await new FakeHdm(options).start();
   devices.push(device);
   db.saveSettings({ hdmHost: "127.0.0.1", hdmPort: device.port, hdmPassword: "hdm-pass", hdmCashier: 3, hdmPin: "3" });
-  const hdm = new TcpHdmClient({ host: "127.0.0.1", port: device.port, password: "hdm-pass", cashierId: 3, cashierPin: "3", terminalConfig: { useExtPOS: false }, timeoutMs: 2_000 });
+  const hdm = new TcpHdmClient({ host: "127.0.0.1", port: device.port, password: "hdm-pass", cashierId: 3, cashierPin: "3", terminalConfig: { useExtPOS: false }, timeoutMs: 2_000, keepAlive: true });
   const line: CartLine = { productId: "milk-1", sku: "MILK-1L", nameHy: "Կաթ 1լ", nameRu: "Молоко 1л", adgCode: "0401", dep: 1, unit: "հատ", qty: 1, unitPriceAmd: 520, discountPct: 0, lineTotalAmd: 520 };
   const sell = () => executeFiscalSale({ db, cashierId: "cashier-1", hdm, input: { items: [line], paymentMethod: "cash", cashAmd: 0, cardAmd: 0, tenderedAmd: 0 } });
   const stock = (id: string) => db.getProduct(id)!.stockQty;
@@ -177,10 +177,83 @@ describe("чеки, пробитые прямо на ՀԴՄ", () => {
     expect(t.sales.add("owner-1").added).toBe(1);
   });
 
+  it("номер, который аппарат не раскрывает, не останавливает чтение и назван владельцу", async () => {
+    const t = await till({ hideReturns: true });
+    await t.sell();
+    t.device.punch({ type: "return", total: 50, returnOf: 101 });
+    t.device.punch({ total: 520, items: [{ ...MILK, qty: 1, total: 520 }] });
+    expect((await t.sales.read(t.hdm)).rows.map((r) => [r.rseq, r.state])).toEqual([[102, "returnUnknown"], [103, "ready"]]);
+    expect(t.sales.add("owner-1")).toMatchObject({ added: 1, left: [102] });
+    expect([174, 157, 182, 158, 121, 102, 155].map(storedRefusal)).toEqual(["absent", "absent", "return", "unreadable", "failure", "failure", "failure"]);
+  });
+
   it("разбирает ответ из руководства: числа строками и числами, время в секундах", () => {
     const receipt = parseDeviceReceipt("1", 5, { time: 1450260000, ta: "3000,50", card: 1000, saleType: 0, totals: [{ gc: "001", gn: "Product1", qty: "1", p: 1000, mu: "տուփ", did: 1, tt: 1000.0 }] });
     expect(receipt).toMatchObject({ kind: "sale", createdAt: "2015-12-16T10:00:00.000Z", totalAmd: 3000.5, cardAmd: 1000, marks: [], returnOf: 0 });
     expect(receipt.lines[0]).toEqual({ rpid: 0, code: "001", name: "Product1", adgCode: "", dep: 1, unit: "տուփ", qty: 1, priceAmd: 1000, totalAmd: 1000 });
     expect(parseDeviceReceipt("1", 6, { ta: 5, totals: null }).lines).toEqual([]);
+  });
+});
+
+describe("чеки с аппарата сами, без кнопки", () => {
+  async function live(options?: FakeHdmOptions) {
+    const t = await till(options);
+    await t.sell();
+    t.db.saveSettings({ deviceSalesAuto: true });
+    const news: DeviceSaleNews[] = [];
+    const worker = new DeviceSalesLive({ db: t.db, getHdm: () => t.hdm, onNews: (n) => news.push(n) });
+    const count = (op: number) => t.device.requests.filter((r) => r.op === op).length;
+    return { ...t, news, worker, count };
+  }
+
+  it("пробитый на аппарате чек записывается при ближайшей проверке, вперемешку со своими продажами", async () => {
+    const t = await live();
+    expect(await t.worker.check()).toBeNull();
+    t.device.punch({ total: 1040, items: [MILK] });
+    expect(await t.worker.check()).toEqual({ added: [{ rseq: 102, totalAmd: 1040 }], left: [] });
+    await t.sell();
+    t.device.punch({ total: 250, items: [BREAD] });
+    await t.sell();
+    await t.worker.check();
+    await t.worker.check();
+    expect(t.news.flatMap((n) => n.added.map((r) => r.rseq))).toEqual([102, 104]);
+    expect(t.db.listReceipts().map((r) => r.hdmRseq).sort()).toEqual([101, 102, 103, 104, 105]);
+    expect(t.stock("milk-1")).toBe(48 - 1 - 2 - 1 - 1);
+    expect(t.db.receiptByRseq("31008940", 102)).toMatchObject({ shiftId: t.db.getOpenShift()!.id });
+  });
+
+  it("сто проверок без новых чеков проходят в одной сессии: аппарат не заваливают входами", async () => {
+    const t = await live();
+    for (let i = 0; i < 100; i++) await t.worker.check();
+    expect(t.count(HDM_OP.LOGIN)).toBe(1);
+    expect(t.count(HDM_OP.LOOKUP_RETURN)).toBe(100);
+    await t.sell();
+    expect(t.count(HDM_OP.LOGIN)).toBe(1);
+  });
+
+  it("не трогает аппарат, пока выключено, нет смены или чек ещё печатается", async () => {
+    const t = await live();
+    t.device.punch({ total: 1040, items: [MILK] });
+    const asked = () => t.count(HDM_OP.LOOKUP_RETURN);
+    t.db.saveSettings({ deviceSalesAuto: false });
+    await t.worker.check();
+    t.db.saveSettings({ deviceSalesAuto: true });
+    const job = t.db.beginFiscal({ kind: "sale", payload: { cashierId: "cashier-1", items: [], cashAmd: 0, cardAmd: 0, useExtPOS: false } }, 1040);
+    await t.worker.check();
+    t.db.endFiscal(job.id);
+    t.db.closeShift(0, null);
+    await t.worker.check();
+    expect(asked()).toBe(0);
+    t.db.openShift("owner-1", 0);
+    expect((await t.worker.check())!.added).toHaveLength(1);
+  });
+
+  it("сбой связи не теряет чек: он приходит, когда аппарат снова отвечает", async () => {
+    const t = await live();
+    t.device.punch({ total: 1040, items: [MILK] });
+    t.device.lookupCode = 121;
+    await expect(t.worker.check()).rejects.toThrow("121");
+    t.device.lookupCode = 0;
+    expect((await t.worker.check())!.added).toEqual([{ rseq: 102, totalAmd: 1040 }]);
   });
 });

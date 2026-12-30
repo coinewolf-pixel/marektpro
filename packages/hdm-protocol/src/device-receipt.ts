@@ -18,7 +18,8 @@ export interface DeviceReceiptLine {
 export interface DeviceReceipt {
   crn: string;
   rseq: number;
-  kind: "sale" | "return" | "prepayment";
+  /** unreadable: номер занят, но содержимое аппарат не отдаёт. */
+  kind: "sale" | "return" | "prepayment" | "unreadable";
   /** ISO; пусто, если аппарат не назвал время. */
   createdAt: string;
   totalAmd: number;
@@ -47,6 +48,22 @@ function isoTime(value: unknown): string {
   const stamp = num(value);
   if (stamp <= 0) return "";
   return new Date(stamp > 1e11 ? stamp : stamp * 1000).toISOString();
+}
+
+/**
+ * Отказ Op 10 словами: номера нет, номер есть, но такой чек не показывают, или с самой связью что-то не так.
+ * 182: это чек возврата; 158, 172, 177, 179: чек есть, вернуть его нельзя, поэтому и не отдан.
+ */
+export function storedRefusal(code: number): "absent" | "return" | "unreadable" | "failure" {
+  if (code === 182) return "return";
+  if ([158, 172, 177, 179].includes(code)) return "unreadable";
+  // 10x–12x: шифр, вход, оператор; 155, 156, 185: аппарату нужна синхронизация
+  return code <= 121 || [155, 156, 185].includes(code) ? "failure" : "absent";
+}
+
+/** Чек, про который известен только номер. */
+export function closedReceipt(crn: string, rseq: number, kind: "return" | "unreadable"): DeviceReceipt {
+  return { crn, rseq, kind, createdAt: "", totalAmd: 0, cardAmd: 0, lines: [], marks: [], returnOf: 0 };
 }
 
 export function parseDeviceReceipt(crn: string, rseq: number, raw: Record<string, unknown>): DeviceReceipt {
