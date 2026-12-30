@@ -31,3 +31,10 @@ await build({
   entryPoints: [path.join(root, "src/preload/index.ts")],
   outfile: path.join(root, "dist/preload/index.js"),
 });
+
+// программа бухгалтера: без кассы, базы и устройств
+await build({
+  ...shared,
+  entryPoints: [path.join(root, "src/accountant/index.ts")],
+  outfile: path.join(root, "dist/accountant/index.js"),
+});

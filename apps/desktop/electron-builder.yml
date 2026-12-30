@@ -5,6 +5,7 @@ directories:
   output: release
 files:
   - dist/**/*
+  - "!dist/accountant"
   - db/schema.sql
   - package.json
   - node_modules/better-sqlite3/**/*
@@ -20,6 +21,7 @@ extraResources:
   - from: ../../data/classifiers
     to: classifiers
 win:
+  icon: icons/pos.png
   target:
     - target: nsis
       arch:

@@ -1,0 +1,30 @@
+# Программа бухгалтера: своё имя, свой значок и свои обновления рядом с кассой.
+appId: am.marketpro.accountant
+productName: MarketPro Accountant
+electronVersion: 33.2.1
+extraMetadata:
+  name: marketpro-accountant
+  main: dist/accountant/index.js
+directories:
+  output: release-accountant
+files:
+  - dist/accountant/**/*
+  - package.json
+  - "!node_modules/**"
+npmRebuild: false
+win:
+  icon: icons/accountant.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+publish:
+  - provider: generic
+    url: https://marketpro.am/api/desktop/updates
+    channel: accountant
+nsis:
+  artifactName: MarketPro-Accountant-Setup.exe
+  oneClick: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: MarketPro Accountant

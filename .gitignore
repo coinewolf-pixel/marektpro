@@ -21,3 +21,4 @@ e2e-shots/
 
 # открытая база штрихкодов, которую сайт скачивает сам
 .storage/
+release-accountant/

@@ -39,6 +39,11 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
+      - name: Package accountant app
+        run: npm run dist:accountant --workspace=@marketpro/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
       - name: Check release files
         shell: bash
         run: |
@@ -47,6 +52,11 @@ jobs:
             test -f "apps/desktop/release/$f" || { echo "Missing $f"; exit 1; }
           done
           cat apps/desktop/release/latest.yml
+          ls -la apps/desktop/release-accountant
+          for f in MarketPro-Accountant-Setup.exe MarketPro-Accountant-Setup.exe.blockmap accountant.yml; do
+            test -f "apps/desktop/release-accountant/$f" || { echo "Missing $f"; exit 1; }
+          done
+          cat apps/desktop/release-accountant/accountant.yml
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
@@ -65,7 +75,7 @@ jobs:
           else
             TAG="v0.1.0"
           fi
-          ASSETS="apps/desktop/release/MarketPro-POS-Setup.exe apps/desktop/release/MarketPro-POS-Setup.exe.blockmap apps/desktop/release/latest.yml"
+          ASSETS="apps/desktop/release/MarketPro-POS-Setup.exe apps/desktop/release/MarketPro-POS-Setup.exe.blockmap apps/desktop/release/latest.yml apps/desktop/release-accountant/MarketPro-Accountant-Setup.exe apps/desktop/release-accountant/MarketPro-Accountant-Setup.exe.blockmap apps/desktop/release-accountant/accountant.yml"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $ASSETS --clobber
             gh release edit "$TAG" --latest

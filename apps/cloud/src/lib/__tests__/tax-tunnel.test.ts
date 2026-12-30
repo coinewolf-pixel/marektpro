@@ -7,8 +7,12 @@ import path from "node:path";
 import tls from "node:tls";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { runTaxTunnel } from "../../../../desktop/src/main/tax-tunnel";
+import { AccountantTunnel } from "../../../../desktop/src/accountant/tunnel";
+import { POST as agentRoute } from "../../app/api/accountant/tunnel/route";
 import { POST as next } from "../../app/api/bridge/next/route";
 import { POST as tunnelRoute } from "../../app/api/bridge/tunnel/route";
+import { saveAccountant } from "../accountant-store";
+import { accountantToken, closeAccess, openAccess } from "../accountants";
 import { bindTerminal, registerStore } from "../domain";
 import { resetFileStoreForTestsAsync } from "../file-store";
 import { readDb } from "../persistence";
@@ -156,6 +160,42 @@ describe("login to the tax service through the shop's till", () => {
     expect((await taxState(s.storeId)).till).toBe(false);
     await expect(taxLogin(s.storeId, { tin: "77000001", login: "aram", password: PASSWORD })).rejects.toMatchObject({ kind: "till" });
     old.abort();
+  });
+
+  it("goes through the accountant's program when the shop's till is off, and only for the accountant's shops", async () => {
+    const [mine, foreign_] = [await shop(), await shop()];
+    const accountant = await saveAccountant({ email: `tun${seq}@acc.am`, name: "Աննա", passwordHash: "x" });
+    await openAccess(mine.storeId, accountant.email);
+    const tax = await office(good);
+    const cookie = `mp_accountant=${accountantToken(accountant)}`;
+    const send = async (path: string, init: RequestInit) => {
+      expect(path).toBe("/api/accountant/tunnel");
+      return agentRoute(new Request(`http://x${path}`, { ...init, headers: { ...(init.headers as object), cookie } }));
+    };
+    let relayed: Promise<void> | null = null;
+    const agent = new AccountantTunnel(send, (id, post) => (relayed = runTaxTunnel(id, async (body) => {
+      const answer = await post(body);
+      wire.push(String(body.data ?? ""), String(answer.data ?? ""));
+      return answer;
+    }, () => net.connect(tax.port, "127.0.0.1"))));
+    expect((await taxState(mine.storeId)).till).toBe(false);
+    const waiting = agent.step();
+    await vi.waitFor(async () => expect((await taxState(mine.storeId)).till).toBe(true));
+    expect((await taxState(foreign_.storeId)).till).toBe(false);
+    await expect(taxLogin(foreign_.storeId, { tin: "77000001", login: "aram", password: PASSWORD })).rejects.toMatchObject({ kind: "till" });
+    // второй вход пришёл, пока программа занята первым: он не теряется
+    const logins = [taxLogin(mine.storeId, { tin: "77000001", login: "aram", password: PASSWORD }), taxLogin(mine.storeId, { tin: "77000002", login: "aram", password: PASSWORD })];
+    expect(await waiting).toBe(0);
+    expect(await agent.step()).toBe(0);
+    expect((await Promise.all(logins)).every((token) => token.length > 20)).toBe(true);
+    await relayed;
+    expect(tax.seen.map((body) => /Tin="(\d+)"/.exec(body)![1]).sort()).toEqual(["77000001", "77000002"]);
+    expect(Buffer.concat(wire.map((part) => Buffer.from(part, "base64"))).includes(Buffer.from("Зимний"))).toBe(false);
+    // магазин закрыл доступ: через эту программу больше не войти
+    await closeAccess(mine.storeId, accountant.email);
+    expect((await taxState(mine.storeId)).till).toBe(false);
+    // без входа программа просто ждёт
+    expect(await new AccountantTunnel(async (path, init) => agentRoute(new Request(`http://x${path}`, init))).step()).toBeGreaterThan(5_000);
   });
 
   it("gives the bytes only to the till that was asked", async () => {
