@@ -27,6 +27,7 @@ export function deviceErrorText(locale: Locale, raw: string): string {
     return (locale === "hy" ? body.hy : body.ru) || dt(locale, known ?? (/credentials|password|invalid_email/.test(body.code) ? "error.credentials" : "error.login"));
   }
   if (/fetch failed|ENOTFOUND|EAI_AGAIN|aborted due to timeout/i.test(text)) return dt(locale, "error.offlineLogin");
+  if (text.startsWith("CABINET_OFFLINE")) return dt(locale, "cabinet.offline");
   if (text.startsWith("already_received")) return dt(locale, "receive.already");
   if (text.startsWith("label_printer_missing")) return dt(locale, "label.missing");
   if (text.startsWith("label_print")) return `${dt(locale, "label.failed")} ${text.replace(/^label_print_\w+:?\s*/, "")}`.trim();

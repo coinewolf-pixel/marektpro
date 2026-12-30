@@ -30,6 +30,7 @@ const bridge: MarketProBridge = {
   getHelp: () => ipcRenderer.invoke("help:get"),
   openRemoteTool: (id) => ipcRenderer.invoke("help:tool", id),
   openHelpLink: (link) => ipcRenderer.invoke("help:link", link),
+  openCabinet: (page) => ipcRenderer.invoke("app:openCabinet", page),
   openCloudPage: (page, cloudUrl) => ipcRenderer.invoke("app:openCloudPage", page, cloudUrl),
   listProducts: () => ipcRenderer.invoke("products:list"),
   searchProducts: (query) => ipcRenderer.invoke("products:search", query),

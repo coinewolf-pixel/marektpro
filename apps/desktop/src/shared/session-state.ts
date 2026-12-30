@@ -37,6 +37,11 @@ export function canViewCost(role: Role | null | undefined): boolean {
   return Boolean(role && hasPermission(role, "cost_view"));
 }
 
+/** Кабинет сайта в программе: всем, кроме кассира. */
+export function canOpenCabinet(role: Role | null | undefined): boolean {
+  return Boolean(role && (["stock", "shift_admin", "reports", "payables"] as const).some((permission) => hasPermission(role, permission)));
+}
+
 export type PosTab = "pos" | "receipts" | "shift" | "products" | "problems" | "hardware";
 
 const TAB_PERMISSION: ReadonlyArray<[PosTab, Permission]> = [

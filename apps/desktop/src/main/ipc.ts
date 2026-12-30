@@ -1,5 +1,5 @@
 import type { AppUpdater } from "./updater.js";
-import { app, ipcMain, shell } from "electron";
+import { BrowserWindow, app, ipcMain, shell } from "electron";
 import { assertPermission, formatAmdAmount, hasPermission, parseEmark, plainBarcode, t, type Permission, type Role } from "@marketpro/shared";
 import type { ProblemArea } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
@@ -11,12 +11,13 @@ import { customReportPeriod, shiftReportPeriod } from "./report-period.js";
 import { TEST_RECEIPT_AMD, executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnTestReceipt } from "./checkout.js";
 import { DeviceSales, deviceSalesStart } from "./device-sales.js";
 import { recheckPending, resolvePending } from "./fiscal.js";
+import { closeCabinet, openCabinet } from "./cabinet.js";
 import { CloudAuthClient, DEFAULT_CLOUD_URL } from "./cloud-auth.js";
 import { lookupBarcodeOnline } from "./barcode-lookup.js";
 import { HELP_LINKS, remoteTools, startTool, supportContacts } from "./remote-help.js";
-import { cloudPageUrl } from "../shared/cloud-url.js";
+import { cloudPageUrl, type CabinetPage } from "../shared/cloud-url.js";
 import { cartTotalAmd } from "../shared/money.js";
-import { isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
+import { canOpenCabinet, isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
 import type { BarcodeAnswer, CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, PrintImage, RegisterInput, RemoteTool, ReturnInput, ScanMatch, SlipTag, StockReceiveInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
@@ -156,6 +157,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
   ipcMain.handle("session:login", async (_e, userId: string, pin: string) => {
     const user = db.authenticate(userId, pin);
     if (!user) throw new Error("Invalid PIN");
+    if (user.id !== currentUser?.id) closeCabinet();
     currentUser = user;
     pendingLoginUserId = user.id;
     rememberPinless(null);
@@ -165,6 +167,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
   ipcMain.handle("session:unlockPin", async (_e, pin: string, userId?: string) => {
     const user = userId ? db.authenticate(userId, pin) : db.authenticatePin(pin);
     if (!user) throw new Error("Invalid PIN");
+    if (user.id !== currentUser?.id) closeCabinet();
     currentUser = user;
     pendingLoginUserId = user.id;
     rememberPinless(null);
@@ -180,6 +183,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
   });
 
   ipcMain.handle("session:logout", async () => {
+    closeCabinet();
     currentUser = null;
     rememberPinless(null);
     return sessionPayload(runtime);
@@ -214,7 +218,15 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     await shell.openExternal(cloudPageUrl(page, cloudUrl));
   });
 
+  ipcMain.handle("app:openCabinet", async (event, page: CabinetPage = "home") => {
+    const user = page === "tax" ? requirePerm("tax_account") : requireUser();
+    if (!canOpenCabinet(user.role)) throw new Error("Forbidden");
+    const { cloudUrl, sessionToken, locale } = db.getSettings();
+    await openCabinet({ parent: BrowserWindow.fromWebContents(event.sender), cloudUrl, page, userId: user.id, token: sessionToken, locale });
+  });
+
   ipcMain.handle("session:unbind", async () => {
+    closeCabinet();
     currentUser = null;
     pendingLoginUserId = null;
     rememberPinless(null);
