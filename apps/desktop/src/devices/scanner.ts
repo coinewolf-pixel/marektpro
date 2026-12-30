@@ -42,9 +42,11 @@ export const DEFAULT_SCANNER_CONFIG: BarcodeScannerConfig = {
 /** Беспроводной сканер печатает с паузами. Код маркировки по ошибке не наберёшь, поэтому его ждём дольше штрихкода. */
 const MARK_PAUSE_MS = 300;
 
-/** Код собран не с начала, если в поле поиска цифр больше: тогда его целиком прочитает само поле. */
+const DIGITS = /^\d+$/;
+
+/** Код собран не с начала, если в поле поиска его больше: тогда его целиком прочитает само поле. */
 function isTail(buffer: string, typed: string): boolean {
-  return typed.length > buffer.length && /^\d+$/.test(typed) && typed.endsWith(buffer) && (verifyGtin(typed) || !verifyGtin(buffer));
+  return typed.length > buffer.length && typed.endsWith(buffer) && (DIGITS.test(typed) || !DIGITS.test(buffer)) && (verifyGtin(typed) || !verifyGtin(buffer));
 }
 
 export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {

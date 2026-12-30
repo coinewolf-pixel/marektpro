@@ -375,6 +375,8 @@ export function App() {
     [addProduct, api, cart, locale, payFailed, products, user]
   );
 
+  const latestScan = useRef(handleScan);
+  latestScan.current = handleScan;
   useEffect(() => {
     scanner.setFocusTarget(() => scanRef.current);
     scanner.setGuard(() => ({
@@ -387,16 +389,13 @@ export function App() {
       scanner.stop();
       return;
     }
-    scanner.start((code) => {
-      void handleScan(code);
-    });
+    // обработчик берём свежий, а прослушивание не перезапускаем: товары и корзина меняются и посреди скана, и код терял бы начало
+    scanner.start((code) => void latestScan.current(code));
     scanner.ensureFocus();
     return () => scanner.stop();
-  }, [busyScreen, gate, handleScan, scanner, tab]);
+  }, [busyScreen, gate, scanner, tab]);
 
   // скан, пока курсор в поле суммы или скидки: товар добавляется, а набранное число остаётся прежним
-  const latestScan = useRef(handleScan);
-  latestScan.current = handleScan;
   useEffect(() => {
     if (gate !== "pos" || tab !== "pos" || busyScreen) return;
     return listenForScans(
