@@ -38,5 +38,5 @@ jobs:
             docker builder prune -af >/dev/null; docker image prune -af >/dev/null; sync; b=$(df --output=used -BM / | tail -1 | tr -dc 0-9)
             t=$(date +%s); docker build -q -f $f -t site-$v . ; sync
             echo "ИТОГ $v: кэш $(docker builder du | tail -1), диск +$(( $(df --output=used -BM / | tail -1 | tr -dc 0-9) - b )) МБ, $(( $(date +%s) - t )) с"
-            docker builder du | sort -k4 -h | tail -12
+            docker builder du --verbose | awk -F':[ \t]+' '/^Size/{z=$2} /^Description/{print "СЛОЙ '$v'", z, substr($2,1,130)}' | grep -E 'GB|[0-9]{3}(\.[0-9]+)?MB' | sort -k3 -h
           done
