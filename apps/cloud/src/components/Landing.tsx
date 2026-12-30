@@ -247,6 +247,10 @@ export function Landing({ plans, offer, season, goods }: { plans: PublicPlan[]; 
                 <summary>{t("faq.q6")}</summary>
                 <p>{t("faq.a6")}</p>
               </details>
+              <details className="faq">
+                <summary>{t("faq.q7")}</summary>
+                <p>{t("faq.a7")}</p>
+              </details>
             </div>
           </section>
         </div>

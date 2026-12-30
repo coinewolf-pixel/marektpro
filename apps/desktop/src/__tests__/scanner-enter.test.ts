@@ -35,4 +35,78 @@ describe("Enter sent by the scanner", () => {
     // Enter кассира без скана проходит дальше и оплачивает
     expect(press("Enter").stopPropagation).not.toHaveBeenCalled();
   });
+
+  describe("на медленном телефоне", () => {
+    const MARK = "0104850001000013215AbC12\u001d93dGVz";
+    let now = 1_000_000;
+
+    /** Сканер нажимает клавиши раз в `every` мс, а телефон разбирает каждую через `work` мс. */
+    function scan(text: string, every: number, work: number, field = { id: "barcode-input", tagName: "INPUT", value: "" }): string[] {
+      const codes: string[] = [];
+      const scanner = new HidKeyboardWedgeScanner();
+      scanner.setGuard(() => ({ gate: "pos", tab: "pos", activeElement: null }));
+      scanner.start((code) => codes.push(code));
+      let pressedAt = 5_000;
+      for (const char of [...text, "Enter"]) {
+        now += work;
+        pressedAt += every;
+        const gs = char === "\u001d";
+        const upper = /[A-Z]/.test(char) && char !== "Enter";
+        const event = {
+          key: gs ? "]" : char,
+          code: gs ? "BracketRight" : /\d/.test(char) ? `Digit${char}` : char === "Enter" ? "Enter" : `Key${char.toUpperCase()}`,
+          ctrlKey: gs,
+          shiftKey: upper,
+          timeStamp: pressedAt,
+          target: field,
+          preventDefault: vi.fn(),
+          stopPropagation: vi.fn(),
+        };
+        listeners.get("keydown")?.(event);
+        if (char === "Enter" && !event.stopPropagation.mock.calls.length) codes.push(`поле: ${field.value}`);
+        if (char.length === 1 && !gs) field.value += char;
+      }
+      return codes;
+    }
+
+    beforeEach(() => vi.spyOn(Date, "now").mockImplementation(() => now));
+    afterEach(() => vi.restoreAllMocks());
+
+    it("код читается целиком, даже если каждое нажатие разбирается дольше паузы", () => {
+      expect(scan("4850001000013", 5, 180)).toEqual(["4850001000013"]);
+      expect(scan(MARK, 5, 180)).toEqual([MARK]);
+    });
+
+    it("беспроводной сканер с большими паузами не отдаёт обрывок кода", () => {
+      // паузы больше порога сканера: код целиком читается из поля поиска
+      expect(scan("4850001000013", 70, 0)).toEqual(["поле: 4850001000013"]);
+      // разделителя GS в поле нет, поэтому код маркировки обязан собраться из нажатий
+      expect(scan(MARK, 120, 0)).toEqual([MARK]);
+    });
+
+    it("одна длинная пауза посреди штрихкода не превращает его в другой код", () => {
+      const field = { id: "barcode-input", tagName: "INPUT", value: "" };
+      const codes: string[] = [];
+      const scanner = new HidKeyboardWedgeScanner();
+      scanner.setGuard(() => ({ gate: "pos", tab: "pos", activeElement: null }));
+      scanner.start((code) => codes.push(code));
+      let at = 5_000;
+      const key = (char: string, pause: number) => {
+        at += pause;
+        const event = { key: char, code: char === "Enter" ? "Enter" : `Digit${char}`, timeStamp: at, target: field, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+        listeners.get("keydown")?.(event);
+        if (char !== "Enter") field.value += char;
+        return event;
+      };
+      [..."4850001000013"].forEach((char, i) => key(char, i === 5 ? 90 : 5));
+      expect(key("Enter", 5).stopPropagation).not.toHaveBeenCalled();
+      expect(codes).toEqual([]);
+      // кассир набрал цифры сам и сразу отсканировал: в чек идёт штрихкод, а не всё подряд
+      field.value = "123";
+      at += 2_000;
+      [..."4850001000013"].forEach((char) => key(char, 5));
+      expect(key("Enter", 5).stopPropagation).toHaveBeenCalled();
+      expect(codes).toEqual(["4850001000013"]);
+    });
+  });
 });

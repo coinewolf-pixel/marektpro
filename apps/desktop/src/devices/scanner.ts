@@ -1,6 +1,7 @@
-import { EmarkKeys, attachScanner, isScannerControl, parseWeightBarcode, physicalDigit, type ScanKey, type ScanTarget } from "@marketpro/shared";
+import { EmarkKeys, attachScanner, isScannerControl, parseWeightBarcode, physicalDigit, pressedAt, verifyGtin, type ScanKey, type ScanTarget } from "@marketpro/shared";
 import {
   BARCODE_INPUT_ID,
+  isBarcodeInput,
   readDomFocus,
   shouldStealFocusToBarcode,
   shouldYieldKeyboard,
@@ -37,6 +38,14 @@ export const DEFAULT_SCANNER_CONFIG: BarcodeScannerConfig = {
   minLength: 4,
   terminatorKey: "Enter",
 };
+
+/** Беспроводной сканер печатает с паузами. Код маркировки по ошибке не наберёшь, поэтому его ждём дольше штрихкода. */
+const MARK_PAUSE_MS = 300;
+
+/** Код собран не с начала, если в поле поиска цифр больше: тогда его целиком прочитает само поле. */
+function isTail(buffer: string, typed: string): boolean {
+  return typed.length > buffer.length && /^\d+$/.test(typed) && typed.endsWith(buffer) && (verifyGtin(typed) || !verifyGtin(buffer));
+}
 
 export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
   private buffer = "";
@@ -94,16 +103,18 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
     }
   }
 
-  /** true: это был конец скана, код отдан обработчику. `code` и `shift` нужны при армянской раскладке: сканер жмёт те же клавиши, а Windows выдаёт буквы. */
-  handleKey(key: string, nowMs: number, code?: string, shift = false): boolean {
+  /** true: это был конец скана, код отдан обработчику. `code` и `shift` нужны при армянской раскладке: сканер жмёт те же клавиши, а Windows выдаёт буквы. `typed` это текст в поле поиска. */
+  handleKey(key: string, nowMs: number, code?: string, shift = false, typed = ""): boolean {
     if (!this.handler) return false;
-    if (nowMs - this.lastKeyAt > this.config.maxInterKeyMs) this.clear();
+    const pause = nowMs - this.lastKeyAt;
+    if (pause > MARK_PAUSE_MS) this.clear();
+    else if (pause > this.config.maxInterKeyMs) this.buffer = "";
     this.lastKeyAt = nowMs;
 
     if (key === this.config.terminatorKey) {
       const scanned = this.mark.take() ?? this.buffer.trim();
       this.clear();
-      if (scanned.length < this.config.minLength) return false;
+      if (scanned.length < this.config.minLength || isTail(scanned, typed)) return false;
       this.handler(scanned);
       return true;
     }
@@ -117,7 +128,7 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
 
   /** Разделитель GS внутри кода маркировки: Ctrl+], F8 или Alt и цифры. true: нажатие сделал сканер. */
   handleControl(event: ScanKey, nowMs: number): boolean {
-    if (!this.handler || nowMs - this.lastKeyAt > this.config.maxInterKeyMs) return false;
+    if (!this.handler || nowMs - this.lastKeyAt > MARK_PAUSE_MS) return false;
     this.lastKeyAt = nowMs;
     return this.mark.feed(event);
   }
@@ -135,12 +146,13 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
     if (event.metaKey || ((event.ctrlKey || event.altKey) && !isScannerControl(event))) return;
     if (shouldYieldKeyboard(this.currentGuard(event.target))) return this.clear();
     if (event.ctrlKey || event.altKey || event.key === "F8") {
-      if (this.handleControl(event, Date.now())) event.preventDefault();
+      if (this.handleControl(event, pressedAt(event))) event.preventDefault();
       return;
     }
     // курсор ушёл из поля: возвращаем его до того, как символ напечатается, чтобы и медленный сканер попал в поле
     if (event.key.length === 1) this.ensureFocus();
-    if (this.handleKey(event.key, Date.now(), event.code, event.shiftKey)) {
+    const field = isBarcodeInput(event.target as HTMLElement | null) ? (event.target as HTMLInputElement).value : "";
+    if (this.handleKey(event.key, pressedAt(event), event.code, event.shiftKey, field.trim())) {
       // Enter от сканера не должен дойти до кассы: там Enter отправляет чек на ՀԴՄ
       event.preventDefault();
       event.stopPropagation();

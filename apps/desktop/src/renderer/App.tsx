@@ -3,7 +3,7 @@ import { UpdateBanner, UpdateSettingsCard } from "./UpdateBanner";
 import { HdmTestCard } from "./HdmTestCard";
 import { PendingReceipt } from "./PendingReceipt";
 import { ProblemsView } from "./ProblemsView";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   AMD_BANKNOTES,
   LABEL_SIZES,
@@ -23,6 +23,7 @@ import {
   parseTenderInput,
   placeMark,
   plainBarcode,
+  pressedAt,
   roundMoney,
   type Locale,
   type Role,
@@ -497,7 +498,7 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (gate !== "pos") return;
-      if (e.key.length === 1) lastCharAt.current = Date.now();
+      if (e.key.length === 1) lastCharAt.current = pressedAt(e);
       const yielded = shouldYieldKeyboard({
         gate,
         tab,
@@ -519,7 +520,7 @@ export function App() {
         const target = e.target as HTMLElement;
         if (yielded) return;
         // Enter сразу за символами нажал сканер, а не кассир: чек не отправляем
-        if (Date.now() - lastCharAt.current < SCANNER_ENTER_MS) return;
+        if (pressedAt(e) - lastCharAt.current < SCANNER_ENTER_MS) return;
         if (target?.id === "barcode-input" && query.trim()) return;
         e.preventDefault();
         void checkout();
@@ -529,13 +530,18 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const needle = query.trim().toLowerCase();
-  const quickGoods = filterQuickTileProducts(products);
-  const goods = needle
-    ? products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)).slice(0, GOODS_SHOWN)
-    : quickGoods.length > 0
+  // пока сканер печатает, список ждёт: поиск по тысячам названий на каждый знак тормозил бы слабый телефон
+  const needle = useDeferredValue(query).trim().toLowerCase();
+  const quickGoods = useMemo(() => filterQuickTileProducts(products), [products]);
+  const goods = useMemo(
+    () =>
+      needle
+        ? products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)).slice(0, GOODS_SHOWN)
+        : quickGoods.length > 0
       ? quickGoods
-      : products.slice(0, GOODS_SHOWN);
+      : products.slice(0, GOODS_SHOWN),
+    [needle, products, quickGoods]
+  );
   const heldSlots = new Set(queues.filter((q) => q.items.length > 0).map((q) => q.slot));
   const freeSlot = QUEUE_SLOTS.find((n) => n !== slot && !heldSlots.has(n));
 
@@ -1427,6 +1433,10 @@ function HardwareView({ locale, settings, isOwner, onSaved }: { locale: Locale; 
         </div>
         <p className="hint">{dt(locale, "hw.pcIpHint")}</p>
         {onPhone() && <p className="low-note">{dt(locale, "hw.phoneHdm")}</p>}
+      </section>
+      <section className="block">
+        <h3>{dt(locale, "hw.scannerTitle")}</h3>
+        <p className="hint">{dt(locale, "hw.scannerHint")}</p>
       </section>
         <UpdateSettingsCard locale={locale} />
         <DevicesCard locale={locale} form={form} onChange={(patch) => setForm({ ...form, ...patch })} />
