@@ -1,4 +1,4 @@
-import { addStaff, assertStaffManaged, listStaff, removeStaff, setStaffPin, setStaffRole } from "@/lib/domain";
+import { addStaff, assertStaffManaged, listStaff, ownerOnlyRole, removeStaff, setStaffPin, setStaffRole } from "@/lib/domain";
 import { passwordLink } from "@/lib/password-reset";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { jsonError, requireStaffManager } from "@/lib/rbac-http";
@@ -24,7 +24,7 @@ export async function POST(request: Request) {
       branchId?: string;
       terminalId?: string;
     }>(request);
-    if (body.role === "manager" && session.role !== "owner") return jsonError("forbidden", 403);
+    if (ownerOnlyRole(body.role) && session.role !== "owner") return jsonError("forbidden", 403);
     const user = await addStaff(session.organizationId, session.storeId, body);
     return ok({ user });
   } catch (error) {

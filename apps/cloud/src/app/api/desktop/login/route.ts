@@ -27,6 +27,12 @@ export async function POST(request: Request) {
       });
     }
     assertStoreActive(store);
+    if (user.role === "accountant") {
+      return new Response(
+        JSON.stringify({ error: "forbidden", messageHy: "Հաշվապահի հաշիվը բացվում է marketpro.am կայքում, դրամարկղում այն չի աշխատում։", messageRu: "Вход бухгалтера открывается на сайте marketpro.am, на кассе он не работает." }),
+        { status: 403, headers: { "content-type": "application/json" } }
+      );
+    }
     const token = signSession({
       userId: user.id,
       organizationId: user.organizationId,

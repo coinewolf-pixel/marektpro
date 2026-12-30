@@ -486,6 +486,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
         unitPriceAmd: item.unitPriceAmd,
         discountAmd: num(item.discountAmd),
         lineTotalAmd: num(item.lineTotalAmd),
+        costPriceAmd: numOrNull(item.costPriceAmd),
       })),
   }));
   db.cashOps = cashOps.map((row) => ({
@@ -521,6 +522,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     costPriceAmd: numOrNull(row.costPriceAmd),
     note: row.note,
     counterpartBranchId: row.counterpartBranchId,
+    beforeQty: numOrNull(row.beforeQty),
     createdAt: isoReq(row.createdAt),
   }));
   db.deliveries = deliveries.map((row) => ({
@@ -1001,6 +1003,7 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
           unitPriceAmd: item.unitPriceAmd,
           discountAmd: item.discountAmd,
           lineTotalAmd: item.lineTotalAmd,
+          costPriceAmd: item.costPriceAmd ?? null,
         },
         update: {
           qty: item.qty,

@@ -22,6 +22,7 @@ const ROLES: Record<Role, { label: CloudI18nKey; sees: CloudI18nKey }> = {
   manager: { label: "staff.manager", sees: "staff.seesManager" },
   cashier: { label: "staff.cashier", sees: "staff.seesCashier" },
   warehouse: { label: "staff.warehouse", sees: "staff.seesWarehouse" },
+  accountant: { label: "staff.accountant", sees: "staff.seesAccountant" },
 };
 
 const ERRORS: Record<string, CloudI18nKey> = {
@@ -110,9 +111,10 @@ export default function StaffPage() {
     value: form[key],
     onChange: (e: any) => set({ [key]: (e.target as HTMLInputElement).value }),
   });
-  const givable: Role[] = me?.role === "owner" ? ["cashier", "warehouse", "manager"] : ["cashier", "warehouse"];
-  const canChange = (s: Staff) => s.role !== "owner" && s.id !== me?.id && (me?.role === "owner" || s.role !== "manager");
-  const canPin = (s: Staff) => me?.role === "owner" || s.id === me?.id || canChange(s);
+  const givable: Role[] = me?.role === "owner" ? ["cashier", "warehouse", "accountant", "manager"] : ["cashier", "warehouse"];
+  const canChange = (s: Staff) => s.role !== "owner" && s.id !== me?.id && (me?.role === "owner" || (s.role !== "manager" && s.role !== "accountant"));
+  // PIN нужен только кассе, бухгалтер на ней не работает
+  const canPin = (s: Staff) => s.role !== "accountant" && (me?.role === "owner" || s.id === me?.id || canChange(s));
 
   return (
     <div className="page">
@@ -244,10 +246,12 @@ export default function StaffPage() {
               {t("auth.password")}
               <input type="password" autoComplete="new-password" minLength={6} required {...text("password")} />
             </label>
-            <label className="field">
-              {t("staff.pin")}
-              <input inputMode="numeric" autoComplete="off" value={form.pin} placeholder={t("staff.pinHint")} onChange={(e: any) => set({ pin: digits((e.target as HTMLInputElement).value) })} />
-            </label>
+            {form.role === "accountant" ? null : (
+              <label className="field">
+                {t("staff.pin")}
+                <input inputMode="numeric" autoComplete="off" value={form.pin} placeholder={t("staff.pinHint")} onChange={(e: any) => set({ pin: digits((e.target as HTMLInputElement).value) })} />
+              </label>
+            )}
             {branches.length > 1 ? (
               <label className="field">
                 {t("branch.label")}

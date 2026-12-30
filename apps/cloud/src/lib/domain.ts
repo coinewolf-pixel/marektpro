@@ -5,7 +5,7 @@ import {
   calculateRefundSplit,
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
-import { CLOUD_FEATURE_STOCK, cleanDelivery, defaultStoreIndustries, deliveryTotal, fiscalDiscount, lineMoney, plainBarcode, matchProductByBarcode, normalizeIndustries, roundMoney, roundQty, sumMoney, suggestQuickTile, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, cleanDelivery, defaultStoreIndustries, deliveryTotal, fiscalDiscount, lineMoney, plainBarcode, matchProductByBarcode, normalizeIndustries, roundMoney, roundQty, sumMoney, isRole, suggestQuickTile, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
 import { addDays, evaluateSubscription, shownInvoice } from "./billing";
 import { DomainError } from "./domain-error";
 import { assertStoreActive } from "./store-status";
@@ -482,6 +482,7 @@ function applyStockLines(
     const qty = roundQty(Number(line.qty));
     if (!product || !Number.isFinite(qty)) return;
     const row = stockRow(db, branchId, product.id);
+    const beforeQty = batch.type === "inventory" ? roundQty(row.stockQty) : null;
     row.stockQty = roundQty(batch.type === "inventory" ? qty : row.stockQty + (batch.type === "writeoff" ? -qty : qty));
     const newCost = line.costPriceAmd == null ? null : roundMoney(Number(line.costPriceAmd));
     // цену в накладной не меняли: приход считается по той, что в карточке
@@ -499,6 +500,7 @@ function applyStockLines(
       costPriceAmd,
       note: batch.note ?? null,
       counterpartBranchId: null,
+      beforeQty,
       createdAt,
     });
     touched.push(product);
@@ -1021,6 +1023,7 @@ export async function completeSale(
         unitPriceAmd: item.price,
         discountAmd: item.discountAmd,
         lineTotalAmd: item.lineTotalAmd,
+        costPriceAmd: product?.costPriceAmd ?? null,
       };
     });
     const receipt: Receipt = {
@@ -1152,7 +1155,7 @@ export async function addStaff(
   }
 ) {
   if (input.role === "owner") throw new DomainError("cannot_add_owner");
-  if (input.role !== "cashier" && input.role !== "warehouse" && input.role !== "manager") {
+  if (!isRole(input.role)) {
     throw new DomainError("invalid_role");
   }
   const phone = input.phone?.trim() || null;
@@ -1161,7 +1164,8 @@ export async function addStaff(
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new DomainError("invalid_email");
     if (phone && db.users.some((u) => u.phone === phone)) throw new DomainError("phone_taken", 409);
     if (db.users.some((u) => u.email === email)) throw new DomainError("email_taken", 409);
-    const branch = input.branchId ? getBranch(db, storeId, input.branchId) : defaultBranch(db, storeId);
+    // бухгалтер без выбранного филиала видит весь магазин, остальные работают в основном
+    const branch = input.branchId ? getBranch(db, storeId, input.branchId) : input.role === "accountant" ? undefined : defaultBranch(db, storeId);
     const terminal = input.terminalId
       ? db.terminals.find((t) => t.storeId === storeId && (t.id === input.terminalId || t.publicId === input.terminalId))
       : input.role === "cashier"
@@ -1192,11 +1196,16 @@ export async function addStaff(
 
 type StaffActor = { userId: string; role: Role; organizationId: string };
 
-/** Владельца и менеджеров меняет только владелец: иначе менеджер поставил бы владельцу свой PIN и вошёл за него. */
+/** Эти роли даёт только владелец: менеджер не назначает равных себе и не открывает закупочные цены. */
+export function ownerOnlyRole(role: Role): boolean {
+  return role === "manager" || role === "accountant";
+}
+
+/** Владельца, менеджеров и бухгалтера меняет только владелец: иначе менеджер поставил бы владельцу свой PIN и вошёл за него. */
 function staffFor(db: DatabaseShape, actor: StaffActor, userId: string): User {
   const user = db.users.find((u) => u.id === userId && u.organizationId === actor.organizationId);
   if (!user) throw new DomainError("not_found", 404);
-  const senior = user.role === "owner" || user.role === "manager";
+  const senior = user.role === "owner" || user.role === "manager" || user.role === "accountant";
   if (senior && actor.role !== "owner" && actor.userId !== user.id) throw new DomainError("forbidden", 403);
   return user;
 }
@@ -1216,12 +1225,16 @@ export async function setStaffPin(actor: StaffActor, userId: string, pin: string
 }
 
 export async function setStaffRole(actor: StaffActor, userId: string, role: Role) {
-  if (role !== "cashier" && role !== "warehouse" && role !== "manager") throw new DomainError("invalid_role");
+  if (!isRole(role) || role === "owner") throw new DomainError("invalid_role");
   return mutateDb({ organization: actor.organizationId }, (db) => {
     const user = staffFor(db, actor, userId);
     if (user.role === "owner" || user.id === actor.userId) throw new DomainError("forbidden", 403);
-    if (role === "manager" && actor.role !== "owner") throw new DomainError("forbidden", 403);
+    if (ownerOnlyRole(role) && actor.role !== "owner") throw new DomainError("forbidden", 403);
     user.role = role;
+    if (role === "accountant") {
+      user.branchId = null;
+      user.terminalId = null;
+    } else if (!user.branchId) user.branchId = defaultBranch(db, user.storeId)?.id ?? null;
     if (role === "cashier" && !user.terminalId) {
       user.terminalId = db.terminals.find((t) => t.storeId === user.storeId && (!user.branchId || t.branchId === user.branchId))?.id ?? null;
     }
@@ -1240,7 +1253,8 @@ export async function removeStaff(actor: StaffActor, userId: string) {
 }
 
 export async function listDesktopStaff(storeId: string) {
-  return (await readDb({ store: storeId })).users.filter((u) => u.storeId === storeId).map(desktopStaff);
+  // бухгалтеру на кассе делать нечего, а старые программы приняли бы незнакомую роль за кассира
+  return (await readDb({ store: storeId })).users.filter((u) => u.storeId === storeId && u.role !== "accountant").map(desktopStaff);
 }
 
 export async function updateSettings(
@@ -1897,6 +1911,7 @@ function applyOperationalSyncEvent(
           unitPriceAmd: raw.unitPriceAmd === undefined ? (qty > 0 ? Math.round(lineTotal / qty) : 0) : Math.round(num(raw.unitPriceAmd)),
           discountAmd: num(raw.discountAmd),
           lineTotalAmd: lineTotal,
+          costPriceAmd: product?.costPriceAmd ?? null,
         };
       });
       db.receipts.push({
@@ -1957,6 +1972,8 @@ function applyOperationalSyncEvent(
           unitPriceAmd: line?.unitPriceAmd ?? (qty > 0 ? Math.round(refund / qty) : 0),
           discountAmd: line && line.qty > 0 ? roundMoney(line.discountAmd * (qty / line.qty)) : 0,
           lineTotalAmd: refund,
+          // вернули тот же товар: его цена закупки та, что была в день продажи
+          costPriceAmd: line ? (line.costPriceAmd ?? null) : (product?.costPriceAmd ?? null),
         });
       }
       db.receipts.push({
