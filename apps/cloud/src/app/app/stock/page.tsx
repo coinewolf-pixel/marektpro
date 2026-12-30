@@ -10,6 +10,7 @@ import { MoreButton, useMoreRows } from "@/components/MoreRows";
 import type { CabinetProduct as Product } from "@/components/ProductDrawer";
 import { ImportCodes } from "@/components/ImportCodes";
 import type { CodelessRow, LineCodes } from "@/lib/product-import";
+import { CountPanel } from "@/components/CountPanel";
 import { DeliveryLog } from "@/components/DeliveryLog";
 import { ReceivePanel } from "@/components/ReceivePanel";
 import { BranchFilter, branchQuery, readStoredBranch, type BranchOption } from "@/components/BranchFilter";
@@ -29,7 +30,7 @@ export default function StockPage() {
   const [message, setMessage] = useState("");
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"move" | "transfer" | "import">("move");
-  const [mode, setMode] = useState<"scan" | "log" | "list">("scan");
+  const [mode, setMode] = useState<"scan" | "log" | "count" | "list">("scan");
   const [loaded, setLoaded] = useState(false);
   const [codeless, setCodeless] = useState<{ file: File; rows: CodelessRow[] } | null>(null);
   const [importing, setImporting] = useState(false);
@@ -195,9 +196,9 @@ export default function StockPage() {
         </div>
       </div>
       <div className="segmented stock-mode" role="tablist">
-        {(["scan", "log", "list"] as const).map((id) => (
+        {(["scan", "log", "count", "list"] as const).map((id) => (
           <button key={id} type="button" role="tab" aria-selected={mode === id} className={mode === id ? "active" : ""} onClick={() => setMode(id)}>
-            {t(id === "scan" ? "receive.open" : id === "log" ? "delivery.log" : "stock.listTab")}
+            {t(id === "scan" ? "receive.open" : id === "log" ? "delivery.log" : id === "count" ? "count.title" : "stock.listTab")}
           </button>
         ))}
       </div>
@@ -205,6 +206,8 @@ export default function StockPage() {
         loaded ? <ReceivePanel role={role} products={products} branches={branches} branchId={branchId} onChanged={load} /> : null
       ) : mode === "log" ? (
         <DeliveryLog branchId={branchId} onChanged={load} />
+      ) : mode === "count" ? (
+        <CountPanel role={role} branches={branches} branchId={branchId} onChanged={load} />
       ) : (
       <>
       {message ? <p className="banner">{message}</p> : null}

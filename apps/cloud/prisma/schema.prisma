@@ -365,7 +365,7 @@ model StockMovement {
   @@map("StockMove")
 }
 
-/// Приход по накладной поставщика. Строки прихода: StockMove с номером «<id прихода>:<строка>».
+/// Складской документ: приход по накладной поставщика или инвентаризация. Строки: StockMove с номером «<id документа>:<строка>».
 model Delivery {
   id          String    @id
   storeId     String
@@ -377,10 +377,17 @@ model Delivery {
   invoiceDate String?
   totalAmd    Decimal   @db.Decimal(14, 2)
   positions   Int
+  /// receive: приход, count: инвентаризация.
+  kind        String    @default("receive")
+  /// Только у инвентаризации: излишек и недостача по закупочной цене и кто считал.
+  surplusAmd  Decimal   @default(0) @db.Decimal(14, 2)
+  shortageAmd Decimal   @default(0) @db.Decimal(14, 2)
+  author      String    @default("")
   canceledAt  DateTime?
   createdAt   DateTime  @default(now())
 
   @@index([storeId, createdAt])
+  @@index([storeId, kind, createdAt])
 }
 
 model SyncEvent {

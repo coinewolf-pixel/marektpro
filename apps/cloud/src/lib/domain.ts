@@ -58,6 +58,7 @@ import type {
   Receipt,
   ReceiptItem,
   Shift,
+  StockMove,
   StockMoveType,
   Store,
   Subscription,
@@ -517,6 +518,10 @@ function applyStockLines(
       invoiceDate: info.date,
       totalAmd: deliveryTotal(taken),
       positions: taken.length,
+      kind: "receive",
+      surplusAmd: 0,
+      shortageAmd: 0,
+      author: "",
       canceledAt: null,
       createdAt,
     });
@@ -551,7 +556,7 @@ const DELIVERIES_SHOWN = 300;
 
 export async function listDeliveries(storeId: string, branchId?: string | null): Promise<Delivery[]> {
   const filter = resolveBranchFilter(await readDb({ store: storeId }), storeId, branchId);
-  const db = await readDb({ store: storeId, deliveries: { latest: { limit: DELIVERIES_SHOWN, ...(filter === "all" ? {} : { branchId: filter }) } } });
+  const db = await readDb({ store: storeId, deliveries: { latest: { limit: DELIVERIES_SHOWN, kind: "receive", ...(filter === "all" ? {} : { branchId: filter }) } } });
   return [...db.deliveries].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
@@ -566,7 +571,7 @@ export interface DeliveryLine {
 
 export async function getDelivery(storeId: string, id: string): Promise<{ delivery: Delivery; lines: DeliveryLine[] }> {
   const { deliveries, stockMoves } = await readDb({ store: storeId, deliveries: { ids: [id] }, moves: { batches: [id] } });
-  const delivery = deliveries.find((d) => d.id === id);
+  const delivery = deliveries.find((d) => d.id === id && d.kind === "receive");
   if (!delivery) throw new DomainError("not_found", 404);
   const moves = stockMoves.filter((m) => m.type === "receive");
   const { products } = await readDb({ store: storeId, products: { ids: moves.map((m) => m.productId) } });
@@ -600,6 +605,139 @@ export async function cancelDelivery(storeId: string, id: string): Promise<Deliv
       return delivery;
     }
   );
+}
+
+/** Насчитанное: сколько штук и сколько миллисекунд назад. Время с часов телефона не берём: они могут врать. */
+export interface CountLine {
+  productId: string;
+  qty: number;
+  agoMs: number;
+}
+
+const COUNT_LINES_MAX = 20_000;
+const COUNT_AGE_MAX_MS = 7 * 24 * 3_600_000;
+
+/** На сколько движение изменило остаток. У пересчёта это разница, а не само число. */
+function moveEffect(move: StockMove): number {
+  if (move.type === "inventory") return move.beforeQty == null ? 0 : move.qty - move.beforeQty;
+  return move.type === "receive" || move.type === "transfer_in" || move.type === "return" ? move.qty : -move.qty;
+}
+
+/**
+ * Инвентаризация. Магазин при этом торгует: проданное после того, как товар посчитали, вычитается из насчитанного,
+ * иначе такая продажа вернулась бы на склад. `zeroRest`: того, чего не насчитали, на точке нет.
+ */
+export async function saveCount(
+  storeId: string,
+  input: { batchId?: string; branchId?: string | null; lines: CountLine[]; zeroRest?: boolean; author?: string }
+): Promise<Delivery> {
+  const { lines } = input;
+  if (!Array.isArray(lines) || lines.length === 0 || lines.length > COUNT_LINES_MAX) throw new DomainError("invalid_move");
+  for (const line of lines) {
+    const [qty, ago] = [Number(line.qty), Number(line.agoMs)];
+    if (!Number.isFinite(qty) || qty < 0 || qty > 1_000_000 || !(ago >= 0)) throw new DomainError("invalid_move");
+    if (ago > COUNT_AGE_MAX_MS) {
+      throw new DomainError("count_too_old", 409, "Հաշվարկը սկսվել է ավելի քան 7 օր առաջ։ Մաքրեք ցուցակը և հաշվեք նորից։", "Подсчёт начат больше 7 дней назад. Очистите список и посчитайте заново.");
+    }
+  }
+  if (new Set(lines.map((line) => line.productId)).size !== lines.length) throw new DomainError("invalid_move");
+  const now = Date.now();
+  const since = new Date(now - Math.max(...lines.map((line) => Number(line.agoMs)))).toISOString();
+  const id = /^[\w-]{8,64}$/.test(input.batchId ?? "") ? `${storeId}:${input.batchId}` : newId();
+  const scope: DbScope = {
+    store: storeId,
+    products: input.zeroRest ? "all" : { ids: lines.map((line) => line.productId) },
+    moves: { batches: [id], since },
+    sales: { soldSince: since },
+    deliveries: { latest: { limit: 1, kind: "count" } },
+  };
+  return mutateDb(scope, (db) => {
+    const own = new Map(db.products.filter((p) => p.storeId === storeId).map((p) => [p.id, p]));
+    if (lines.some((line) => !own.has(line.productId))) throw new DomainError("not_found", 404);
+    if (batchApplied(db, id)) throw new DomainError("already_received", 409);
+    const branchId = operationalBranchId(db, storeId, input.branchId);
+    /** Что случилось с товаром на этой точке после подсчёта. */
+    const later = new Map<string, Array<{ at: string; effect: number }>>();
+    const note = (productId: string, at: string, effect: number) => later.set(productId, [...(later.get(productId) ?? []), { at, effect }]);
+    for (const r of db.receipts) {
+      if (r.storeId !== storeId || r.branchId !== branchId || r.createdAt < since) continue;
+      for (const item of r.items) note(item.productId, r.createdAt, r.type === "sale" ? -item.qty : item.qty);
+    }
+    for (const m of db.stockMoves) if (m.storeId === storeId && m.branchId === branchId && m.createdAt >= since) note(m.productId, m.createdAt, moveEffect(m));
+
+    const counted = lines.map((line) => ({ product: own.get(line.productId)!, qty: Number(line.qty), at: new Date(now - Number(line.agoMs)).toISOString() }));
+    if (input.zeroRest) {
+      const seen = new Set(lines.map((line) => line.productId));
+      for (const product of own.values()) {
+        if (!seen.has(product.id) && product.isActive && stockRow(db, branchId, product.id).stockQty !== 0) counted.push({ product, qty: 0, at: since });
+      }
+    }
+    const createdAt = nowIso();
+    let [surplusAmd, shortageAmd] = [0, 0];
+    counted.forEach(({ product, qty, at }, index) => {
+      const row = stockRow(db, branchId, product.id);
+      const beforeQty = roundQty(row.stockQty);
+      const nowQty = roundQty(qty + (later.get(product.id) ?? []).filter((e) => e.at >= at).reduce((sum, e) => sum + e.effect, 0));
+      row.stockQty = nowQty;
+      product.updatedAt = createdAt;
+      syncCatalogStockMirror(db, product);
+      const difference = roundMoney((nowQty - beforeQty) * (product.costPriceAmd ?? 0));
+      if (difference > 0) surplusAmd += difference;
+      else shortageAmd -= difference;
+      db.stockMoves.push({
+        id: `${id}:${index}`, storeId, branchId, productId: product.id, type: "inventory", qty: nowQty, beforeQty, costPriceAmd: product.costPriceAmd, note: null, counterpartBranchId: null, createdAt,
+      });
+    });
+    const document: Delivery = {
+      id, storeId, branchId, supplier: "", number: String((Number(db.deliveries.find((d) => d.kind === "count")?.number) || 0) + 1), invoiceDate: null,
+      totalAmd: roundMoney(surplusAmd - shortageAmd), positions: counted.length, kind: "count", surplusAmd: roundMoney(surplusAmd), shortageAmd: roundMoney(shortageAmd),
+      author: String(input.author ?? "").slice(0, 120), canceledAt: null, createdAt,
+    };
+    db.deliveries.push(document);
+    return document;
+  });
+}
+
+export async function listCounts(storeId: string, branchId?: string | null): Promise<Delivery[]> {
+  const filter = resolveBranchFilter(await readDb({ store: storeId }), storeId, branchId);
+  const db = await readDb({ store: storeId, deliveries: { latest: { limit: DELIVERIES_SHOWN, kind: "count", ...(filter === "all" ? {} : { branchId: filter }) } } });
+  return db.deliveries.filter((d) => d.kind === "count").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export interface CountedRow {
+  productId: string;
+  sku: string;
+  nameHy: string;
+  nameRu: string;
+  unit: string;
+  beforeQty: number;
+  qty: number;
+  difference: number;
+  costPriceAmd: number | null;
+  differenceAmd: number | null;
+}
+
+/** Строки инвентаризации: сначала недостача, потом излишек, потом то, что сошлось. */
+export async function getCount(storeId: string, id: string): Promise<{ count: Delivery; branch: string; rows: CountedRow[] }> {
+  const db = await readDb({ store: storeId, deliveries: { ids: [id] }, moves: { batches: [id] } });
+  const count = db.deliveries.find((d) => d.id === id && d.kind === "count");
+  if (!count) throw new DomainError("not_found", 404);
+  const { products } = await readDb({ store: storeId, products: { ids: db.stockMoves.map((m) => m.productId) } });
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const rows = db.stockMoves.map((m): CountedRow => {
+    const product = byId.get(m.productId);
+    const difference = roundQty(m.qty - (m.beforeQty ?? m.qty));
+    return {
+      productId: m.productId, sku: product?.sku ?? "", nameHy: product?.nameHy ?? "", nameRu: product?.nameRu ?? "", unit: product?.unit ?? "",
+      beforeQty: m.beforeQty ?? m.qty, qty: m.qty, difference, costPriceAmd: m.costPriceAmd, differenceAmd: m.costPriceAmd === null ? null : roundMoney(difference * m.costPriceAmd),
+    };
+  });
+  const order = (row: CountedRow) => (row.difference < 0 ? 0 : row.difference > 0 ? 1 : 2);
+  return {
+    count,
+    branch: db.branches.find((b) => b.id === count.branchId)?.name ?? "",
+    rows: rows.sort((a, b) => order(a) - order(b) || (a.differenceAmd ?? 0) - (b.differenceAmd ?? 0) || a.nameHy.localeCompare(b.nameHy)),
+  };
 }
 
 /** Складские события кассы: приход со сканера и однократная сверка остатков. */
@@ -2108,7 +2246,7 @@ export async function pullCatalog(
   await ensureMasterCatalogSeeded();
   const sinceMs = since ? Date.parse(since) : NaN;
   const from = Number.isFinite(sinceMs) ? new Date(sinceMs - PULL_OVERLAP_MS).toISOString() : "";
-  const db = await readDb({ store: storeId, products: { updatedFrom: from }, deliveries: { latest: { limit: DELIVERIES_SHOWN, from } }, sales: { fiscal: meta?.deviceAsk ?? [] } });
+  const db = await readDb({ store: storeId, products: { updatedFrom: from }, deliveries: { latest: { limit: DELIVERIES_SHOWN, kind: "receive", from } }, sales: { fiscal: meta?.deviceAsk ?? [] } });
   const owner = db.stores.find((s) => s.id === storeId);
   if (owner) assertStoreActive(owner);
   let terminal: Terminal | undefined;

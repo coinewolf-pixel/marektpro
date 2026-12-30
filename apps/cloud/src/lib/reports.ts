@@ -419,7 +419,7 @@ const PURCHASES_SHOWN = 5000;
 export async function purchasesReport(storeId: string, period: Period, branchId?: string | null): Promise<{ suppliers: SupplierRow[]; deliveries: PurchaseRow[] }> {
   const { where, db } = await placeOf(storeId, branchId);
   const { fromIso, toIso } = periodBounds(period);
-  const { deliveries } = await readDb({ store: storeId, deliveries: { latest: { limit: PURCHASES_SHOWN, from: fromIso, ...(where.branchId ? { branchId: where.branchId } : {}) } } });
+  const { deliveries } = await readDb({ store: storeId, deliveries: { latest: { limit: PURCHASES_SHOWN, kind: "receive", from: fromIso, ...(where.branchId ? { branchId: where.branchId } : {}) } } });
   const live = deliveries.filter((d) => d.createdAt < toIso && !d.canceledAt).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const suppliers = new Map<string, SupplierRow>();
   for (const d of live) {
