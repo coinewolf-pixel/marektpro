@@ -18,9 +18,22 @@ export function cleanDelivery(input: unknown): DeliveryInfo {
   return { supplier: text(raw.supplier, 120), number: text(raw.number, 40), date };
 }
 
+interface PricedLine {
+  qty: number;
+  costPriceAmd?: number | null;
+  /** Сумма строки из счёта поставщика. */
+  sumAmd?: number | null;
+}
+
+/** 23 000 за 12 штук это 1916,67 за штуку, а 12 × 1916,67 = 23 000,04. Сумму из счёта берём, если она расходится с ценой только округлением. */
+export function lineSum({ qty, costPriceAmd, sumAmd }: PricedLine): number {
+  const byPrice = lineMoney(qty, costPriceAmd ?? 0, 0).totalAmd;
+  return sumAmd != null && Math.abs(sumAmd - byPrice) <= qty * 0.005 + 0.011 ? roundMoney(sumAmd) : byPrice;
+}
+
 /** Сумма прихода по закупочным ценам. Строка без цены в сумму не входит. */
-export function deliveryTotal(lines: Array<{ qty: number; costPriceAmd?: number | null }>): number {
-  return sumMoney(lines.map((line) => lineMoney(line.qty, line.costPriceAmd ?? 0, 0).totalAmd));
+export function deliveryTotal(lines: PricedLine[]): number {
+  return sumMoney(lines.map(lineSum));
 }
 
 /** «383,33», «383.33», «1 200». null: это не цена. */

@@ -25,10 +25,13 @@ import { useLocale } from "@/components/LocaleProvider";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon } from "@/components/Icon";
 import { ConfirmButton } from "@/components/ConfirmButton";
+import { EInvoiceButton, EInvoicePanel } from "@/components/EInvoicePanel";
 import { NumberInput } from "@/components/NumberInput";
+import { PayNow } from "@/components/PayNow";
 import { EMPTY_PRODUCT, ProductDrawer, findBarcode, type CabinetProduct, type ProductForm } from "@/components/ProductDrawer";
 import type { BranchOption } from "@/components/BranchFilter";
 import { fetchDeliveries, type DeliveryRow } from "@/components/DeliveryLog";
+import type { OpenInvoice } from "@/lib/einvoices";
 import { labelSize, printLabels, rememberLabelSize } from "@/lib/print-labels";
 import { unitLabel } from "@/lib/units";
 
@@ -76,6 +79,8 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   const [received, setReceived] = useState<Array<{ product: CabinetProduct; qty: number }> | null>(null);
   const [size, setSize] = useState<string>(LABEL_SIZES[0]);
   const [target, setTarget] = useState("");
+  /** Счета из файла e-Invoicing, пока по ним принимают товар. */
+  const [invoices, setInvoices] = useState<OpenInvoice[] | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const canCost = hasPermission(role, "cost_view");
   const canPay = hasPermission(role, "payables");
@@ -153,7 +158,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
     return product ? `${name(product)} · ${qty} ${unitLabel(product.unit, t)}` : `${names[lastCode] || lastCode} · ${t(names[lastCode] ? "receive.inBase" : "receive.unknown")}`;
   };
   const latest = useRef({ scan, blocked: false });
-  latest.current = { scan, blocked: Boolean(form) || busy };
+  latest.current = { scan, blocked: Boolean(form) || busy || Boolean(invoices) };
   useEffect(
     () => attachScanner(window as unknown as ScanTarget, (code) => latest.current.scan(code), () => latest.current.blocked),
     []
@@ -227,9 +232,21 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   const perPiece = (received ?? []).map(({ product, qty }) => ({ product, copies: Number.isInteger(qty) && product.unit === "հատ" ? qty : 1 }));
   const pieces = perPiece.reduce((sum, row) => sum + row.copies, 0);
 
+  if (invoices) {
+    return (
+      <EInvoicePanel
+        {...{ invoices, role, products, branches, branchId }}
+        onChanged={async () => void (await Promise.all([onChanged(), loadPast()]))}
+        onClose={() => setInvoices(null)}
+      />
+    );
+  }
   return (
     <section className="receive">
-      <p className="muted">{t("receive.hint")}</p>
+      <div className="receive-intro">
+        <p className="muted">{t("receive.hint")}</p>
+        {canCost ? <EInvoiceButton onOpen={setInvoices} onError={setError} /> : null}
+      </div>
       <div className="invoice-head">
         <label className="field grow">
           {t("delivery.supplier")}
@@ -250,25 +267,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
         </label>
       </div>
       {canPay && draft.delivery.supplier.trim() && known.length > 0 ? (
-        <div className="invoice-pay">
-          <span className="muted">{t("sup.paidNow")}</span>
-          <NumberInput value={draft.paid ?? 0} parse={parsePrice} label={t("sup.paidNow")} onCommit={(paid) => setDraft((prev) => ({ ...prev, paid }))} />
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDraft((prev) => ({ ...prev, paid: total }))}>
-            {t("sup.paidAll")}: {formatAmdAmount(total)}
-          </button>
-          <div className="chips" role="group" aria-label={t("sup.method")}>
-            {(["cash", "bank"] as const).map((id) => (
-              <button key={id} type="button" className={(draft.payMethod ?? "cash") === id ? "active" : ""} aria-pressed={(draft.payMethod ?? "cash") === id} onClick={() => setDraft((prev) => ({ ...prev, payMethod: id }))}>
-                {t(id === "cash" ? "sup.cash" : "sup.bank")}
-              </button>
-            ))}
-          </div>
-          {total - (draft.paid ?? 0) > 0 ? (
-            <span>
-              {t("sup.willOwe")}: <b>{formatAmdAmount(total - (draft.paid ?? 0))} {t("common.amd")}</b>
-            </span>
-          ) : null}
-        </div>
+        <PayNow total={total} value={draft} onChange={(next) => setDraft((prev) => ({ ...prev, ...next }))} />
       ) : null}
       {twice ? <p className="banner warn">{t("delivery.twice").replace("{date}", new Date(twice.createdAt).toLocaleDateString("ru-RU"))}</p> : null}
       {camera ? <CameraScan message={scanAnswer()} paused={Boolean(form) || busy} onScan={scan} onClose={() => setCamera(false)} /> : null}

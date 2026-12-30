@@ -251,6 +251,8 @@ export interface Delivery {
   author: string;
   /** У возврата поставщику: из какого прихода. */
   originalId: string | null;
+  /** Строки счёта, которые на склад не идут (доставка, услуги). В `totalAmd` уже входят. */
+  otherAmd: number;
   /** Нет у приходов, записанных до появления расчётов с поставщиками: оплачены ли они, неизвестно. */
   inDebt: boolean;
   canceledAt: string | null;
@@ -269,6 +271,19 @@ export interface Supplier {
   /** Долг магазина до начала работы в программе; минус: переплата. */
   openingAmd: number;
   createdAt: string;
+}
+
+/** Какой товар магазина стоит за строкой счёта поставщика. */
+export interface SupplierItem {
+  id: string;
+  storeId: string;
+  supplierTin: string;
+  /** Название и единица из счёта, без кавычек, пробелов и регистра. */
+  itemKey: string;
+  productId: string;
+  /** Сколько единиц магазина в одной единице счёта. */
+  factor: number;
+  updatedAt: string;
 }
 
 export interface SupplierPayment {
@@ -428,6 +443,7 @@ export interface DatabaseShape {
   deliveries: Delivery[];
   suppliers: Supplier[];
   supplierPayments: SupplierPayment[];
+  supplierItems: SupplierItem[];
   syncEvents: SyncEvent[];
   subscriptions: Subscription[];
   invoices: Invoice[];
@@ -454,6 +470,7 @@ export function emptyDatabase(): DatabaseShape {
     deliveries: [],
     suppliers: [],
     supplierPayments: [],
+    supplierItems: [],
     syncEvents: [],
     subscriptions: [],
     invoices: [],

@@ -252,6 +252,21 @@ a.stat:hover { border-color: var(--blue); }
 .count-rest[open] summary { margin-bottom: 10px; }
 .count-rest .list { max-height: 320px; overflow-y: auto; margin-top: 12px; }
 
+.receive-intro { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.receive-intro > p { flex: 1 1 320px; margin: 0; }
+.einvoice-open { position: relative; cursor: pointer; }
+.einvoice-open input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.einvoice-open:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.einvoice-open.busy { opacity: 0.6; }
+.einvoice-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
+.einvoice-head > .grow { flex: 1 1 280px; }
+.einvoice-head h2, .einvoice-head p { margin: 0; }
+.einvoice-head strong { font-size: 24px; }
+.einvoice-list .tag { white-space: normal; text-align: right; }
+.einvoice-table .tag { display: inline-block; margin-top: 6px; white-space: normal; }
+.einvoice-table .einvoice-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.einvoice-table .btn-sm { margin-top: 4px; }
+.einvoice-table tr.unknown.picked td:first-child { box-shadow: inset 4px 0 0 var(--warn-text); }
 .invoice-pay { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .invoice-pay > input { width: 130px; min-height: 42px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--well); color: var(--text); font-size: 16px; text-align: right; }
 .back-qty { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
