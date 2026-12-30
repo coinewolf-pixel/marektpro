@@ -4,6 +4,7 @@ import { lineTotalAmd, cartTotalAmd } from "../shared/money.js";
 import type { CartLine, DesktopSettings } from "../shared/types.js";
 import { executeFiscalSale } from "./checkout.js";
 import type { MarketProDb } from "./db.js";
+import { runTaxTunnel } from "./tax-tunnel.js";
 
 /**
  * Печать чеков для касс, открытых в браузере (телефон, планшет, другой компьютер без .exe).
@@ -21,9 +22,9 @@ interface SaleJobPayload {
 
 export interface BridgeJob {
   id: string;
-  kind: "sale" | "openShift";
+  kind: "sale" | "openShift" | "tunnel";
   userId: string;
-  payload: SaleJobPayload | { openingCashAmd: number };
+  payload: SaleJobPayload | { openingCashAmd: number } | { tunnelId: string };
 }
 
 export interface BridgeOutcome {
@@ -177,6 +178,7 @@ export class BridgeWorker {
         shiftOpen: Boolean(this.options.db.getOpenShift()),
         hdmConfigured: isHdmEndpointConfigured(settings.hdmHost, settings.hdmPort),
         version: this.options.version,
+        tunnel: true,
       }, waiting.signal);
       if (res.status === 404 || res.status === 405) return UNSUPPORTED_RETRY_MS;
       if (!res.ok) return this.backoff();
@@ -190,10 +192,23 @@ export class BridgeWorker {
       this.waiting = null;
     }
     if (!job) return 0;
+    if (job.kind === "tunnel") {
+      // вход в налоговую идёт рядом: чеки из-за него не ждут
+      void this.tunnel(settings, (job.payload as { tunnelId: string }).tunnelId);
+      return 0;
+    }
     const outcome = await runBridgeJob({ db: this.options.db, getHdm: this.options.getHdm, job });
     await this.report(settings, job.id, outcome);
     if (outcome.ok && job.kind === "sale") this.options.afterSale?.();
     return 0;
+  }
+
+  private tunnel(settings: DesktopSettings, tunnelId: string): Promise<void> {
+    return runTaxTunnel(tunnelId, async (body) => {
+      const res = await this.post(settings, "tunnel", body, AbortSignal.timeout(HOLD_TIMEOUT_MS));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as { data?: string; closed?: boolean };
+    });
   }
 
   private async report(settings: DesktopSettings, jobId: string, outcome: BridgeOutcome): Promise<void> {
@@ -208,7 +223,7 @@ export class BridgeWorker {
     }
   }
 
-  private post(settings: DesktopSettings, path: "next" | "result", body: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
+  private post(settings: DesktopSettings, path: "next" | "result" | "tunnel", body: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
     return this.fetchImpl(`${settings.cloudUrl.replace(/\/+$/, "")}/api/bridge/${path}`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${settings.apiToken}` },

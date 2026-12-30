@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -109,6 +111,37 @@ describe("browser sale printed by the shop computer", () => {
     expect(calls[0]).toMatchObject({ url: "https://cloud.test/api/bridge/next", body: { terminalId: "till-1", deviceId: "dev-1", shiftOpen: true, hdmConfigured: true } });
     expect(calls[1]).toMatchObject({ url: "https://cloud.test/api/bridge/result", body: { jobId: "job-1", ok: true, result: { fiscal: "51545678" } } });
     expect(afterSale).toHaveBeenCalledOnce();
+  });
+
+  it("tells the site it can reach the tax service and keeps taking receipts meanwhile", async () => {
+    const db = tempDb();
+    let first = true;
+    const asked: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if (url.endsWith("/tunnel")) {
+        asked.push(body);
+        return new Response(JSON.stringify({ data: "", closed: true }), { status: 200 });
+      }
+      if (url.endsWith("/next")) {
+        expect(body.tunnel).toBe(true);
+        const job = first ? { id: "t1", kind: "tunnel", userId: "", payload: { tunnelId: "t1" } } : saleJob();
+        first = false;
+        return new Response(JSON.stringify({ job }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ accepted: true }), { status: 200 });
+    });
+    const socket = Object.assign(new EventEmitter(), { write: vi.fn(), destroy: vi.fn() });
+    const connect = vi.spyOn(net, "connect").mockReturnValue(socket as never);
+    const print = vi.fn();
+    const worker = new BridgeWorker({ db, getHdm: () => fakeHdm(accepted()), version: "0.1.99", afterSale: print, fetchImpl: fetchImpl as never });
+    expect(await worker.step()).toBe(0);
+    expect(await worker.step()).toBe(0);
+    expect(print).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(asked[0]).toMatchObject({ terminalId: "till-1", tunnelId: "t1", action: "read" }));
+    expect(connect).toHaveBeenCalledWith({ host: "ews.taxservice.am", port: 443 });
+    await vi.waitFor(() => expect(socket.destroy).toHaveBeenCalled());
+    connect.mockRestore();
   });
 
   it("backs off when the server is old or unreachable", async () => {

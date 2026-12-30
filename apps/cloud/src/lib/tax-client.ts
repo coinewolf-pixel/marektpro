@@ -1,4 +1,7 @@
+import https from "node:https";
+import tls from "node:tls";
 import { DOMParser, type Element } from "@xmldom/xmldom";
+import { openTunnel } from "./tax-tunnel";
 
 /**
  * Связь с e-Invoicing налоговой. Адреса и вызовы: пакет «invoice_package» на src.am и описание службы входа (WSDL).
@@ -14,9 +17,9 @@ const EXPORT = "dispatcher/xml-export";
 const TIMEOUT_MS = 30_000;
 export const TAX_PAGE = 100;
 
-/** rejected: налоговая не приняла логин или пароль. offline: не ответила. refused: ответила отказом на запрос. */
+/** rejected: налоговая не приняла логин или пароль. offline: не ответила. refused: ответила отказом на запрос. till: для входа нужна включённая касса. */
 export class TaxError extends Error {
-  constructor(readonly kind: "rejected" | "offline" | "refused", message: string) {
+  constructor(readonly kind: "rejected" | "offline" | "refused" | "till", message: string) {
     super(message);
   }
 }
@@ -55,23 +58,64 @@ async function send(url: string, init: RequestInit): Promise<Response> {
 
 const first = (root: { getElementsByTagNameNS(ns: string, name: string): { item(i: number): unknown } }, name: string) => root.getElementsByTagNameNS("*", name).item(0) as Element | null;
 
+/** Запрос ко входу через кассу магазина. Сертификат налоговой проверяется здесь, поэтому подменить её по дороге нельзя. */
+function throughTill(storeId: string, headers: Record<string, string>, body: string): Promise<{ status: number; text: string }> | null {
+  const tunnel = openTunnel(storeId);
+  if (!tunnel) return null;
+  const { hostname } = new URL(LOGIN_URL);
+  return new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const fail = (error: unknown) => {
+      tunnel.destroy();
+      reject(new TaxError("offline", reason(error)));
+    };
+    tunnel.once("error", fail);
+    const req = https.request(
+      LOGIN_URL,
+      { method: "POST", headers: { ...headers, "content-length": Buffer.byteLength(body), connection: "close" }, createConnection: () => tls.connect({ socket: tunnel, servername: hostname, minVersion: "TLSv1.2", rejectUnauthorized: true }) },
+      (res) => {
+        const parts: Buffer[] = [];
+        res.on("data", (part: Buffer) => parts.push(part));
+        res.once("error", fail);
+        res.once("end", () => {
+          tunnel.destroy();
+          resolve({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString("utf8") });
+        });
+      }
+    );
+    req.once("error", fail);
+    req.end(body);
+  });
+}
+
+async function askLogin(storeId: string, body: string): Promise<{ status: number; text: string }> {
+  const headers = { "content-type": "text/xml;charset=UTF-8", soapaction: '""' };
+  const till = throughTill(storeId, headers, body);
+  if (till) return till;
+  try {
+    const res = await send(LOGIN_URL, { method: "POST", headers, body });
+    return { status: res.status, text: await res.text().catch(() => "") };
+  } catch {
+    // отсюда налоговая не видна, а кассы, через которую можно войти, на связи нет
+    throw new TaxError("till", "");
+  }
+}
+
 /** Токен на время работы. Отказ сервера возвращается его же словами. */
-export async function taxLogin({ tin, login, password }: { tin: string; login: string; password: string }): Promise<string> {
+export async function taxLogin(storeId: string, { tin, login, password }: { tin: string; login: string; password: string }): Promise<string> {
   const body = `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:def="http://www.taxservice.am/tp3/invoice/definitions"><soapenv:Header/><soapenv:Body><def:LoginWebRequest Tin="${esc(tin)}" Login="${esc(login)}" Password="${esc(password)}"/></soapenv:Body></soapenv:Envelope>`;
-  const res = await send(LOGIN_URL, { method: "POST", headers: { "content-type": "text/xml;charset=UTF-8", soapaction: '""' }, body });
-  const text = await res.text().catch(() => "");
+  const { status: code, text } = await askLogin(storeId, body);
   let root: ReturnType<DOMParser["parseFromString"]> | null = null;
   try {
     root = new DOMParser({ onError: (level, message) => { if (level !== "warning") throw new Error(message); } }).parseFromString(text, "text/xml");
   } catch {
     // вместо ответа службы пришла страница ошибки
   }
-  if (!root || !first(root, "Envelope")) throw new TaxError("offline", `HTTP ${res.status}`);
+  if (!root || !first(root, "Envelope")) throw new TaxError("offline", `HTTP ${code}`);
   const token = (first(root, "AuthToken")?.textContent ?? "").trim();
   if (token) return token;
   const status = first(root, "Status");
   // отказ во входе приходит в Status, а Fault означает сбой самой службы
-  if (!status) throw new TaxError("refused", clean(first(root, "faultstring")?.textContent || `HTTP ${res.status}`));
+  if (!status) throw new TaxError("refused", clean(first(root, "faultstring")?.textContent || `HTTP ${code}`));
   throw new TaxError("rejected", clean(status.getAttribute("Message") || status.textContent || status.getAttribute("Code") || ""));
 }
 

@@ -8,6 +8,7 @@ import { rateLimit } from "./rate-limit";
 import { seal, unseal } from "./secret-box";
 import { taxMessage } from "./tax-words";
 import { TAX_PAGE, TaxError, taxList, taxLogin, taxXml, type TaxListItem } from "./tax-client";
+import { tunnelTill } from "./tax-tunnel";
 import { activeTaxAccounts, addTaxInvoice, dropTaxAccount, markTaxAccount, saveTaxAccount, setTaxStatus, taxAccount, taxInvoicesSince, taxStatuses, type TaxAccount } from "./tax-store";
 
 /**
@@ -40,6 +41,8 @@ export interface TaxState {
   running: boolean;
   /** Сколько новых счетов загружено за текущий проход. */
   loaded: number;
+  /** Касса, через которую можно войти в налоговую, сейчас на связи. */
+  till: boolean;
 }
 
 const running = new Map<string, { loaded: number }>();
@@ -56,7 +59,7 @@ export async function taxState(storeId: string): Promise<TaxState> {
   const now = running.get(storeId);
   return {
     connected: Boolean(account), tin: account?.tin ?? "", login: account?.login ?? "", blocked: account?.blocked ?? false, error: account?.error ?? "",
-    syncedAt: account?.syncedAt ?? null, running: Boolean(now), loaded: now?.loaded ?? 0,
+    syncedAt: account?.syncedAt ?? null, running: Boolean(now), loaded: now?.loaded ?? 0, till: Boolean(tunnelTill(storeId)),
   };
 }
 
@@ -67,19 +70,23 @@ export async function connectTax(storeId: string, input: { tin?: unknown; login?
   if (!login || !password || login.length > 100 || password.length > 200) throw new DomainError("tax_login_required", 400, "Գրեք մուտքանունը և գաղտնաբառը", "Введите логин и пароль");
   // чужой перебор пароля через нас налоговая сочла бы нашим
   rateLimit(`tax-login:${storeId}`, 5, 15 * 60_000);
+  let token: string;
   try {
-    await taxLogin({ tin, login, password });
+    token = await taxLogin(storeId, { tin, login, password });
   } catch (error) {
     const said = errorOf(error);
     throw new DomainError("tax_login_failed", 400, taxMessage(said, "hy"), taxMessage(said, "ru"));
   }
-  await saveTaxAccount({ storeId, tin, login, password: seal(PURPOSE, password), blocked: false, error: "", syncedAt: null });
+  const sealed = seal(PURPOSE, password);
+  await saveTaxAccount({ storeId, tin, login, password: sealed, blocked: false, error: "", syncedAt: null });
+  keepPass(storeId, sealed, token);
   startTaxSync(storeId);
   return taxState(storeId);
 }
 
 export async function disconnectTax(storeId: string): Promise<TaxState> {
   await dropTaxAccount(storeId);
+  passes.delete(storeId);
   return taxState(storeId);
 }
 
@@ -113,6 +120,64 @@ async function readInvoice(token: string, item: TaxListItem): Promise<EInvoice> 
   return { ...doc, number: doc.number || item.serialNo, problem: item.correctionState === "CORRECTOR" ? "correction" : doc.problem === "canceled" ? null : doc.problem };
 }
 
+/** Пропуск, который налоговая даёт после входа. Пока он действует, входить заново и держать кассу включённой не нужно. */
+const passes = new Map<string, { sealed: string; token: string; until: number }>();
+const PASS_MAX_MS = 12 * 3_600_000;
+
+function keepPass(storeId: string, sealed: string, token: string): void {
+  let until = 0;
+  try {
+    until = Number(JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()).exp) * 1000 || 0;
+  } catch {
+    // срок не написан: при следующей загрузке войдём заново
+  }
+  passes.set(storeId, { sealed, token, until: Math.min(until, Date.now() + PASS_MAX_MS) });
+}
+
+function passOf(account: TaxAccount): string | null {
+  const pass = passes.get(account.storeId);
+  return pass && pass.sealed === account.password && pass.until > Date.now() + 60_000 ? pass.token : null;
+}
+
+/** Загружает то, чего ещё нет, и возвращает, сколько счетов налоговая не отдала. */
+async function loadInvoices({ storeId, tin }: TaxAccount, token: string, progress: { loaded: number }): Promise<number> {
+  const known = await taxStatuses(storeId);
+  const since = addDays(dayOf(Date.now()), -LOOK_BACK_DAYS);
+  let refused = 0;
+  let skipped = 0;
+  const old = (item: TaxListItem) => Boolean(item.issuedAt) && dayOf(item.issuedAt) < since;
+  for (const types of TYPES) {
+    for (const kind of ["active", "canceled"] as const) {
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const items = await taxList(token, tin, kind, types, page);
+        for (const item of items) {
+          if (known.has(item.id)) {
+            if (known.get(item.id) !== item.status) await setTaxStatus(storeId, item.id, item.status);
+            continue;
+          }
+          // отменённый счёт, которого мы не видели, никому не нужен
+          if (kind === "canceled" || old(item) || progress.loaded >= MAX_NEW) continue;
+          let doc: EInvoice;
+          try {
+            doc = await readInvoice(token, item);
+            refused = 0;
+          } catch (error) {
+            refused += 1;
+            if (!(error instanceof TaxError) || error.kind !== "refused" || refused >= MAX_REFUSED) throw error;
+            skipped += 1;
+            continue;
+          }
+          await addTaxInvoice(storeId, { taxId: item.id, status: item.status, day: doc.date ?? dayOf(item.issuedAt || Date.now()), doc });
+          known.set(item.id, item.status);
+          progress.loaded += 1;
+        }
+        if (items.length < TAX_PAGE || items.every(old)) break;
+      }
+    }
+  }
+  return skipped;
+}
+
 export async function syncTax(storeId: string): Promise<{ loaded: number }> {
   if (running.has(storeId)) return { loaded: 0 };
   const progress = { loaded: 0 };
@@ -127,41 +192,22 @@ export async function syncTax(storeId: string): Promise<{ loaded: number }> {
       await markTaxAccount(account, { blocked: true, error: "secret:" });
       return progress;
     }
-    const token = await taxLogin({ tin: account.tin, login: account.login, password });
-    entered = true;
-    const known = await taxStatuses(storeId);
-    const since = addDays(dayOf(Date.now()), -LOOK_BACK_DAYS);
-    let refused = 0;
-    let skipped = 0;
-    const old = (item: TaxListItem) => Boolean(item.issuedAt) && dayOf(item.issuedAt) < since;
-    for (const types of TYPES) {
-      for (const kind of ["active", "canceled"] as const) {
-        for (let page = 0; page < MAX_PAGES; page++) {
-          const items = await taxList(token, account.tin, kind, types, page);
-          for (const item of items) {
-            if (known.has(item.id)) {
-              if (known.get(item.id) !== item.status) await setTaxStatus(storeId, item.id, item.status);
-              continue;
-            }
-            // отменённый счёт, которого мы не видели, никому не нужен
-            if (kind === "canceled" || old(item) || progress.loaded >= MAX_NEW) continue;
-            let doc: EInvoice;
-            try {
-              doc = await readInvoice(token, item);
-              refused = 0;
-            } catch (error) {
-              refused += 1;
-              if (!(error instanceof TaxError) || error.kind !== "refused" || refused >= MAX_REFUSED) throw error;
-              skipped += 1;
-              continue;
-            }
-            await addTaxInvoice(storeId, { taxId: item.id, status: item.status, day: doc.date ?? dayOf(item.issuedAt || Date.now()), doc });
-            known.set(item.id, item.status);
-            progress.loaded += 1;
-          }
-          if (items.length < TAX_PAGE || items.every(old)) break;
-        }
-      }
+    const { tin, login, password: sealed } = account;
+    const enter = async () => {
+      const token = await taxLogin(storeId, { tin, login, password });
+      entered = true;
+      keepPass(storeId, sealed, token);
+      return token;
+    };
+    const kept = passOf(account);
+    let skipped: number;
+    try {
+      skipped = await loadInvoices(account, kept ?? (await enter()), progress);
+    } catch (error) {
+      // пропуск могли отозвать раньше срока: входим заново, но один раз
+      if (!kept || !(error instanceof TaxError) || error.kind !== "refused") throw error;
+      passes.delete(storeId);
+      skipped = await loadInvoices(account, await enter(), progress);
     }
     await markTaxAccount(account, { error: skipped ? `skipped:${skipped}` : "", syncedAt: nowIso() });
     return progress;
