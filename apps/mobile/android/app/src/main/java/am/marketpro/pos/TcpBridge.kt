@@ -3,6 +3,7 @@ package am.marketpro.pos
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Base64
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -90,13 +91,14 @@ class TcpBridge(context: Context, private val emit: (id: Int, type: String, data
 
     /**
      * Wi-Fi магазина часто без интернета, и телефон уводит соединения в мобильную сеть, где ՀԴՄ нет.
-     * Поэтому соединение привязываем к той сети, в адресах которой находится аппарат.
+     * Поэтому соединение привязываем к той сети, в адресах которой находится аппарат. У мобильной сети
+     * адреса бывают такие же, как в магазине, а ՀԴՄ там нет: её берём, только если другой не нашлось.
      */
     @Suppress("DEPRECATION")
     private fun networkOf(address: InetAddress): Network? =
-        connectivity.allNetworks.firstOrNull { network ->
-            connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().any { sameNetwork(it.address, address, it.prefixLength) }
-        }
+        connectivity.allNetworks
+            .filter { network -> connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().any { sameNetwork(it.address, address, it.prefixLength) } }
+            .minByOrNull { network -> if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true) 1 else 0 }
 
     fun networks(): String {
         val list = JSONArray()

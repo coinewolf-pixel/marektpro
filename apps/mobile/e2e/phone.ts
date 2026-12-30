@@ -57,8 +57,10 @@ async function until<T>(what: string, check: () => T | Promise<T>, seconds = 60)
   throw new Error(`Не дождались: ${what}`);
 }
 
+const hdm = new FakeHdm({});
+
 async function main(): Promise<void> {
-  const hdm = await new FakeHdm({}).start();
+  await hdm.start();
   await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
   const cloudUrl = `http://${HOST}:${(site.address() as AddressInfo).port}`;
 
@@ -202,7 +204,9 @@ main().then(
   () => process.exit(0),
   (error: unknown) => {
     console.error(error);
+    console.log("команды ՀԴՄ:", hdm.requests.map((request) => `${request.op}:${request.code}`).join(" "));
     try {
+      console.log(execFileSync("sh", ["-c", "adb shell dumpsys connectivity | grep -E 'NetworkAgentInfo\\{' | cut -c1-260 | head -8"], { encoding: "utf8" }));
       execFileSync("sh", ["-c", "mkdir -p e2e-shots; adb exec-out screencap -p > e2e-shots/failed.png; adb logcat -d -t 400 > e2e-shots/logcat.txt"]);
     } catch {
       // снимок не удался: причина уже выше
