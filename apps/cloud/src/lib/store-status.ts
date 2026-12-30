@@ -1,11 +1,12 @@
 import { DomainError } from "./domain-error";
+import { shared } from "./shared-state";
 import type { Store } from "./types";
 
 /**
  * Приостановленные магазины. Список обновляется при каждом чтении магазина, поэтому проверка сессии
  * не делает отдельного запроса.
  */
-const suspended = new Set<string>();
+const suspended = shared("suspended", () => new Set<string>());
 
 export function rememberStoreStatuses(stores: Array<Pick<Store, "id" | "status">>): void {
   for (const store of stores) {

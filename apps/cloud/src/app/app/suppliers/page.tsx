@@ -6,6 +6,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
 import { useLocale } from "@/components/LocaleProvider";
 import { MoreButton, useMoreRows } from "@/components/MoreRows";
+import { TaxAccountCard } from "@/components/TaxAccountCard";
 import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { formatDate } from "@/lib/format";
 import { dayOf, periodOf, type Period } from "@/lib/period";
@@ -79,6 +80,7 @@ export default function SuppliersPage() {
           }}
         />
       ) : null}
+      {role && hasPermission(role, "tax_account") && !hasPermission(role, "shift_admin") ? <TaxAccountCard /> : null}
       {rows.length === 0 ? (
         <div className="card empty">{t("sup.empty")}</div>
       ) : (

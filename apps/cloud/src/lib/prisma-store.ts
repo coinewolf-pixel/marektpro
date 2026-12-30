@@ -1315,6 +1315,8 @@ export async function resetPrismaStore(): Promise<void> {
     prisma.moneyLine.deleteMany(),
     prisma.taxInvoice.deleteMany(),
     prisma.taxAccount.deleteMany(),
+    prisma.accountantAccess.deleteMany(),
+    prisma.accountant.deleteMany(),
     prisma.syncEvent.deleteMany(),
     prisma.shift.deleteMany(),
     prisma.productBarcode.deleteMany(),

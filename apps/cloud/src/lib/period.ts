@@ -53,3 +53,12 @@ export function periodOf(id: PeriodId, now = Date.now()): Period {
 export function periodBounds({ from, to }: Period): { fromIso: string; toIso: string } {
   return { fromIso: dayStartIso(from), toIso: dayStartIso(addDays(to, 1)) };
 }
+
+/** Больше года за раз не считаем: такой отчёт не прочитать, а базу он нагрузит у всех магазинов. */
+const MAX_DAYS = 366;
+
+export function readPeriod(url: URL): Period | null {
+  const from = url.searchParams.get("from");
+  const to = url.searchParams.get("to");
+  return isDay(from) && isDay(to) && from <= to && addDays(from, MAX_DAYS) > to ? { from, to } : null;
+}

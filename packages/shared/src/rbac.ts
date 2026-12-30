@@ -20,7 +20,7 @@ export type Permission =
 export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
   cashier: ["pos"],
   warehouse: ["stock", "cost_view"],
-  accountant: ["reports", "cost_view", "payables"],
+  accountant: ["reports", "cost_view", "payables", "tax_account"],
   manager: ["pos", "pos_return", "stock", "shift_admin", "reports", "staff"],
   owner: ["pos", "pos_return", "stock", "cost_view", "shift_admin", "reports", "payables", "tax_account", "staff", "billing"],
 } as const;

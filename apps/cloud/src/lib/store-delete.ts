@@ -3,8 +3,9 @@ import { DomainError } from "./domain-error";
 import { mutateMemoryDb } from "./memory-store";
 import { readDb } from "./persistence";
 import { withPrismaTransaction } from "./prisma-store";
-import { rememberStaffRoles } from "./staff-access";
+import { rememberGuests, rememberStaffRoles } from "./staff-access";
 import type { DatabaseShape } from "./types";
+import { forgetAccessInMemory } from "./accountant-store";
 import { forgetTaxInMemory } from "./tax-store";
 
 /**
@@ -21,9 +22,11 @@ export async function adminDeleteStore(storeId: string, typedName: string): Prom
   else {
     await mutateMemoryDb(null, (db) => deleteFromMemory(db, storeId, store.organizationId), () => undefined);
     forgetTaxInMemory(storeId);
+    forgetAccessInMemory(storeId);
   }
   // открытые кабинеты этого магазина закрываются сразу, а не когда истечёт сессия
   rememberStaffRoles([store], []);
+  rememberGuests(storeId, []);
 }
 
 async function deleteFromPrisma(storeId: string, organizationId: string): Promise<void> {
@@ -41,6 +44,7 @@ async function deleteFromPrisma(storeId: string, organizationId: string): Promis
     await tx.moneyLine.deleteMany(where);
     await tx.taxInvoice.deleteMany(where);
     await tx.taxAccount.deleteMany(where);
+    await tx.accountantAccess.deleteMany(where);
     await tx.supplier.deleteMany(where);
     await tx.syncEvent.deleteMany(where);
     await tx.shift.deleteMany(where);

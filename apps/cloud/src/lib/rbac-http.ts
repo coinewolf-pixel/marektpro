@@ -1,4 +1,4 @@
-import { currentStaffRole } from "./staff-access";
+import { currentStaffRole, isGuest } from "./staff-access";
 import { STORE_SUSPENDED, isStoreSuspended } from "./store-status";
 import { hasPermission, type Permission, type Role } from "@marketpro/shared";
 import { readSession, SESSION_COOKIE, type SessionPayload } from "./session";
@@ -29,6 +29,8 @@ export function requireSession(request: Request, options: { allowSuspended?: boo
   if (!options.allowSuspended && isStoreSuspended(session.storeId)) {
     return new Response(JSON.stringify(STORE_SUSPENDED), { status: 403, headers: { "content-type": "application/json" } });
   }
+  // доступ, который магазин закрыл, пропадает сразу, а не когда кончится сессия
+  if (session.guest) return isGuest(session.storeId, session.userId) ? session : jsonError("unauthorized", 401);
   const role = currentStaffRole(session.storeId, session.userId);
   if (role === null) return jsonError("unauthorized", 401);
   return role && role !== session.role ? { ...session, role } : session;

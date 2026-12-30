@@ -7,6 +7,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
 import { PasswordLink, type PasswordLinkData } from "@/components/PasswordLink";
 import { useLocale } from "@/components/LocaleProvider";
+import type { StoreAccountant } from "@/lib/accountants";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 interface Staff {
@@ -50,6 +51,7 @@ export default function StaffPage() {
   const [error, setError] = useState("");
   const [link, setLink] = useState<{ name: string; data: PasswordLinkData } | null>(null);
   const [notice, setNotice] = useState("");
+  const [accountants, setAccountants] = useState<StoreAccountant[]>([]);
 
   async function load() {
     const res = await fetch("/api/staff");
@@ -101,8 +103,30 @@ export default function StaffPage() {
     setLink(res?.ok ? { name: person.name, data: (await res.json()) as PasswordLinkData } : null);
   }
 
+  async function loadAccountants() {
+    const res = await fetch("/api/staff/accountants").catch(() => null);
+    if (res?.ok) setAccountants(((await res.json()) as { accountants: StoreAccountant[] }).accountants);
+  }
+  useEffect(() => {
+    if (me?.role === "owner") void loadAccountants();
+  }, [me?.role]);
+
+  async function giveAccess() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    const res = await fetch("/api/staff/accountants", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: form.email }) }).catch(() => null);
+    const data = (await res?.json().catch(() => null)) as { mailed?: boolean; error?: string; messageHy?: string; messageRu?: string } | null;
+    setBusy(false);
+    if (!res?.ok) return setError((locale === "hy" ? data?.messageHy : data?.messageRu) || t(ERRORS[data?.error ?? ""] ?? (res ? "common.error" : "error.network")));
+    setNotice(t(data?.mailed ? "acc.given" : "acc.givenNoMail").replace("{email}", form.email.trim()));
+    setForm(EMPTY);
+    await loadAccountants();
+  }
+
   async function onAdd(event: FormEvent) {
     event.preventDefault();
+    if (form.role === "accountant") return giveAccess();
     if (await send("POST", form, t("staff.added"))) setForm(EMPTY);
   }
 
@@ -214,6 +238,31 @@ export default function StaffPage() {
                 </td>
               </tr>
             ))}
+            {accountants.map((person) => (
+              <tr key={person.email}>
+                <td>
+                  <b>{person.name || person.email}</b>
+                  <div className="muted small">{person.name ? person.email : null}</div>
+                </td>
+                <td data-label={t("staff.role")}>
+                  <div>
+                    <b>{t("staff.accountant")}</b> {person.waiting ? <span className="tag warn">{t("acc.waiting")}</span> : null}
+                    <div className="muted small">{t("staff.seesAccountant")}</div>
+                  </div>
+                </td>
+                <td />
+                <td className="actions">
+                  <ConfirmButton
+                    label={t("staff.remove")}
+                    sure={t("staff.removeSure")}
+                    disabled={busy}
+                    onConfirm={() => void send("DELETE", null, "", `/api/staff/accountants?email=${encodeURIComponent(person.email)}`).then(loadAccountants)}
+                  >
+                    <Icon name="trash" />
+                  </ConfirmButton>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -229,6 +278,15 @@ export default function StaffPage() {
               </button>
             ))}
           </div>
+          {form.role === "accountant" ? (
+            <>
+              <p className="muted">{t("acc.shopHint")}</p>
+              <label className="field">
+                {t("auth.email")}
+                <input type="email" autoComplete="off" required {...text("email")} />
+              </label>
+            </>
+          ) : (
           <div className="grid-2">
             <label className="field">
               {t("staff.name")}
@@ -246,12 +304,10 @@ export default function StaffPage() {
               {t("auth.password")}
               <input type="password" autoComplete="new-password" minLength={6} required {...text("password")} />
             </label>
-            {form.role === "accountant" ? null : (
-              <label className="field">
-                {t("staff.pin")}
-                <input inputMode="numeric" autoComplete="off" value={form.pin} placeholder={t("staff.pinHint")} onChange={(e: any) => set({ pin: digits((e.target as HTMLInputElement).value) })} />
-              </label>
-            )}
+            <label className="field">
+              {t("staff.pin")}
+              <input inputMode="numeric" autoComplete="off" value={form.pin} placeholder={t("staff.pinHint")} onChange={(e: any) => set({ pin: digits((e.target as HTMLInputElement).value) })} />
+            </label>
             {branches.length > 1 ? (
               <label className="field">
                 {t("branch.label")}
@@ -281,8 +337,9 @@ export default function StaffPage() {
               </label>
             ) : null}
           </div>
+          )}
           <button className="btn btn-primary" type="submit" disabled={busy}>
-            {t("staff.add")}
+            {t(form.role === "accountant" ? "acc.give" : "staff.add")}
           </button>
         </fieldset>
       </form>

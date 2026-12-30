@@ -258,6 +258,16 @@ a.stat:hover { border-color: var(--blue); }
 .einvoice-open input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .einvoice-open:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
 .einvoice-open.busy { opacity: 0.6; }
+.back-link { display: flex; align-items: center; gap: 13px; min-height: 44px; padding: 0 13px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); font-weight: 700; text-decoration: none; }
+.back-link:hover { border-color: var(--blue); }
+.mini .back-link { justify-content: center; padding: 0; }
+.mini .back-link span { display: none; }
+.company-switch { max-width: min(100%, 420px); min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--text); font: inherit; font-weight: 700; text-overflow: ellipsis; }
+.company-line { display: none; }
+.company-find { width: 100%; max-width: 420px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--well); color: var(--text); font-size: 15px; }
+.companies .link-btn { font-size: 15.5px; font-weight: 700; text-align: left; }
+.companies button.tag { min-height: 32px; border: 0; cursor: pointer; }
+.companies .actions { white-space: nowrap; }
 .tax-acts { flex-wrap: wrap; align-items: center; gap: 10px; }
 .card .tax-acts { margin-top: 14px; }
 .tax-safe { margin: 14px 0 0; }
@@ -790,6 +800,9 @@ a.stat:hover { border-color: var(--blue); }
   .stock-mode { flex-wrap: wrap; }
   .stock-mode button { flex: 1 1 calc(50% - 4px); }
   .table.report .total { background: var(--surface-2); }
+  .company-top { display: none; }
+  .company-line { display: block; margin-bottom: 14px; font-weight: 700; }
+  .company-line .company-switch { width: 100%; max-width: none; min-height: 46px; }
   .report-period .dates { width: 100%; }
   .report-period .dates input { flex: 1; min-width: 0; }
 
