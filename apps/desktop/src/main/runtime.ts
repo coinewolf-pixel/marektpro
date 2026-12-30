@@ -13,7 +13,7 @@ import { SyncWorker } from "./sync-worker.js";
 import { BridgeWorker } from "./bridge-worker.js";
 import { DeviceSalesLive } from "./device-sales.js";
 import { hdmLinkState } from "../shared/hdm-status.js";
-import type { HardwareStatus, HdmDiscoverHit, HdmTestResult, LocalNetworkInfo } from "../shared/types.js";
+import type { DeviceSalesStatus, HardwareStatus, HdmDiscoverHit, HdmTestResult, LocalNetworkInfo } from "../shared/types.js";
 
 export { assertFiscalLines, hdmConfigFromSettings };
 
@@ -25,6 +25,7 @@ export interface DesktopRuntime {
   scales: () => SerialScales;
   printer: () => EscPosPrinter;
   getHdm: () => HdmClient;
+  deviceSalesStatus: () => DeviceSalesStatus;
   hardwareStatus: () => Promise<HardwareStatus>;
   reloadDevices: () => Promise<void>;
   getLocalNetworkInfo: () => LocalNetworkInfo;
@@ -63,6 +64,8 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
   const sync = new SyncWorker({
     db,
     getSettings: () => db.getSettings(),
+    deviceAsk: () => deviceSales.ask(),
+    onDevice: (answer) => deviceSales.answered(answer),
   });
 
   const openScales = () => new SerialScales({ comPort: db.getSettings().scalesComPort, baudRate: db.getSettings().scalesBaudRate });
@@ -86,7 +89,7 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     const key = JSON.stringify(config);
     if (!sharedHdm || key !== sharedKey) {
       sharedHdm?.dispose();
-      sharedHdm = new TcpHdmClient({ ...config, cashFormat });
+      sharedHdm = new TcpHdmClient({ ...config, cashFormat, shared: () => deviceSales.shared() });
       sharedKey = key;
     }
     return sharedHdm;
@@ -156,6 +159,7 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
     scales: () => scales,
     printer,
     getHdm,
+    deviceSalesStatus: () => deviceSales.status(),
     hardwareStatus,
     reloadDevices,
     getLocalNetworkInfo,

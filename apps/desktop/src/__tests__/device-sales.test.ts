@@ -199,9 +199,9 @@ describe("чеки с аппарата сами, без кнопки", () => {
   async function live(options?: FakeHdmOptions) {
     const t = await till(options);
     await t.sell();
-    t.db.saveSettings({ deviceSalesAuto: true });
     const news: DeviceSaleNews[] = [];
     const worker = new DeviceSalesLive({ db: t.db, getHdm: () => t.hdm, onNews: (n) => news.push(n) });
+    worker.answered({ tills: 1, turn: 0, asked: [], known: [] });
     const count = (op: number) => t.device.requests.filter((r) => r.op === op).length;
     return { ...t, news, worker, count };
   }
@@ -235,9 +235,9 @@ describe("чеки с аппарата сами, без кнопки", () => {
     const t = await live();
     t.device.punch({ total: 1040, items: [MILK] });
     const asked = () => t.count(HDM_OP.LOOKUP_RETURN);
-    t.db.saveSettings({ deviceSalesAuto: false });
+    t.db.saveSettings({ deviceSalesLive: false });
     await t.worker.check();
-    t.db.saveSettings({ deviceSalesAuto: true });
+    t.db.saveSettings({ deviceSalesLive: true });
     const job = t.db.beginFiscal({ kind: "sale", payload: { cashierId: "cashier-1", items: [], cashAmd: 0, cardAmd: 0, useExtPOS: false } }, 1040);
     await t.worker.check();
     t.db.endFiscal(job.id);
@@ -248,6 +248,63 @@ describe("чеки с аппарата сами, без кнопки", () => {
     expect((await t.worker.check())!.added).toHaveLength(1);
   });
 
+  it("включено само, а строка состояния говорит, синхронизировано ли сейчас", async () => {
+    const t = await live();
+    expect(t.db.getSettings().deviceSalesLive).toBe(true);
+    expect(t.worker.status()).toMatchObject({ state: "waiting", old: null });
+    await t.worker.check();
+    expect(t.worker.status().state).toBe("ok");
+    expect(Date.now() - t.worker.status().checkedAt).toBeLessThan(2_000);
+    t.db.closeShift(0, null);
+    expect(t.worker.status().state).toBe("noShift");
+    t.db.saveSettings({ deviceSalesLive: false });
+    expect(t.worker.status().state).toBe("off");
+  });
+
+  it("чек, пробитый до открытия смены, сам не записывается: его показывают и ждут кнопки", async () => {
+    const t = await live();
+    const hour = 3_600;
+    const now = Math.floor(Date.now() / 1000);
+    t.device.punch({ total: 1040, items: [MILK], time: now - 5 * hour });
+    t.device.punch({ total: 250, items: [BREAD], time: now - 4 * hour });
+    t.device.punch({ total: 520, items: [{ ...MILK, qty: 1, total: 520 }] });
+    expect((await t.worker.check())!.added.map((r) => r.rseq)).toEqual([104]);
+    expect(t.worker.status().old).toEqual({ from: 102, to: 103 });
+    await t.worker.check();
+    expect(t.db.listReceipts()).toHaveLength(2);
+    // кнопка начинает с отложенных, после неё напоминание уходит
+    expect(deviceSalesStart(t.db)).toBe(102);
+    expect((await t.sales.read(t.hdm)).rows.map((r) => r.rseq)).toEqual([102, 103]);
+    expect(t.sales.add("owner-1").added).toBe(2);
+    await t.worker.check();
+    expect(t.worker.status().old).toBeNull();
+    expect(deviceSalesStart(t.db)).toBe(105);
+  });
+
+  it("выключенный аппарат не задерживает кассу, и стучимся к нему всё реже", async () => {
+    const t = await live();
+    await t.device.stop();
+    const from = Date.now();
+    await expect(t.worker.check()).rejects.toThrow();
+    expect(Date.now() - from).toBeLessThan(3_500);
+    expect(t.worker.status().state).toBe("noAnswer");
+    const pauses = [t.worker.pause()];
+    for (let i = 0; i < 3; i++) {
+      await t.worker.check().catch(() => undefined);
+      pauses.push(t.worker.pause());
+    }
+    expect(pauses).toEqual([30_000, 60_000, 300_000, 300_000]);
+  });
+
+  it("когда торговли нет, спрашивает реже, а своя продажа возвращает частые проверки", async () => {
+    const t = await live();
+    for (let i = 0; i < 26; i++) await t.worker.check();
+    expect(t.worker.pause()).toBe(15_000);
+    await t.sell();
+    await t.worker.check();
+    expect(t.worker.pause()).toBe(5_000);
+  });
+
   it("сбой связи не теряет чек: он приходит, когда аппарат снова отвечает", async () => {
     const t = await live();
     t.device.punch({ total: 1040, items: [MILK] });
@@ -255,5 +312,94 @@ describe("чеки с аппарата сами, без кнопки", () => {
     await expect(t.worker.check()).rejects.toThrow("121");
     t.device.lookupCode = 0;
     expect((await t.worker.check())!.added).toEqual([{ rseq: 102, totalAmd: 1040 }]);
+  });
+});
+
+describe("один ՀԴՄ на компьютер и телефон", () => {
+  /** Две кассы одной точки, один аппарат и облако, которое помнит номера чеков обеих. */
+  async function pair() {
+    const device = await new FakeHdm({ oneConnection: true }).start();
+    devices.push(device);
+    let now = Date.now();
+    const cloud = new Set<number>();
+    const open = async (turn: number) => {
+      const t = await till();
+      t.db.saveSettings({ hdmPort: device.port, cloudUrl: "https://cloud.test", apiToken: "token", deviceId: `till-${turn}` });
+      let worker!: DeviceSalesLive;
+      const hdm = new TcpHdmClient({ host: "127.0.0.1", port: device.port, password: "hdm-pass", cashierId: 3, cashierPin: "3", terminalConfig: { useExtPOS: false }, timeoutMs: 2_000, keepAlive: true, shared: () => worker.shared() });
+      worker = new DeviceSalesLive({ db: t.db, getHdm: () => hdm, onNews: () => undefined, now: () => now });
+      const line: CartLine = { productId: "milk-1", sku: "MILK-1L", nameHy: "Կաթ 1լ", nameRu: "Молоко 1л", adgCode: "0401", dep: 1, unit: "հատ", qty: 1, unitPriceAmd: 520, discountPct: 0, lineTotalAmd: 520 };
+      const sell = () => executeFiscalSale({ db: t.db, cashierId: "cashier-1", hdm, input: { items: [line], paymentMethod: "cash", cashAmd: 0, cardAmd: 0, tenderedAmd: 0 } });
+      const rseqs = () => t.db.listReceipts().map((r) => r.hdmRseq!).sort();
+      /** Обычная синхронизация: свои чеки ушли, на вопрос пришёл ответ. */
+      const sync = () => {
+        for (const rseq of rseqs()) cloud.add(rseq);
+        const asked = worker.ask().split(":")[1]?.split(",").map(Number) ?? [];
+        worker.answered({ tills: 2, turn, asked, known: asked.filter((rseq) => cloud.has(rseq)) });
+      };
+      return { ...t, hdm, worker, sell, rseqs, sync };
+    };
+    return { device, pc: await open(0), phone: await open(1), later: (ms: number) => (now += ms) };
+  }
+
+  const free = () => new Promise((r) => setTimeout(r, 3_000));
+
+  it("после продажи касса освобождает аппарат, и вторая печатает", async () => {
+    const { device, pc, phone } = await pair();
+    await pc.sell();
+    await phone.sell();
+    await pc.sell();
+    expect(device.sales).toHaveLength(3);
+    expect(device.requests.filter((r) => r.op === HDM_OP.LOGOUT).length).toBeGreaterThanOrEqual(2);
+  }, 20_000);
+
+  it("чужой чек не записывается второй раз, а пробитый на аппарате записывает одна касса", async () => {
+    const { device, pc, phone, later } = await pair();
+    await pc.sell(); // 101
+    await phone.sell(); // 102
+    device.punch({ total: 1040, items: [MILK] }); // 103
+    // сосед ещё держит аппарат: это не поломка, проверим позже
+    await expect(pc.worker.check()).rejects.toThrow();
+    expect(pc.worker.status().state).toBe("waiting");
+    await free();
+    expect(await pc.worker.check()).toBeNull();
+    expect(pc.worker.ask()).toBe("31008940:102,103");
+    phone.sync();
+    // ответ пришёл сразу: 102 уже известен, а про 103 сосед мог ещё не успеть сообщить
+    pc.sync();
+    expect(await pc.worker.check()).toBeNull();
+    later(46_000);
+    pc.sync();
+    expect((await pc.worker.check())!.added.map((r) => r.rseq)).toEqual([103]);
+    pc.sync();
+    await free();
+    await phone.worker.check();
+    phone.sync();
+    later(200_000);
+    phone.sync();
+    await phone.worker.check();
+    expect(pc.rseqs()).toEqual([101, 103]);
+    expect(phone.rseqs()).toEqual([102]);
+  }, 20_000);
+
+  it("без ответа облака чек ждёт, а не записывается наугад", async () => {
+    const { device, pc, later } = await pair();
+    await pc.sell();
+    device.punch({ total: 1040, items: [MILK] });
+    for (let i = 0; i < 3; i++) {
+      expect(await pc.worker.check()).toBeNull();
+      later(300_000);
+    }
+    expect(pc.rseqs()).toEqual([101]);
+    expect(pc.worker.pause()).toBe(60_000);
+  });
+
+  it("одна касса в точке не ждёт никого", async () => {
+    const { device, pc } = await pair();
+    await pc.sell();
+    pc.worker.answered({ tills: 1, turn: 0, asked: [], known: [] });
+    device.punch({ total: 1040, items: [MILK] });
+    expect((await pc.worker.check())!.added.map((r) => r.rseq)).toEqual([102]);
+    expect(pc.worker.pause()).toBe(5_000);
   });
 });

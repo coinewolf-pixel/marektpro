@@ -2,7 +2,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetFileStoreForTestsAsync } from "../file-store";
 import { emptyDatabase } from "../types";
-import { applyStockBatch, cancelDelivery, dashboard, deleteProduct, getDelivery, getStore, ingestSyncEvents, listDeliveries, listProducts, listReceipts, listShifts, pullCatalog, registerStore, upsertProduct } from "../domain";
+import { applyStockBatch, bindTerminal, cancelDelivery, dashboard, deleteProduct, getDelivery, getStore, ingestSyncEvents, listDeliveries, listProducts, listReceipts, listShifts, parseDeviceAsk, pullCatalog, registerStore, upsertProduct } from "../domain";
 
 let phoneSeq = 0;
 async function shop(email: string) {
@@ -64,6 +64,30 @@ describe("till events become receipts, stock and shifts the owner sees on the we
     expect(closed).toMatchObject({ salesCount: 1, salesAmd: 750, returnsAmd: 250, cashAmd: 500, cardAmd: 0 });
     const dash = await dashboard(storeId, "all", "all");
     expect(JSON.stringify(dash)).toContain("750");
+  });
+
+  it("tells a till which receipts found on a shared ՀԴՄ belong to its neighbour", async () => {
+    const { storeId, product } = await shop("sync-shared@shop.am");
+    const branch = (await pullCatalog(storeId)).branch!;
+    await bindTerminal({ storeId, deviceId: "pc-1", branchId: branch.id });
+    const ask = parseDeviceAsk("31008940:102,103,103,0");
+    expect(ask).toEqual([{ crn: "31008940", rseq: 102 }, { crn: "31008940", rseq: 103 }]);
+    await ingestSyncEvents(storeId, [ev(storeId, "k-s", "SALE_COMPLETED", {
+      receiptId: "s", shiftId: "sh", cashierId: "c1", totalAmd: 250, cashAmd: 250, cardAmd: 0, fiscal: { rseq: 102, crn: "31008940", fiscal: "F" }, createdAt: new Date().toISOString(),
+      items: [{ rpid: 0, productId: product.id, qty: 1, unitPriceAmd: 250, lineTotalAmd: 250 }],
+    })]);
+    expect((await pullCatalog(storeId, undefined, { deviceId: "pc-1", deviceAsk: ask })).device).toEqual({ tills: 1, turn: 0, asked: [102, 103], known: [102] });
+    expect((await pullCatalog(storeId, undefined, { deviceId: "pc-1" })).device).toEqual({ tills: 1, turn: 0, asked: [], known: [] });
+    // чек другого магазина с тем же номером сюда не попадает
+    const other = await shop("sync-shared2@shop.am");
+    const place = (await pullCatalog(other.storeId)).branch!;
+    await bindTerminal({ storeId: other.storeId, deviceId: "pc-2", branchId: place.id });
+    expect((await pullCatalog(other.storeId, undefined, { deviceId: "pc-2", deviceAsk: ask })).device?.known).toEqual([]);
+  });
+
+  it("parses a device question strictly", () => {
+    for (const bad of [null, "", "31008940", "a b:1", "31008940:1;2", `${"9".repeat(40)}:1`]) expect(parseDeviceAsk(bad)).toEqual([]);
+    expect(parseDeviceAsk(`1:${Array.from({ length: 90 }, (_, i) => i + 1).join(",")}`)).toHaveLength(50);
   });
 
   it("counts a receipt punched on the ՀԴՄ itself once, whichever till reads it", async () => {

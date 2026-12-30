@@ -1466,10 +1466,10 @@ function HardwareView({ locale, settings, isOwner, onSaved }: { locale: Locale; 
       </section>
         <DeviceSalesCard
           locale={locale}
-          auto={Boolean(form.deviceSalesAuto)}
-          onAuto={(deviceSalesAuto) => {
-            setForm({ ...form, deviceSalesAuto });
-            void window.marketpro.saveSettings({ deviceSalesAuto }).then(onSaved);
+          auto={Boolean(form.deviceSalesLive)}
+          onAuto={(deviceSalesLive) => {
+            setForm({ ...form, deviceSalesLive });
+            void window.marketpro.saveSettings({ deviceSalesLive }).then(onSaved);
           }}
         />
         <UpdateSettingsCard locale={locale} />

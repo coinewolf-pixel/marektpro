@@ -80,6 +80,7 @@ export interface MarketProBridge {
   resolvePendingFiscal(id: string, rseq: number | null): Promise<PendingFiscal[]>;
   /** С какого номера читать чеки, пробитые прямо на ՀԴՄ. */
   deviceSalesStart(): Promise<number>;
+  deviceSalesStatus(): Promise<import("./types.js").DeviceSalesStatus>;
   readDeviceSales(from?: number): Promise<import("./types.js").DeviceSalesPage>;
   /** Записывает прочитанное продажами: склад, смена, кабинет. */
   addDeviceSales(): Promise<import("./types.js").DeviceSalesResult>;

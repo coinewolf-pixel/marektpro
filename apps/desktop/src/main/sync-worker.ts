@@ -19,6 +19,15 @@ export interface SyncPullResponse {
   store?: { id?: string; publicId?: string; industries?: string[]; allIndustries?: boolean };
   branch?: { id?: string; publicId?: string };
   terminal?: { id?: string; publicId?: string; bindToken?: string };
+  device?: DeviceAnswer | null;
+}
+
+/** Ответ облака про чеки, найденные в ՀԴՄ: сколько касс в точке, какая эта по очереди и что уже записано. */
+export interface DeviceAnswer {
+  tills: number;
+  turn: number;
+  asked: number[];
+  known: number[];
 }
 
 export interface SyncWorkerOptions {
@@ -27,6 +36,9 @@ export interface SyncWorkerOptions {
   fetchImpl?: typeof fetch;
   intervalMs?: number;
   now?: () => number;
+  /** Чеки из ՀԴՄ, которые мог пробить сосед: «номер аппарата:номера чеков». */
+  deviceAsk?: () => string;
+  onDevice?: (answer: DeviceAnswer) => void;
 }
 
 const PUSH_SIZE = 50;
@@ -310,6 +322,8 @@ export class SyncWorker {
     if (settings.deviceId) params.set("deviceId", settings.deviceId);
     if (settings.branchId) params.set("branchId", settings.branchId);
     params.set("catalogVersion", db.getMeta("masterCatalogVersion"));
+    const ask = this.options.deviceAsk?.();
+    if (ask) params.set("device", ask);
     const query = params.toString() ? `?${params.toString()}` : "";
     const res = await this.fetchImpl(`${trimSlash(settings.cloudUrl)}/api/sync/pull${query}`, {
       method: "GET",
@@ -324,6 +338,7 @@ export class SyncWorker {
     if (Array.isArray(body.products) && body.products.length > 0) {
       db.applyCatalogPull(body.products, { stock });
     }
+    if (body.device) this.options.onDevice?.(body.device);
     if (Array.isArray(body.suppliers)) db.rememberSuppliers(body.suppliers);
     if (body.serverTime) db.setMeta("catalogCursor", body.serverTime);
     if (stock) db.setMeta("stockSynced", "1");

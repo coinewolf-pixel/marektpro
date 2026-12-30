@@ -2057,17 +2057,41 @@ function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: 
 export const CLOUD_FEATURES: string[] = [CLOUD_FEATURE_STOCK];
 const PULL_OVERLAP_MS = 2 * 60_000;
 
+/** Касса, которая столько не выходила на связь, аппаратом уже не пользуется. */
+const TILL_ACTIVE_MS = 14 * 24 * 3_600_000;
+const DEVICE_ASK_MAX = 50;
+
+/** Вопрос кассы про чеки, найденные в ՀԴՄ: «31008940:102,103». */
+export function parseDeviceAsk(value: string | null): Array<{ crn: string; rseq: number }> {
+  const [, crn = "", list = ""] = /^([\w-]{1,32}):([\d,]*)$/.exec(value ?? "") ?? [];
+  return [...new Set(list.split(",").map(Number))].filter((rseq) => Number.isSafeInteger(rseq) && rseq > 0 && rseq < 2 ** 31).slice(0, DEVICE_ASK_MAX).map((rseq) => ({ crn, rseq }));
+}
+
+/**
+ * С одним ՀԴՄ могут работать компьютер и телефон. Чек, найденный в аппарате, мог пробить сосед,
+ * поэтому касса спрашивает, какие номера уже записаны и какая она по очереди.
+ */
+function deviceAnswer(db: Awaited<ReturnType<typeof readDb>>, terminal: Terminal, ask: Array<{ crn: string; rseq: number }>) {
+  const alive = Date.now() - TILL_ACTIVE_MS;
+  const tills = db.terminals
+    .filter((t) => t.branchId === terminal.branchId && t.deviceId && (t.id === terminal.id || Date.parse(t.lastSeenAt ?? t.boundAt ?? "") > alive))
+    .map((t) => t.id)
+    .sort();
+  const known = ask.filter((q) => db.receipts.some((r) => r.storeId === terminal.storeId && r.hdmCrn === q.crn && r.hdmRseq === q.rseq)).map((q) => q.rseq);
+  return { tills: tills.length, turn: tills.indexOf(terminal.id), asked: ask.map((q) => q.rseq), known };
+}
+
 export async function pullCatalog(
   storeId: string,
   since?: string,
-  meta?: { deviceId?: string; branchId?: string; terminalId?: string; catalogVersion?: string }
+  meta?: { deviceId?: string; branchId?: string; terminalId?: string; catalogVersion?: string; deviceAsk?: Array<{ crn: string; rseq: number }> }
 ) {
   // время до чтения базы, а выборка с запасом: правка, которая сохранялась в этот момент, не потеряется
   const serverTime = nowIso();
   await ensureMasterCatalogSeeded();
   const sinceMs = since ? Date.parse(since) : NaN;
   const from = Number.isFinite(sinceMs) ? new Date(sinceMs - PULL_OVERLAP_MS).toISOString() : "";
-  const db = await readDb({ store: storeId, products: { updatedFrom: from }, deliveries: { latest: { limit: DELIVERIES_SHOWN, from } } });
+  const db = await readDb({ store: storeId, products: { updatedFrom: from }, deliveries: { latest: { limit: DELIVERIES_SHOWN, from } }, sales: { fiscal: meta?.deviceAsk ?? [] } });
   const owner = db.stores.find((s) => s.id === storeId);
   if (owner) assertStoreActive(owner);
   let terminal: Terminal | undefined;
@@ -2112,6 +2136,7 @@ export async function pullCatalog(
     /** Новые поставщики с прошлой сверки: касса подсказывает их при приёмке. */
     suppliers: [...new Set(db.deliveries.map((d) => d.supplier).filter(Boolean))],
     features: CLOUD_FEATURES,
+    device: terminal ? deviceAnswer(db, terminal, meta?.deviceAsk ?? []) : null,
     serverTime,
   };
 }

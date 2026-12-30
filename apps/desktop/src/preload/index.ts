@@ -51,6 +51,7 @@ const bridge: MarketProBridge = {
   listPendingFiscal: () => ipcRenderer.invoke("fiscal:pending"),
   recheckPendingFiscal: () => ipcRenderer.invoke("fiscal:recheck"),
   deviceSalesStart: () => ipcRenderer.invoke("deviceSales:start"),
+  deviceSalesStatus: () => ipcRenderer.invoke("deviceSales:status"),
   readDeviceSales: (from) => ipcRenderer.invoke("deviceSales:read", from),
   addDeviceSales: () => ipcRenderer.invoke("deviceSales:add"),
   onDeviceSales: (listener) => {
