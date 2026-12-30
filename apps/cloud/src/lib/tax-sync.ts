@@ -9,7 +9,7 @@ import { seal, unseal } from "./secret-box";
 import { shared } from "./shared-state";
 import { taxMessage } from "./tax-words";
 import { TAX_PAGE, TaxError, taxList, taxLogin, taxXml, type TaxListItem } from "./tax-client";
-import { tunnelTill } from "./tax-tunnel";
+import { tunnelReady } from "./tax-tunnel";
 import { activeTaxAccounts, addTaxInvoice, dropTaxAccount, markTaxAccount, saveTaxAccount, setTaxStatus, taxAccount, taxInvoicesSince, taxStatuses, type TaxAccount } from "./tax-store";
 
 /**
@@ -42,7 +42,7 @@ export interface TaxState {
   running: boolean;
   /** Сколько новых счетов загружено за текущий проход. */
   loaded: number;
-  /** Касса, через которую можно войти в налоговую, сейчас на связи. */
+  /** Касса или программа бухгалтера, через которую можно войти в налоговую, сейчас на связи. */
   till: boolean;
 }
 
@@ -60,7 +60,7 @@ export async function taxState(storeId: string): Promise<TaxState> {
   const now = running.get(storeId);
   return {
     connected: Boolean(account), tin: account?.tin ?? "", login: account?.login ?? "", blocked: account?.blocked ?? false, error: account?.error ?? "",
-    syncedAt: account?.syncedAt ?? null, running: Boolean(now), loaded: now?.loaded ?? 0, till: Boolean(tunnelTill(storeId)),
+    syncedAt: account?.syncedAt ?? null, running: Boolean(now), loaded: now?.loaded ?? 0, till: tunnelReady(storeId),
   };
 }
 
