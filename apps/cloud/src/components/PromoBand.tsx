@@ -35,8 +35,11 @@ function Countdown({ until }: { until: number }) {
   );
 }
 
-/** Акция «год со скидкой»: самая доступная цена, срок и отсчёт. Закончившаяся акция исчезает сама. */
-export function PromoBand({ plans, offer, note, action }: { plans: PublicPlan[]; offer: YearOffer; note?: string; action?: ReactNode }) {
+/**
+ * Акция «год со скидкой»: самая доступная цена, срок и отсчёт. Закончившаяся акция исчезает сама.
+ * На праздники (`festive`) это подарок: красная бумага, золотой бант и ценник, как на полке магазина.
+ */
+export function PromoBand({ plans, offer, note, action, festive = false }: { plans: PublicPlan[]; offer: YearOffer; note?: string; action?: ReactNode; festive?: boolean }) {
   const { t, locale } = useLocale();
   const cheapest = [...plans].filter((p) => p.priceAmd > 0).sort((a, b) => a.priceAmd - b.priceAmd)[0];
   if (!cheapest || !promoActive(offer)) return null;
@@ -48,6 +51,42 @@ export function PromoBand({ plans, offer, note, action }: { plans: PublicPlan[];
       .replace("{price}", formatAmdAmount(price.amountAmd))
       .replace("{full}", formatAmdAmount(price.fullAmd))
       .replace("{day}", formatAmdAmount(perDayAmd(price.amountAmd, 12)));
+  const amd = t("common.amd");
+  if (festive)
+    return (
+      <section className="gift" aria-labelledby="gift-title">
+        <div className="gift-front">
+          <div className="gift-tag">
+            <p className="gift-plan">{locale === "hy" ? cheapest.nameHy : cheapest.nameRu}</p>
+            <p className="gift-price">
+              {formatAmdAmount(price.amountAmd)} <span>{amd}</span>
+            </p>
+            <p className="gift-term">
+              {t("gift.year")}{" "}
+              <s>
+                {formatAmdAmount(price.fullAmd)} {amd}
+              </s>
+            </p>
+            <p className="gift-day">{fill(t("gift.day"))}</p>
+            <b className="gift-percent">−{offer.promo.percent}%</b>
+          </div>
+          <img className="gift-bow" src="/holiday/bow.webp" width={620} height={517} alt="" />
+        </div>
+        <div className="gift-text">
+          <h2 id="gift-title">{t("gift.title")}</h2>
+          <p className="gift-lead">{fill(t("gift.lead"))}</p>
+          <p>{t("gift.month").replace("{price}", formatAmdAmount(cheapest.priceAmd))}</p>
+          {note ? <p>{note}</p> : null}
+          <div className="gift-end">
+            <div>
+              <p className="gift-left">{t("promo.left")}</p>
+              <Countdown until={promoEnd(offer)} />
+            </div>
+            {action}
+          </div>
+        </div>
+      </section>
+    );
   return (
     <section className="promo" aria-label={fill(t("promo.title"))}>
       <div className="promo-percent" aria-hidden="true">
