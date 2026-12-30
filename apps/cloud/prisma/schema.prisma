@@ -108,6 +108,8 @@ model Store {
   supplierItems SupplierItem[]
   expenses Expense[]
   moneyLines MoneyLine[]
+  taxAccount TaxAccount?
+  taxInvoices TaxInvoice[]
 
   @@index([organizationId])
 }
@@ -461,6 +463,38 @@ model MoneyLine {
 
   @@unique([storeId, key])
   @@index([storeId, state])
+}
+
+/// Вход магазина в e-Invoicing налоговой. Пароль зашифрован ключом сервера и наружу не отдаётся.
+model TaxAccount {
+  storeId     String    @id
+  store       Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  tin         String
+  login       String
+  password    String
+  /// Налоговая не приняла пароль: сами больше не пробуем, чтобы вход не заблокировали.
+  blocked     Boolean   @default(false)
+  error       String    @default("")
+  syncedAt    DateTime?
+  connectedAt DateTime  @default(now())
+}
+
+/// Полученный магазином счёт, загруженный из e-Invoicing.
+model TaxInvoice {
+  id        String   @id @default(uuid())
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  /// Номер записи у налоговой.
+  taxId     String
+  status    String
+  /// День поставки, ГГГГ-ММ-ДД.
+  day       String
+  /// Сам счёт: поставщик, номер, строки.
+  doc       Json
+  createdAt DateTime @default(now())
+
+  @@unique([storeId, taxId])
+  @@index([storeId, day])
 }
 
 /// Какой товар магазина стоит за строкой счёта поставщика: в e-Invoicing штрихкодов нет, связь запоминается.

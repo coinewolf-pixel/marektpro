@@ -32,6 +32,8 @@ import { EMPTY_PRODUCT, ProductDrawer, findBarcode, type CabinetProduct, type Pr
 import type { BranchOption } from "@/components/BranchFilter";
 import { fetchDeliveries, type DeliveryRow } from "@/components/DeliveryLog";
 import type { OpenInvoice } from "@/lib/einvoices";
+import { formatDateTime } from "@/lib/format";
+import { taxMessage } from "@/lib/tax-words";
 import { labelSize, printLabels, rememberLabelSize } from "@/lib/print-labels";
 import { unitLabel } from "@/lib/units";
 
@@ -58,6 +60,17 @@ function loadDraft(): Draft {
   return newDraft();
 }
 
+/** Счета, которые сайт сам взял из e-Invoicing. */
+interface TaxInbox {
+  connected: boolean;
+  blocked: boolean;
+  error: string;
+  syncedAt: string | null;
+  running: boolean;
+  loaded: number;
+  invoices: OpenInvoice[];
+}
+
 /** Приёмка на склад сканером: скан прибавляет штуку, весовая этикетка прибавляет вес, новый код ждёт карточку. */
 export function ReceivePanel({ role, products, branches, branchId, onChanged }: {
   role: Role;
@@ -81,6 +94,8 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   const [target, setTarget] = useState("");
   /** Счета из файла e-Invoicing, пока по ним принимают товар. */
   const [invoices, setInvoices] = useState<OpenInvoice[] | null>(null);
+  const [tax, setTax] = useState<TaxInbox | null>(null);
+  const [fromTax, setFromTax] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const canCost = hasPermission(role, "cost_view");
   const canPay = hasPermission(role, "payables");
@@ -92,6 +107,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   const totalQty = roundQty(known.reduce((sum, line) => sum + line.qty, 0));
   const costOf = (line: ReceiveLine) => line.costPriceAmd ?? byId.get(line.productId ?? "")?.costPriceAmd ?? null;
   const total = deliveryTotal(known.map((line) => ({ qty: line.qty, costPriceAmd: costOf(line) })));
+  const waiting = tax?.invoices.filter((invoice) => !invoice.problem).length ?? 0;
   const suppliers = [...new Set(past.map((row) => row.supplier).filter(Boolean))].sort();
   const twice = sameDelivery(past.filter((row) => !row.canceledAt), draft.delivery);
   const setDelivery = (values: Partial<DeliveryInfo>) => setDraft((prev) => ({ ...prev, delivery: { ...prev.delivery, ...values } }));
@@ -122,6 +138,19 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
       });
     }
   }, [nameless]);
+
+  async function loadTax() {
+    const res = canCost ? await fetch("/api/tax/invoices").catch(() => null) : null;
+    if (res?.ok) setTax((await res.json()) as TaxInbox);
+  }
+  useEffect(() => {
+    void loadTax();
+  }, [canCost]);
+  useEffect(() => {
+    if (!tax?.running) return;
+    const timer = window.setTimeout(() => void loadTax(), 4000);
+    return () => window.clearTimeout(timer);
+  }, [tax]);
 
   async function loadPast() {
     const rows = await fetchDeliveries("all");
@@ -158,7 +187,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
     return product ? `${name(product)} · ${qty} ${unitLabel(product.unit, t)}` : `${names[lastCode] || lastCode} · ${t(names[lastCode] ? "receive.inBase" : "receive.unknown")}`;
   };
   const latest = useRef({ scan, blocked: false });
-  latest.current = { scan, blocked: Boolean(form) || busy || Boolean(invoices) };
+  latest.current = { scan, blocked: Boolean(form) || busy || Boolean(invoices) || fromTax };
   useEffect(
     () => attachScanner(window as unknown as ScanTarget, (code) => latest.current.scan(code), () => latest.current.blocked),
     []
@@ -232,6 +261,37 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   const perPiece = (received ?? []).map(({ product, qty }) => ({ product, copies: Number.isInteger(qty) && product.unit === "հատ" ? qty : 1 }));
   const pieces = perPiece.reduce((sum, row) => sum + row.copies, 0);
 
+  if (fromTax && tax) {
+    return (
+      <EInvoicePanel
+        {...{ role, products, branches, branchId }}
+        invoices={tax.invoices}
+        title={t("tax.title")}
+        note={
+          <div className="row tax-acts">
+            <span className="muted">{tax.running ? t("tax.running").replace("{n}", String(tax.loaded)) : tax.syncedAt ? t("tax.updated").replace("{time}", formatDateTime(tax.syncedAt)) : t("tax.never")}</span>
+            {tax.blocked ? null : (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={tax.running}
+                onClick={() => {
+                  setTax({ ...tax, running: true, loaded: 0 });
+                  void fetch("/api/tax/invoices", { method: "POST" }).catch(() => null);
+                }}
+              >
+                {t("tax.refresh")}
+              </button>
+            )}
+            {tax.error ? <span className="tag warn">{taxMessage(tax.error, locale)}</span> : null}
+            {tax.blocked ? <span className="banner warn">{t("tax.blocked")}</span> : null}
+          </div>
+        }
+        onChanged={async () => void (await Promise.all([onChanged(), loadPast(), loadTax()]))}
+        onClose={() => setFromTax(false)}
+      />
+    );
+  }
   if (invoices) {
     return (
       <EInvoicePanel
@@ -245,6 +305,15 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
     <section className="receive">
       <div className="receive-intro">
         <p className="muted">{t("receive.hint")}</p>
+        {tax?.connected ? (
+          <button type="button" className={`btn ${waiting ? "btn-primary" : "btn-ghost"}`} onClick={() => setFromTax(true)}>
+            <Icon name="receipts" size={18} /> {t("tax.title")}: {waiting}
+          </button>
+        ) : tax && hasPermission(role, "tax_account") ? (
+          <a className="btn btn-ghost" href="/app/settings#e-invoicing">
+            {t("tax.connect")}
+          </a>
+        ) : null}
         {canCost ? <EInvoiceButton onOpen={setInvoices} onError={setError} /> : null}
       </div>
       <div className="invoice-head">

@@ -9,5 +9,7 @@ export async function register() {
     startBillingSchedule();
     const { startOpenCatalogSchedule } = await import("./lib/open-catalog");
     startOpenCatalogSchedule();
+    const { startTaxSchedule } = await import("./lib/tax-sync");
+    startTaxSchedule();
   }
 }
