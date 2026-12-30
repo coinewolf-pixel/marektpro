@@ -13,8 +13,13 @@ interface FakeReceipt {
   cash: number;
   card: number;
   partial: number;
-  items: Array<{ name: string; qty: number; total: number }>;
+  items: Array<{ name: string; qty: number; total: number; code?: string; adg?: string; dep?: number; unit?: string; price?: number; rpid?: number }>;
   returnOf?: number;
+  /** Вид продажи, если это не обычный чек: предоплата. */
+  saleType?: string;
+  /** Как аппарат называет время: секунды или миллисекунды. */
+  time?: number;
+  marks?: string[];
 }
 
 export interface FakeHdmOptions {
@@ -53,6 +58,13 @@ export class FakeHdm {
   async stop(): Promise<void> {
     for (const socket of this.sockets) socket.destroy();
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
+  }
+
+  /** Чек, пробитый прямо на аппарате: программа о нём не знает. */
+  punch(receipt: Partial<FakeReceipt> & Pick<FakeReceipt, "total">): number {
+    const rseq = receipt.rseq ?? this.next();
+    this.receipts.push({ type: "sale", cash: receipt.total - (receipt.card ?? 0), card: 0, partial: 0, items: [], ...receipt, rseq });
+    return rseq;
   }
 
   get sales() {
@@ -108,7 +120,10 @@ export class FakeHdm {
     if (op === HDM_OP.LOOKUP_RETURN) {
       const found = this.receipts.find((r) => r.rseq === Number(body.receiptId));
       if (!found || body.crn !== FAKE_CRN) return 174;
-      return { rseq: found.rseq, ta: String(found.total), cash: String(found.cash), card: String(found.card), ppa: String(found.partial), saleType: found.type === "return" ? "2" : "0", ref: String(found.returnOf ?? 0) };
+      return { rseq: found.rseq, ta: String(found.total), cash: String(found.cash), card: String(found.card), ppa: String(found.partial), saleType: found.saleType ?? (found.type === "return" ? "2" : "0"), ref: String(found.returnOf ?? 0), time: found.time ?? 1_798_000_000,
+        ...(found.marks ? { eMarks: found.marks } : {}),
+        // §4.5.6: у чека без товаров totals пустой, числа приходят строками
+        totals: found.items.length === 0 ? null : found.items.map((item, i) => ({ rpid: String(item.rpid ?? i), gc: item.code ?? "", gn: item.name, qty: String(item.qty), p: String(item.price ?? item.total / item.qty), mu: item.unit ?? "հատ", adg: item.adg ?? null, did: String(item.dep ?? 1), tt: String(item.total) })) };
     }
     return {};
   }
@@ -132,7 +147,7 @@ export class FakeHdm {
         else return 173;
       }
       total = roundMoney(total + line);
-      items.push({ name: item.productName, qty: item.qty, total: line });
+      items.push({ name: item.productName, qty: item.qty, total: line, code: item.productCode, adg: item.adgCode, dep: item.dep, unit: item.unit, price: item.price });
     }
     const { paidAmount: cash, paidAmountCard: card = 0, partialAmount: partial = 0 } = body;
     if (this.options.rejectCash && cash > 0) return 188;

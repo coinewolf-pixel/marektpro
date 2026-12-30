@@ -9,10 +9,12 @@ import {
   buildReportPayload,
   buildReturnPayload,
   buildSalePayload,
+  parseDeviceReceipt,
   SALE_WIRE_VARIANTS,
   toDecimalJson,
   type BuildReturnPayloadInput,
   type BuildSalePayloadInput,
+  type DeviceReceipt,
   type HdmReportPeriod,
   type HdmTerminalConfig,
 } from "@marketpro/hdm-protocol";
@@ -62,6 +64,23 @@ export interface PrintedQuery {
 
 export type PrintedAnswer = { state: "printed"; rseq: number; crn: string } | { state: "absent" } | { state: "unknown" };
 
+export interface StoredQuery {
+  crn: string;
+  from: number;
+  limit: number;
+  skip?: (rseq: number) => boolean;
+}
+
+export interface StoredReceipts {
+  receipts: DeviceReceipt[];
+  /** До какого номера включительно аппарат проверен. */
+  upTo: number;
+  /** Дошли до предела за один раз, дальше могут быть ещё чеки. */
+  more: boolean;
+}
+
+/** Номер без чека ещё не конец: за ним проверяем два следующих. */
+const STORED_GAP = 2;
 const CASH_RECHECK_MS = 24 * 3_600_000;
 const PRINTED_LOOKAHEAD = 5;
 
@@ -97,6 +116,8 @@ export interface HdmClient {
   login(): Promise<void>;
   logout(): Promise<void>;
   findPrinted?(query: PrintedQuery): Promise<PrintedAnswer>;
+  /** Чеки из памяти аппарата по порядку номеров, начиная с `from`. Номера из `skip` не спрашиваем. */
+  readReceipts?(query: StoredQuery): Promise<StoredReceipts>;
   /** Номер первого кода маркировки, который аппарат не принимает, или -1. */
   findBadEmark?(codes: string[]): Promise<number>;
 }
@@ -507,15 +528,7 @@ export class TcpHdmClient implements HdmClient {
   findPrinted(query: PrintedQuery): Promise<PrintedAnswer> {
     return this.serial(async () => {
       this.close();
-      const read = async (receiptId: number) => {
-        await this.ensureSession();
-        try {
-          return await this.exchange(HDM_OP.LOOKUP_RETURN, { seq: this.nextSeq(), crn: query.crn, receiptId: String(receiptId) });
-        } catch (err) {
-          if (err instanceof Error && /response code \d+/.test(err.message)) return null;
-          throw err;
-        }
-      };
+      const read = (receiptId: number) => this.readStored(query.crn, receiptId);
       // аппарат должен уметь найти прошлый чек: только тогда ответ «нет такого» про следующий чему-то доказывает
       const knowsLast = Boolean(await read(query.afterRseq));
       for (let rseq = query.afterRseq + 1; rseq <= query.afterRseq + PRINTED_LOOKAHEAD; rseq += 1) {
@@ -527,6 +540,38 @@ export class TcpHdmClient implements HdmClient {
         }
       }
       return { state: "unknown" };
+    });
+  }
+
+  /** Чек из памяти аппарата; `null`: такого номера нет. Op 10 только читает. */
+  private async readStored(crn: string, receiptId: number): Promise<Record<string, unknown> | null> {
+    await this.ensureSession();
+    try {
+      return await this.exchange(HDM_OP.LOOKUP_RETURN, { seq: this.nextSeq(), crn, receiptId: String(receiptId) });
+    } catch (err) {
+      if (err instanceof Error && /response code \d+/.test(err.message)) return null;
+      throw err;
+    }
+  }
+
+  readReceipts(query: StoredQuery): Promise<StoredReceipts> {
+    return this.serial(async () => {
+      this.close();
+      const receipts: DeviceReceipt[] = [];
+      let upTo = query.from - 1;
+      let missing = 0;
+      for (let rseq = query.from; rseq < query.from + query.limit; rseq += 1) {
+        const raw = query.skip?.(rseq) ? undefined : await this.readStored(query.crn, rseq);
+        if (raw === null) {
+          missing += 1;
+          if (missing > STORED_GAP) return { receipts, upTo, more: false };
+          continue;
+        }
+        missing = 0;
+        upTo = rseq;
+        if (raw) receipts.push(parseDeviceReceipt(query.crn, rseq, raw));
+      }
+      return { receipts, upTo, more: true };
     });
   }
 

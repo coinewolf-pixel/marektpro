@@ -399,3 +399,30 @@ export interface HelpInfo {
   store: string;
   ip: string;
 }
+
+/** Чек, пробитый прямо на ՀԴՄ, как его видит владелец перед добавлением. */
+export interface DeviceSaleRow {
+  rseq: number;
+  kind: "sale" | "return" | "prepayment";
+  createdAt: string;
+  totalAmd: number;
+  lines: Array<{ name: string; qty: number; unit: string; totalAmd: number; known: boolean }>;
+  /** ready: добавится; остальное объясняет, почему нет. */
+  state: "ready" | "simple" | "prepayment" | "returnUnknown" | "noCode";
+}
+
+export interface DeviceSalesPage {
+  from: number;
+  upTo: number;
+  /** Прочитано не всё: после добавления нажать ещё раз. */
+  more: boolean;
+  rows: DeviceSaleRow[];
+}
+
+export interface DeviceSalesResult {
+  added: number;
+  /** Сколько новых товаров появилось из чеков. */
+  products: number;
+  /** Номера чеков, которые добавить не вышло. */
+  left: number[];
+}

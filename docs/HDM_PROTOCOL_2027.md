@@ -111,6 +111,16 @@ Since 01.01.2027 most groceries, sweets, frozen food, cosmetics, phones, tyres a
 - One code is sold once: table `emarks` in the till's SQLite. A return frees it and finds the receipt by the pack itself.
 - A missing code never blocks the sale: the cashier sees which packs are left and may sell without it.
 
+### Receipts punched on the device itself
+A device in standard mode sells without the program (its own keyboard, its own scanner) and tells nobody. Its memory keeps every receipt, and Op 10 returns one whole by number: goods, codes, quantities, sums, card part, E-Mark codes. «Devices → Receipts punched on the ՀԴՄ» (`main/device-sales.ts`, `parseDeviceReceipt`) uses that:
+- The device works either in standard or in integration mode (§3), so this is not live: sell on the device, switch «Integration» on, press the button.
+- Numbers are read in order from the last handled one (`meta.deviceRead`), numbers the till already has are skipped, two missing numbers in a row are tolerated. Nothing is printed.
+- A line is matched by barcode, then by exact name. A short device code («001») alone proves nothing. An unknown item becomes a product only with a valid ԱՏԳ code and department from the receipt.
+- Sums are taken from the receipt to the hundredth, never recalculated (`paidAmd`).
+- Receipts without goods, prepayments and returns of unknown receipts are listed and logged, never guessed.
+- The same device receipt is counted once in the cabinet even if two tills read it (`crn` + `rseq`).
+- Not yet confirmed on a real device: whether Op 10 returns receipts punched in standard mode.
+
 ### When the device does not answer
 A lost connection after Op 4 or Op 6 does not mean the receipt was not printed. The till writes `fiscal_pending` before printing and removes it in the same transaction that stores the receipt. On silence it reads the next receipt number with Op 10: found with the same total → recorded; the last known receipt is readable and the next is not → not printed (cash only); otherwise the cashier answers from the paper.
 

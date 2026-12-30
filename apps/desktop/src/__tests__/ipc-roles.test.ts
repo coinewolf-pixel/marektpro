@@ -48,7 +48,7 @@ describe("roles inside the till program", () => {
     const shift = await call("shift:get");
     expect(shift.shift).not.toBeNull();
     expect(shift.totals).toBeNull();
-    for (const name of ["receipts:list", "shift:xReport", "shift:close", "products:delete", "stock:receive", "settings:save", "hardware:testHdm"]) await refused(name, "x");
+    for (const name of ["receipts:list", "shift:xReport", "shift:close", "products:delete", "stock:receive", "settings:save", "hardware:testHdm", "deviceSales:start", "deviceSales:read", "deviceSales:add"]) await refused(name, "x");
     await refused("shift:cash", false, 1000, "out");
     await refused("returns:commit", { originalReceiptId: "x", items: [] });
     expect(hdm.printReport).not.toHaveBeenCalled();
@@ -58,6 +58,7 @@ describe("roles inside the till program", () => {
 
   it("lets the warehouse work with goods only", async () => {
     await login("stock-1", "2222");
+    for (const name of ["deviceSales:start", "deviceSales:read", "deviceSales:add"]) await refused(name);
     expect((await call("products:list")).length).toBeGreaterThan(0);
     for (const name of ["checkout:sale", "queues:list", "receipts:list", "shift:get", "shift:open", "settings:save"]) await refused(name, {});
   });
