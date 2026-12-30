@@ -26,6 +26,8 @@ export interface FakeHdmOptions {
   /** Аппарат, который отказывает наличным кодом 188 и принимает их только как частичную оплату. */
   rejectCash?: boolean;
   firstRseq?: number;
+  /** Содержимое возвратов этот аппарат по Op 10 не показывает (код 182). */
+  hideReturns?: boolean;
   /** Коды маркировки, которых нет в системе E-Mark. */
   badEmarks?: string[];
 }
@@ -38,6 +40,8 @@ export class FakeHdm {
   readonly receipts: FakeReceipt[] = [];
   readonly requests: Array<{ op: number; body: Record<string, any>; code: number }> = [];
   port = 0;
+  /** На любой вопрос о чеке аппарат отвечает этим кодом. */
+  lookupCode = 0;
   /** Следующий чек напечатается, а связь оборвётся до ответа. */
   dropAfterPrint = false;
   /** Связь оборвётся до печати. */
@@ -119,7 +123,9 @@ export class FakeHdm {
     if (op === HDM_OP.RETURN_RECEIPT) return this.refuseEmarks(body.eMarks) ?? this.giveBack(body);
     if (op === HDM_OP.LOOKUP_RETURN) {
       const found = this.receipts.find((r) => r.rseq === Number(body.receiptId));
+      if (this.lookupCode) return this.lookupCode;
       if (!found || body.crn !== FAKE_CRN) return 174;
+      if (found.type === "return" && this.options.hideReturns) return 182;
       return { rseq: found.rseq, ta: String(found.total), cash: String(found.cash), card: String(found.card), ppa: String(found.partial), saleType: found.saleType ?? (found.type === "return" ? "2" : "0"), ref: String(found.returnOf ?? 0), time: found.time ?? 1_798_000_000,
         ...(found.marks ? { eMarks: found.marks } : {}),
         // §4.5.6: у чека без товаров totals пустой, числа приходят строками

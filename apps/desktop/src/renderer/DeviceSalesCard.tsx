@@ -9,10 +9,11 @@ const WHY: Partial<Record<DeviceSaleRow["state"], DesktopI18nKey>> = {
   prepayment: "ds.prepayment",
   returnUnknown: "ds.returnUnknown",
   noCode: "ds.noCode",
+  unreadable: "ds.unreadable",
 };
 
 /** Продажи, пробитые прямо на аппарате: читаем из его памяти, показываем и только потом записываем. */
-export function DeviceSalesCard({ locale }: { locale: Locale }) {
+export function DeviceSalesCard({ locale, auto, onAuto }: { locale: Locale; auto: boolean; onAuto: (on: boolean) => void }) {
   const api = window.marketpro;
   const [from, setFrom] = useState("");
   const [page, setPage] = useState<DeviceSalesPage | null>(null);
@@ -27,6 +28,8 @@ export function DeviceSalesCard({ locale }: { locale: Locale }) {
     <section className="block">
       <h3>{dt(locale, "ds.title")}</h3>
       <p className="hint">{dt(locale, "ds.hint")}</p>
+      <label className="check"><input type="checkbox" checked={auto} onChange={(e) => onAuto(e.target.checked)} /> {dt(locale, "ds.auto")}</label>
+      {auto ? <p className="hint">{dt(locale, "ds.autoHint")}</p> : null}
       <div className="row">
         <label className="ds-from">
           {dt(locale, "ds.from")}
@@ -58,7 +61,7 @@ export function DeviceSalesCard({ locale }: { locale: Locale }) {
                   <b>№ {row.rseq}</b>
                   <span>{row.createdAt ? new Date(row.createdAt).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""}</span>
                   {row.kind === "return" && row.state === "ready" ? <span className="tag">{dt(locale, "ds.return")}</span> : null}
-                  <b className="ds-sum">{formatAmdAmount(row.totalAmd)} ֏</b>
+                  {row.totalAmd > 0 ? <b className="ds-sum">{formatAmdAmount(row.totalAmd)} ֏</b> : null}
                 </div>
                 {row.lines.map((line, i) => (
                   <div key={i} className="ds-line">

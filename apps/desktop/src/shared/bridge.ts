@@ -83,6 +83,8 @@ export interface MarketProBridge {
   readDeviceSales(from?: number): Promise<import("./types.js").DeviceSalesPage>;
   /** Записывает прочитанное продажами: склад, смена, кабинет. */
   addDeviceSales(): Promise<import("./types.js").DeviceSalesResult>;
+  /** Чек, пробитый на аппарате, записан сам. Возвращает отписку. */
+  onDeviceSales(listener: (news: import("./types.js").DeviceSaleNews) => void): () => void;
   previewReturn(input: ReturnInput): Promise<unknown>;
   lookupReturn(crn: string, receiptId: string): Promise<unknown>;
   commitReturn(input: ReturnInput): Promise<ReceiptRecord>;

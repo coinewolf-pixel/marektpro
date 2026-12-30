@@ -51,6 +51,7 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   hdmCrn: "",
   useExtPOS: false,
   cashViaPartial: false,
+  deviceSalesAuto: false,
   scalesComPort: "",
   scalesBaudRate: 9600,
   printerHost: "",

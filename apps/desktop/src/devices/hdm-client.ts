@@ -9,7 +9,9 @@ import {
   buildReportPayload,
   buildReturnPayload,
   buildSalePayload,
+  closedReceipt,
   parseDeviceReceipt,
+  storedRefusal,
   SALE_WIRE_VARIANTS,
   toDecimalJson,
   type BuildReturnPayloadInput,
@@ -69,6 +71,8 @@ export interface StoredQuery {
   from: number;
   limit: number;
   skip?: (rseq: number) => boolean;
+  /** Фоновая проверка: в открытой сессии и до первого пустого номера. Новый вход каждый раз вешал бы аппарат. */
+  live?: boolean;
 }
 
 export interface StoredReceipts {
@@ -554,22 +558,36 @@ export class TcpHdmClient implements HdmClient {
     }
   }
 
+  /** Отказ «такого чека нет» обычный ответ, а не сбой: сессия остаётся открытой, входить заново не нужно. */
+  private async readForSales(crn: string, rseq: number): Promise<DeviceReceipt | null> {
+    await this.ensureSession();
+    try {
+      return parseDeviceReceipt(crn, rseq, await this.exchange(HDM_OP.LOOKUP_RETURN, { seq: this.nextSeq(), crn, receiptId: String(rseq) }, undefined, false, true));
+    } catch (err) {
+      const code = /response code (\d+)/.exec(err instanceof Error ? err.message : "")?.[1];
+      const refusal = code ? storedRefusal(Number(code)) : "failure";
+      if (refusal === "absent") return null;
+      if (refusal === "failure") throw err;
+      return closedReceipt(crn, rseq, refusal);
+    }
+  }
+
   readReceipts(query: StoredQuery): Promise<StoredReceipts> {
     return this.serial(async () => {
-      this.close();
+      if (!query.live) this.close();
       const receipts: DeviceReceipt[] = [];
       let upTo = query.from - 1;
       let missing = 0;
       for (let rseq = query.from; rseq < query.from + query.limit; rseq += 1) {
-        const raw = query.skip?.(rseq) ? undefined : await this.readStored(query.crn, rseq);
-        if (raw === null) {
+        const receipt = query.skip?.(rseq) ? undefined : await this.readForSales(query.crn, rseq);
+        if (receipt === null) {
           missing += 1;
-          if (missing > STORED_GAP) return { receipts, upTo, more: false };
+          if (query.live || missing > STORED_GAP) return { receipts, upTo, more: false };
           continue;
         }
         missing = 0;
         upTo = rseq;
-        if (raw) receipts.push(parseDeviceReceipt(query.crn, rseq, raw));
+        if (receipt) receipts.push(receipt);
       }
       return { receipts, upTo, more: true };
     });
@@ -744,7 +762,7 @@ export class TcpHdmClient implements HdmClient {
     }
   }
 
-  private async exchange(op: number, payload: unknown, timeoutOverrideMs?: number, decimals = false): Promise<Record<string, unknown>> {
+  private async exchange(op: number, payload: unknown, timeoutOverrideMs?: number, decimals = false, keepRefused = false): Promise<Record<string, unknown>> {
     // Печать чека/отчёта аппарат делает дольше обычных запросов: короткий таймаут давал
     // "TCP timeout" при уже напечатанном чеке (риск дубля при повторе).
     const base = this.config.timeoutMs ?? 8000;
@@ -784,7 +802,7 @@ export class TcpHdmClient implements HdmClient {
       // после любой ошибки соединение и сессия сбрасываются: следующая операция начнёт с нового входа
       const refused = err instanceof Error && err.message.includes("response code");
       if (!refused) this.lastFailAt = Date.now();
-      this.close();
+      if (!(keepRefused && refused && storedRefusal(Number(/response code (\d+)/.exec((err as Error).message)?.[1])) !== "failure")) this.close();
       if (sent && !refused && printOps.includes(op)) throw new HdmUnconfirmedError(err instanceof Error ? err.message : String(err));
       throw err;
     }

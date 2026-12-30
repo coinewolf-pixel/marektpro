@@ -53,6 +53,11 @@ const bridge: MarketProBridge = {
   deviceSalesStart: () => ipcRenderer.invoke("deviceSales:start"),
   readDeviceSales: (from) => ipcRenderer.invoke("deviceSales:read", from),
   addDeviceSales: () => ipcRenderer.invoke("deviceSales:add"),
+  onDeviceSales: (listener) => {
+    const handler = (_event: unknown, news: Parameters<typeof listener>[0]) => listener(news);
+    ipcRenderer.on("deviceSales:news", handler);
+    return () => ipcRenderer.removeListener("deviceSales:news", handler);
+  },
   resolvePendingFiscal: (id, rseq) => ipcRenderer.invoke("fiscal:resolve", id, rseq),
   previewReturn: (input) => ipcRenderer.invoke("returns:preview", input),
   lookupReturn: (crn, receiptId) => ipcRenderer.invoke("returns:lookup", crn, receiptId),
