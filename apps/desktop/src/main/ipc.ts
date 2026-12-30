@@ -436,6 +436,11 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     return deviceSalesStart(db);
   });
 
+  ipcMain.handle("deviceSales:status", async () => {
+    requireOwnerOfSales();
+    return runtime.deviceSalesStatus();
+  });
+
   ipcMain.handle("deviceSales:read", async (_e, from?: number) => {
     requireOwnerOfSales();
     requireConfiguredHdm(db.getSettings());

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { formatAmdAmount, type Locale } from "@marketpro/shared";
-import type { DeviceSaleRow, DeviceSalesPage, DeviceSalesResult } from "../shared/types";
+import type { DeviceSaleRow, DeviceSalesPage, DeviceSalesResult, DeviceSalesStatus } from "../shared/types";
 import { dt, type DesktopI18nKey } from "./i18n";
 import { useDeviceAction } from "./useDeviceAction";
 
@@ -19,6 +19,13 @@ export function DeviceSalesCard({ locale, auto, onAuto }: { locale: Locale; auto
   const [page, setPage] = useState<DeviceSalesPage | null>(null);
   const [result, setResult] = useState<DeviceSalesResult | null>(null);
   const { busy, error, run } = useDeviceAction(locale);
+  const [status, setStatus] = useState<DeviceSalesStatus | null>(null);
+  useEffect(() => {
+    const ask = () => void api.deviceSalesStatus().then(setStatus).catch(() => setStatus(null));
+    ask();
+    const timer = window.setInterval(ask, 3000);
+    return () => window.clearInterval(timer);
+  }, [api, auto]);
   const nextStart = () => api.deviceSalesStart().then((n) => setFrom(String(n))).catch(() => undefined);
   useEffect(() => void nextStart(), []);
   const ready = page?.rows.filter((row) => row.state === "ready").length ?? 0;
@@ -29,7 +36,14 @@ export function DeviceSalesCard({ locale, auto, onAuto }: { locale: Locale; auto
       <h3>{dt(locale, "ds.title")}</h3>
       <p className="hint">{dt(locale, "ds.hint")}</p>
       <label className="check"><input type="checkbox" checked={auto} onChange={(e) => onAuto(e.target.checked)} /> {dt(locale, "ds.auto")}</label>
-      {auto ? <p className="hint">{dt(locale, "ds.autoHint")}</p> : null}
+      {status ? (
+        <p className={status.state === "ok" ? "ok ds-status" : "ds-status"} role="status">
+          <i className={`dot ${status.state === "ok" ? "ok" : status.state === "noAnswer" ? "" : "wait"}`} />
+          {dt(locale, `ds.st.${status.state}`).replace("{time}", new Date(status.checkedAt).toLocaleTimeString("ru-RU"))}
+        </p>
+      ) : null}
+      {auto && status?.state !== "ok" ? <p className="hint">{dt(locale, "ds.autoHint")}</p> : null}
+      {status?.old ? <p className="low-note">{dt(locale, "ds.st.old").replace("{list}", status.old.from === status.old.to ? String(status.old.from) : `${status.old.from}–${status.old.to}`)}</p> : null}
       <div className="row">
         <label className="ds-from">
           {dt(locale, "ds.from")}

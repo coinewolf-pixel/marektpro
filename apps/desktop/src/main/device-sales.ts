@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { emarkBarcode, parseEmark, roundMoney, sumMoney, verifyGtin } from "@marketpro/shared";
 import type { DeviceReceipt, DeviceReceiptLine } from "@marketpro/hdm-protocol";
 import { isHdmEndpointConfigured, type HdmClient } from "../devices/hdm-client.js";
-import type { DeviceSaleNews, DeviceSaleRow, DeviceSalesPage, DeviceSalesResult, ProductRecord } from "../shared/types.js";
+import type { DeviceAnswer } from "./sync-worker.js";
+import type { DeviceSaleNews, DeviceSaleRow, DeviceSalesPage, DeviceSalesResult, DeviceSalesStatus, ProductRecord } from "../shared/types.js";
 import type { MarketProDb } from "./db.js";
 import { FISCAL_UNKNOWN, recheckPending } from "./fiscal.js";
 
@@ -15,8 +16,23 @@ const PAGE = 200;
 /** За одну фоновую проверку: продажа с кассы не должна ждать долгого чтения. */
 const LIVE_PAGE = 5;
 const LIVE_MS = 5_000;
-/** Аппарат выключен или работает сам по себе: стучимся реже. */
-const LIVE_RETRY_MS = 60_000;
+/** Давно ничего не продавали: столько пустых проверок подряд, и спрашиваем реже. */
+const LIVE_IDLE_AFTER = 24;
+const LIVE_IDLE_MS = 15_000;
+/** Аппарат выключен или работает сам по себе: стучимся всё реже. */
+const LIVE_RETRY_MS = [30_000, 60_000, 300_000];
+/** Часы аппарата могут немного отставать. */
+const CLOCK_SLACK_MS = 10 * 60_000;
+/**
+ * С одним ՀԴՄ работают несколько касс: чек мог пробить сосед. Ждём, пока он отправит свой чек в облако,
+ * и записываем только то, чего там нет. Каждая следующая касса ждёт дольше, чтобы двое не записали один чек.
+ */
+const SHARED_WAIT_MS = 45_000;
+/** Между проверками аппарат свободен для соседа, а частые входы его подвешивают. */
+const SHARED_MS = 60_000;
+const SHARED_IDLE_MS = 180_000;
+const SHARED_IDLE_AFTER = 10;
+const TILLS = "deviceTills";
 const MARK = "deviceRead";
 /** Проверочный чек программы: это не продажа магазина. */
 const TEST_CODE = "TEST";
@@ -67,22 +83,51 @@ function describe(db: MarketProDb, products: ProductRecord[], receipt: DeviceRec
   return { rseq: receipt.rseq, kind: receipt.kind, createdAt: receipt.createdAt, totalAmd: receipt.totalAmd, lines, state: state() };
 }
 
+interface LiveRead {
+  /** Когда открыли смену: чеки старше сами не записываются. */
+  since: string;
+  verdict: (rseq: number) => "take" | "skip" | "wait";
+  /** Эти чеки в аппарате точно есть: с этого момента ждём, не отправит ли их сосед. */
+  onFound: (rseqs: number[]) => void;
+}
+
 export class DeviceSales {
   /** Прочитанное хранит главный процесс: экран решает только «добавить», а не что именно. */
   private page: { receipts: DeviceReceipt[]; upTo: number; crn: string } | null = null;
+  /** Живая связь: до какого номера дошли и какие чеки отложили, потому что они старше смены. */
+  private pointer = { crn: "", rseq: 0 };
+  old: { from: number; to: number } | null = null;
 
   constructor(private readonly db: MarketProDb) {}
 
-  async read(hdm: HdmClient, from?: number, live = false): Promise<DeviceSalesPage> {
+  async read(hdm: HdmClient, from?: number, options?: LiveRead): Promise<DeviceSalesPage> {
+    const live = options !== undefined;
     const { db } = this;
     this.page = null;
     const crn = deviceCrn(db);
     if (!crn || !hdm.readReceipts) throw new Error("DEVICE_SALES_NO_CRN");
     // чек без ответа тоже лежит в аппарате: сначала выясняем про него, иначе он запишется дважды
     if (db.listPendingFiscal().length > 0 && (await recheckPending(db, hdm)).left.length > 0) throw new Error("DEVICE_SALES_PENDING");
-    const start = from !== undefined && Number.isInteger(from) && from > 0 ? from : deviceSalesStart(db);
-    const { receipts, upTo, more } = await hdm.readReceipts({ crn, from: start, limit: live ? LIVE_PAGE : PAGE, live, skip: (rseq) => db.rseqTaken(crn, rseq) });
-    const real = receipts.filter((receipt) => !isTest(receipt) && !(receipt.kind === "return" && receipts.some((r) => r.rseq === receipt.returnOf && isTest(r))));
+    const next = deviceSalesStart(db);
+    if (this.old && next > this.old.to) this.old = null;
+    const start = from !== undefined && Number.isInteger(from) && from > 0 ? from : live && this.pointer.crn === crn ? Math.max(next, this.pointer.rseq + 1) : next;
+    const read = await hdm.readReceipts({ crn, from: start, limit: live ? LIVE_PAGE : PAGE, live, skip: (rseq) => db.rseqTaken(crn, rseq) || options?.verdict(rseq) === "skip" });
+    const { receipts, more } = read;
+    let { upTo } = read;
+    let real = receipts.filter((receipt) => !isTest(receipt) && !(receipt.kind === "return" && receipts.some((r) => r.rseq === receipt.returnOf && isTest(r))));
+    if (options) {
+      options.onFound(real.map((receipt) => receipt.rseq));
+      const waits = real.find((receipt) => options.verdict(receipt.rseq) === "wait");
+      if (waits) {
+        real = real.filter((receipt) => receipt.rseq < waits.rseq);
+        upTo = waits.rseq - 1;
+      }
+      this.pointer = { crn, rseq: upTo };
+      const before = Date.parse(options.since) - CLOCK_SLACK_MS;
+      const older = real.filter((receipt) => receipt.createdAt && Date.parse(receipt.createdAt) < before);
+      if (older.length > 0) this.old = { from: this.old?.from ?? older[0]!.rseq, to: older.at(-1)!.rseq };
+      real = real.filter((receipt) => !older.includes(receipt));
+    }
     this.page = { receipts: real, upTo, crn };
     if (real.length === 0) this.done(upTo, crn);
     const products = db.listProducts();
@@ -93,6 +138,12 @@ export class DeviceSales {
       return row.state === "returnUnknown" && sales.has(receipt.returnOf) ? { ...row, state: "ready" as const } : row;
     });
     return { from: start, upTo, more, rows };
+  }
+
+  /** Прочитанное не записали: в следующий раз читаем его снова. */
+  rewind(): void {
+    this.page = null;
+    this.pointer = { crn: "", rseq: 0 };
   }
 
   add(cashierId: string): DeviceSalesResult {
@@ -117,8 +168,11 @@ export class DeviceSales {
     return result;
   }
 
-  private done(upTo: number, crn: string): void {
-    if (upTo > handledUpTo(this.db, crn) || !this.db.getMeta(MARK).startsWith(`${crn}:`)) this.db.setMeta(MARK, `${crn}:${Math.max(upTo, handledUpTo(this.db, crn))}`);
+  private done(read: number, crn: string): void {
+    // отложенные чеки остаются непрочитанными для кнопки «Забрать чеки»
+    const upTo = this.old ? Math.min(read, this.old.from - 1) : read;
+    const [known, rseq] = this.db.getMeta(MARK).split(":");
+    if (known !== crn || upTo > Number(rseq)) this.db.setMeta(MARK, `${crn}:${upTo}`);
   }
 
   private fiscal(receipt: DeviceReceipt) {
@@ -219,8 +273,16 @@ export class DeviceSales {
 export class DeviceSalesLive {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly sales: DeviceSales;
+  private empty = 0;
+  private failed = 0;
+  private lastRseq = 0;
+  private current: DeviceSalesStatus["state"] = "waiting";
+  private checkedAt = 0;
+  private answer: (DeviceAnswer & { at: number }) | null = null;
+  /** Чек соседа или пробитый на аппарате? Номер и когда его увидели впервые. */
+  private readonly waiting = new Map<number, number>();
 
-  constructor(private readonly options: { db: MarketProDb; getHdm: () => HdmClient; onNews: (news: DeviceSaleNews) => void }) {
+  constructor(private readonly options: { db: MarketProDb; getHdm: () => HdmClient; onNews: (news: DeviceSaleNews) => void; now?: () => number }) {
     this.sales = new DeviceSales(options.db);
   }
 
@@ -236,11 +298,60 @@ export class DeviceSalesLive {
   private plan(ms: number): void {
     this.timer = setTimeout(() => {
       void this.check()
-        .then(() => LIVE_MS, () => LIVE_RETRY_MS)
-        .then((next) => {
-          if (this.timer) this.plan(next);
+        .catch(() => null)
+        .then(() => {
+          if (this.timer) this.plan(this.pause());
         });
     }, ms);
+  }
+
+  private now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+
+  /** Пока облако не сказало, сколько касс в точке, считаем, что не одна. */
+  shared(): boolean {
+    const settings = this.options.db.getSettings();
+    if (!settings.cloudUrl || !settings.apiToken || !settings.deviceId) return false;
+    return Number(this.options.db.getMeta(TILLS) || 2) > 1;
+  }
+
+  /** Вопрос облаку вместе с обычной синхронизацией. */
+  ask(): string {
+    return this.waiting.size > 0 ? `${deviceCrn(this.options.db)}:${[...this.waiting.keys()].join(",")}` : "";
+  }
+
+  answered(answer: DeviceAnswer): void {
+    this.answer = { ...answer, at: this.now() };
+    if (this.options.db.getMeta(TILLS) !== String(answer.tills)) this.options.db.setMeta(TILLS, String(answer.tills));
+  }
+
+  private verdict(rseq: number): "take" | "skip" | "wait" {
+    const { answer } = this;
+    if (answer?.asked.includes(rseq) && answer.known.includes(rseq)) return "skip";
+    if (!this.shared()) return "take";
+    const seen = this.waiting.get(rseq);
+    if (seen === undefined) return "wait";
+    return answer?.asked.includes(rseq) && answer.at >= seen + SHARED_WAIT_MS * (1 + Math.max(0, answer.turn)) ? "take" : "wait";
+  }
+
+  pause(): number {
+    if (this.failed > 0) return LIVE_RETRY_MS[Math.min(this.failed, LIVE_RETRY_MS.length) - 1]!;
+    if (this.shared()) return this.empty >= SHARED_IDLE_AFTER ? SHARED_IDLE_MS : SHARED_MS;
+    return this.empty >= LIVE_IDLE_AFTER ? LIVE_IDLE_MS : LIVE_MS;
+  }
+
+  status(): DeviceSalesStatus {
+    return { state: this.blocked() ?? this.current, checkedAt: this.checkedAt, old: this.sales.old };
+  }
+
+  private blocked(): DeviceSalesStatus["state"] | null {
+    const { db } = this.options;
+    const settings = db.getSettings();
+    if (!settings.deviceSalesLive) return "off";
+    if (!isHdmEndpointConfigured(settings.hdmHost, settings.hdmPort)) return "noDevice";
+    if (!deviceCrn(db)) return "noReceipt";
+    return db.getOpenShift() ? null : "noShift";
   }
 
   /** Чек печатается или ждёт ответа: он тоже есть в аппарате, и записать его должна сама печать. */
@@ -250,11 +361,30 @@ export class DeviceSalesLive {
 
   async check(): Promise<DeviceSaleNews | null> {
     const { db } = this.options;
-    const settings = db.getSettings();
     const shift = db.getOpenShift();
-    if (!settings.deviceSalesAuto || !isHdmEndpointConfigured(settings.hdmHost, settings.hdmPort) || !shift || !deviceCrn(db) || this.busy()) return null;
-    const page = await this.sales.read(this.options.getHdm(), undefined, true);
-    if (page.rows.length === 0 || this.busy()) return null;
+    if (this.blocked() || !shift || this.busy()) return null;
+    const onFound = (rseqs: number[]) => {
+      if (this.shared()) for (const rseq of rseqs) if (!this.waiting.has(rseq)) this.waiting.set(rseq, this.now());
+    };
+    const page = await this.sales.read(this.options.getHdm(), undefined, { since: shift.openedAt, verdict: (rseq) => this.verdict(rseq), onFound }).catch((err: unknown) => {
+      this.failed += 1;
+      // аппаратом могла в эту секунду пользоваться соседняя касса
+      if (this.failed > 2 || !this.shared()) this.current = "noAnswer";
+      throw err;
+    });
+    this.failed = 0;
+    this.current = "ok";
+    this.checkedAt = this.now();
+    for (const rseq of this.waiting.keys()) if (rseq <= page.upTo) this.waiting.delete(rseq);
+    // своя продажа тоже оживляет магазин: снова спрашиваем часто
+    const { rseq = 0 } = db.lastFiscal() ?? {};
+    this.empty = page.rows.length > 0 || this.waiting.size > 0 || rseq !== this.lastRseq ? 0 : this.empty + 1;
+    this.lastRseq = rseq;
+    if (page.rows.length === 0) return null;
+    if (this.busy()) {
+      this.sales.rewind();
+      return null;
+    }
     const { left } = this.sales.add(shift.cashierId);
     const news = { added: page.rows.filter((row) => !left.includes(row.rseq)).map(({ rseq, totalAmd }) => ({ rseq, totalAmd })), left };
     this.options.onNews(news);

@@ -472,3 +472,4 @@ button.stat-card.active { outline: 2px solid var(--blue); }
 .ds-head, .ds-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .ds-head span:not(.tag), .ds-line { color: var(--muted); font-size: 14px; }
 .ds-sum { margin-left: auto; white-space: nowrap; }
+.ds-status { display: flex; align-items: center; gap: 9px; margin: 0; font-weight: 600; }

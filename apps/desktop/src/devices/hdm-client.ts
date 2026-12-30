@@ -42,6 +42,8 @@ export interface HdmConnectionConfig {
   timeoutMs?: number;
   /** Держать сессию открытой между операциями (logout не отправляется). ՀԴՄ принимает одно соединение. */
   keepAlive?: boolean;
+  /** Аппаратом пользуется ещё одна касса (телефон и компьютер): после операции его нужно освободить. */
+  shared?: () => boolean;
   /** Наличная часть отправляется как partialAmount (paidAmount=0): только для аппаратов, отклоняющих paidAmount (188). */
   cashViaPartial?: boolean;
   /** Где помнить вид наличных, который аппарат принял: перебор не повторяется после перезапуска программы. */
@@ -85,6 +87,13 @@ export interface StoredReceipts {
 
 /** Номер без чека ещё не конец: за ним проверяем два следующих. */
 const STORED_GAP = 2;
+/** Фоновая проверка не держит кассу: выключенный аппарат ждём недолго и с одной попытки. */
+const LIVE_TIMEOUT_MS = 3_000;
+/** Столько аппарат остаётся за кассой после операции, если им пользуется и соседняя. */
+const SHARED_HOLD_MS = 2_500;
+/** Аппарат занят соседом: ждём, пока он допечатает и освободит связь. */
+const SHARED_WAIT_MS = 9_000;
+const SHARED_RETRY_MS = 1_500;
 const CASH_RECHECK_MS = 24 * 3_600_000;
 const PRINTED_LOOKAHEAD = 5;
 
@@ -337,18 +346,18 @@ export class TcpHdmClient implements HdmClient {
     }
   }
 
-  private async ensureSocket(timeoutMs: number): Promise<{ socket: net.Socket; reader: SocketReader }> {
+  private async ensureSocket(timeoutMs: number, attempts = 3): Promise<{ socket: net.Socket; reader: SocketReader }> {
     if (this.socket && this.reader && !this.socket.destroyed && !this.reader.isClosed) {
       return { socket: this.socket, reader: this.reader };
     }
     this.close();
     // после перезапуска аппарат иногда принимает соединение не с первой попытки
     let socket: net.Socket | undefined;
-    for (let attempt = 1; attempt <= 3 && !socket; attempt += 1) {
+    for (let attempt = 1; attempt <= attempts && !socket; attempt += 1) {
       try {
         socket = await this.connect(timeoutMs);
       } catch (err) {
-        if (attempt === 3) throw err;
+        if (attempt === attempts) throw err;
         await new Promise((r) => setTimeout(r, 1500));
       }
     }
@@ -376,12 +385,14 @@ export class TcpHdmClient implements HdmClient {
     return this.seq;
   }
 
-  async login(): Promise<void> {
-    const response = await this.exchange(HDM_OP.LOGIN, {
-      password: this.config.password,
-      cashier: this.config.cashierId,
-      pin: this.config.cashierPin,
-    });
+  async login(live = false): Promise<void> {
+    const response = await this.exchange(
+      HDM_OP.LOGIN,
+      { password: this.config.password, cashier: this.config.cashierId, pin: this.config.cashierPin },
+      live ? LIVE_TIMEOUT_MS : undefined,
+      false,
+      { once: live }
+    );
     const key = response.key;
     if (typeof key !== "string" || !key) {
       throw new Error("ՀԴՄ login did not return a session key");
@@ -405,9 +416,27 @@ export class TcpHdmClient implements HdmClient {
 
   /** Операции с аппаратом выполняются строго по очереди: параллельный запрос ломает сессию. */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.rest) clearTimeout(this.rest);
+    this.rest = null;
     const run = this.chain.then(fn, fn);
-    this.chain = run.catch(() => undefined);
+    this.chain = run.catch(() => undefined).then(() => this.restLater());
     return run;
+  }
+
+  private rest: ReturnType<typeof setTimeout> | null = null;
+
+  /** ՀԴՄ принимает одно соединение: пока его держит эта касса, вторая напечатать не может. */
+  private restLater(): void {
+    if (!this.config.shared?.() || !this.isSessionActive()) return;
+    if (this.rest) clearTimeout(this.rest);
+    this.rest = setTimeout(() => {
+      this.rest = null;
+      this.chain = this.chain.then(async () => {
+        if (this.isSessionActive()) await this.exchange(HDM_OP.LOGOUT, { seq: this.nextSeq() }, LIVE_TIMEOUT_MS, false, { once: true }).catch(() => undefined);
+        this.close();
+      });
+    }, SHARED_HOLD_MS);
+    this.rest.unref?.();
   }
 
   isSessionActive(): boolean {
@@ -416,6 +445,8 @@ export class TcpHdmClient implements HdmClient {
 
   /** Полное закрытие (выход из программы или смена настроек). */
   dispose(): void {
+    if (this.rest) clearTimeout(this.rest);
+    this.rest = null;
     this.close();
   }
 
@@ -559,10 +590,10 @@ export class TcpHdmClient implements HdmClient {
   }
 
   /** Отказ «такого чека нет» обычный ответ, а не сбой: сессия остаётся открытой, входить заново не нужно. */
-  private async readForSales(crn: string, rseq: number): Promise<DeviceReceipt | null> {
-    await this.ensureSession();
+  private async readForSales(crn: string, rseq: number, live: boolean): Promise<DeviceReceipt | null> {
+    if (!this.sessionKey) await this.login(live);
     try {
-      return parseDeviceReceipt(crn, rseq, await this.exchange(HDM_OP.LOOKUP_RETURN, { seq: this.nextSeq(), crn, receiptId: String(rseq) }, undefined, false, true));
+      return parseDeviceReceipt(crn, rseq, await this.exchange(HDM_OP.LOOKUP_RETURN, { seq: this.nextSeq(), crn, receiptId: String(rseq) }, live ? LIVE_TIMEOUT_MS : undefined, false, { keepRefused: true, once: live }));
     } catch (err) {
       const code = /response code (\d+)/.exec(err instanceof Error ? err.message : "")?.[1];
       const refusal = code ? storedRefusal(Number(code)) : "failure";
@@ -579,7 +610,7 @@ export class TcpHdmClient implements HdmClient {
       let upTo = query.from - 1;
       let missing = 0;
       for (let rseq = query.from; rseq < query.from + query.limit; rseq += 1) {
-        const receipt = query.skip?.(rseq) ? undefined : await this.readForSales(query.crn, rseq);
+        const receipt = query.skip?.(rseq) ? undefined : await this.readForSales(query.crn, rseq, Boolean(query.live));
         if (receipt === null) {
           missing += 1;
           if (query.live || missing > STORED_GAP) return { receipts, upTo, more: false };
@@ -748,8 +779,17 @@ export class TcpHdmClient implements HdmClient {
   }
 
   private async ensureSession(): Promise<void> {
-    if (!this.sessionKey) {
-      await this.login();
+    if (this.sessionKey) return;
+    const from = Date.now();
+    for (;;) {
+      try {
+        return await this.login();
+      } catch (err) {
+        // вход ничего не печатает, поэтому повторить его безопасно; неверный пароль повтором не исправить
+        const code = /response code (\d+)/.exec(err instanceof Error ? err.message : "")?.[1];
+        if (!this.config.shared?.() || (code && code !== "121") || Date.now() - from > SHARED_WAIT_MS) throw err;
+        await new Promise((r) => setTimeout(r, SHARED_RETRY_MS));
+      }
     }
   }
 
@@ -762,13 +802,13 @@ export class TcpHdmClient implements HdmClient {
     }
   }
 
-  private async exchange(op: number, payload: unknown, timeoutOverrideMs?: number, decimals = false, keepRefused = false): Promise<Record<string, unknown>> {
+  private async exchange(op: number, payload: unknown, timeoutOverrideMs?: number, decimals = false, { keepRefused = false, once = false } = {}): Promise<Record<string, unknown>> {
     // Печать чека/отчёта аппарат делает дольше обычных запросов: короткий таймаут давал
     // "TCP timeout" при уже напечатанном чеке (риск дубля при повторе).
     const base = this.config.timeoutMs ?? 8000;
     const printOps: number[] = [HDM_OP.SALE_RECEIPT, HDM_OP.RETURN_RECEIPT, HDM_OP.REPORT, HDM_OP.CASH_IN_OUT];
     const timeoutMs = timeoutOverrideMs ?? (printOps.includes(op) ? Math.max(base, 45000) : base);
-    const { socket, reader } = await this.ensureSocket(timeoutMs).catch((err: unknown) => {
+    const { socket, reader } = await this.ensureSocket(timeoutMs, once ? 1 : 3).catch((err: unknown) => {
       this.lastFailAt = Date.now();
       throw err;
     });

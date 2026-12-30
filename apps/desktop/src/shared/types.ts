@@ -178,8 +178,8 @@ export interface DesktopSettings {
   useExtPOS: boolean;
   /** Наличные уходят в поле «частичная оплата» (для аппаратов, отклоняющих paidAmount кодом 188). По умолчанию выкл. */
   cashViaPartial: boolean;
-  /** Чеки, пробитые прямо на ՀԴՄ, касса записывает сама, как только аппарат их отдаёт. */
-  deviceSalesAuto: boolean;
+  /** Чеки, пробитые прямо на ՀԴՄ, касса записывает сама, как только аппарат их отдаёт. По умолчанию включено. */
+  deviceSalesLive: boolean;
   scalesComPort: string;
   scalesBaudRate: number;
   /** Чековый принтер и денежный ящик в сети магазина. Пусто: их нет. */
@@ -411,6 +411,15 @@ export interface DeviceSaleRow {
   lines: Array<{ name: string; qty: number; unit: string; totalAmd: number; known: boolean }>;
   /** ready: добавится; остальное объясняет, почему нет. */
   state: "ready" | "simple" | "prepayment" | "returnUnknown" | "noCode" | "unreadable";
+}
+
+/** Живая связь с ՀԴՄ, как её видит владелец. */
+export interface DeviceSalesStatus {
+  state: "ok" | "waiting" | "off" | "noDevice" | "noShift" | "noReceipt" | "noAnswer";
+  /** Время последней удачной проверки, мс. */
+  checkedAt: number;
+  /** Пробиты до открытия смены: сами не записываются, их мог пробить другой компьютер. */
+  old: { from: number; to: number } | null;
 }
 
 /** Чек с аппарата, который касса только что записала сама. */

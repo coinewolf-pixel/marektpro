@@ -30,6 +30,8 @@ export interface FakeHdmOptions {
   hideReturns?: boolean;
   /** Коды маркировки, которых нет в системе E-Mark. */
   badEmarks?: string[];
+  /** Настоящий аппарат держит одно соединение: пока оно открыто, второму отказывает. */
+  oneConnection?: boolean;
 }
 
 /**
@@ -67,7 +69,7 @@ export class FakeHdm {
   /** Чек, пробитый прямо на аппарате: программа о нём не знает. */
   punch(receipt: Partial<FakeReceipt> & Pick<FakeReceipt, "total">): number {
     const rseq = receipt.rseq ?? this.next();
-    this.receipts.push({ type: "sale", cash: receipt.total - (receipt.card ?? 0), card: 0, partial: 0, items: [], ...receipt, rseq });
+    this.receipts.push({ type: "sale", cash: receipt.total - (receipt.card ?? 0), card: 0, partial: 0, items: [], time: Math.floor(Date.now() / 1000), ...receipt, rseq });
     return rseq;
   }
 
@@ -76,6 +78,11 @@ export class FakeHdm {
   }
 
   private serve(socket: net.Socket): void {
+    if (this.options.oneConnection && this.sockets.size > 0) {
+      socket.on("error", () => undefined);
+      socket.destroy();
+      return;
+    }
     this.sockets.add(socket);
     socket.on("close", () => this.sockets.delete(socket));
     socket.on("error", () => undefined);
