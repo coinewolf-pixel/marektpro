@@ -2,7 +2,7 @@
  * Настоящий сканер для Android это клавиатура HID, по кабелю или Bluetooth. Команда `hid` из Android
  * создаёт такое устройство в системе, поэтому нажатия проходят весь путь: ядро, Android, WebView, касса.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 /** Описание обычной клавиатуры USB: байт модификаторов, пустой байт, шесть клавиш. */
 const KEYBOARD = [
@@ -31,17 +31,33 @@ function press(char: string, separator: "Ctrl+]" | "F8"): [modifier: number, usa
   throw new Error(`У клавиатуры нет знака ${JSON.stringify(char)}`);
 }
 
-/** Сканер подключили, он считал код и нажал Enter. Разделитель GS сканеры передают как Ctrl+] или F8, это зависит от настройки. */
-export function scanWithHardware(code: string, separator: "Ctrl+]" | "F8" = "Ctrl+]"): void {
-  const lines: unknown[] = [
-    { id: 1, command: "register", name: "MarketPro test scanner", vid: 0x1eab, pid: 0x0003, bus: "usb", descriptor: KEYBOARD },
-    { id: 1, command: "delay", duration: 1500 },
-  ];
-  for (const [modifier, usage] of [...[...code].map((char) => press(char, separator)), [0, ENTER] as const]) {
-    lines.push({ id: 1, command: "report", report: [modifier, 0, usage, 0, 0, 0, 0, 0] });
-    lines.push({ id: 1, command: "report", report: [0, 0, 0, 0, 0, 0, 0, 0] });
-    lines.push({ id: 1, command: "delay", duration: 5 });
+/** Подключённый сканер. Разделитель GS сканеры передают как Ctrl+] или F8, это зависит от настройки. */
+export interface HardwareScanner {
+  scan(code: string, separator?: "Ctrl+]" | "F8"): void;
+  unplug(): void;
+}
+
+const NAME = "MarketPro test scanner";
+
+/** Втыкает сканер в телефон и ждёт, пока Android его увидит. */
+export async function plugScanner(): Promise<HardwareScanner> {
+  const wire = spawn("adb", ["shell", "hid", "-"], { stdio: ["pipe", "inherit", "inherit"] });
+  const send = (line: Record<string, unknown>) => wire.stdin.write(`${JSON.stringify({ id: 1, ...line })}\n`);
+  send({ command: "register", name: NAME, vid: 0x1eab, pid: 0x0003, bus: "usb", descriptor: KEYBOARD });
+  for (let i = 0; !execFileSync("adb", ["shell", "dumpsys", "input"], { encoding: "utf8" }).includes(NAME); i++) {
+    if (i === 40) throw new Error("Android не увидел сканер");
+    await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  lines.push({ id: 1, command: "delay", duration: 1000 });
-  execFileSync("adb", ["shell", "hid", "-"], { input: lines.map((line) => JSON.stringify(line)).join("\n"), stdio: ["pipe", "inherit", "inherit"] });
+  // раскладку клавиатуры Android назначает уже после подключения
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  return {
+    scan(code, separator = "Ctrl+]") {
+      for (const [modifier, usage] of [...[...code].map((char) => press(char, separator)), [0, ENTER] as const]) {
+        send({ command: "report", report: [modifier, 0, usage, 0, 0, 0, 0, 0] });
+        send({ command: "report", report: [0, 0, 0, 0, 0, 0, 0, 0] });
+        send({ command: "delay", duration: 5 });
+      }
+    },
+    unplug: () => void wire.stdin.end(),
+  };
 }
