@@ -38,6 +38,9 @@ interface Draft {
   batchId: string;
   lines: ReceiveLine[];
   delivery: DeliveryInfo;
+  /** Оплачено поставщику сразу; пусто: ничего. */
+  paid?: number;
+  payMethod?: "cash" | "bank";
 }
 
 const newDraft = (lines: ReceiveLine[] = []): Draft => ({ batchId: crypto.randomUUID(), lines, delivery: EMPTY_DELIVERY });
@@ -75,6 +78,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
   const [target, setTarget] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const canCost = hasPermission(role, "cost_view");
+  const canPay = hasPermission(role, "payables");
 
   const branch = branches.find((b) => b.id === (target || branchId)) ?? branches[0];
   const byId = new Map(products.map((p) => [p.id, p]));
@@ -194,6 +198,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
           batchId: draft.batchId,
           branchId: branch?.id,
           delivery: draft.delivery,
+          ...(canPay && draft.paid && draft.delivery.supplier.trim() ? { paid: { amountAmd: draft.paid, method: draft.payMethod ?? "cash" } } : {}),
           lines: known.map((line) => ({ productId: line.productId, qty: line.qty, costPriceAmd: line.costPriceAmd })),
         }),
       });
@@ -244,6 +249,27 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
           <input type="date" value={draft.delivery.date ?? ""} onChange={(e: any) => setDelivery({ date: e.target.value || null })} />
         </label>
       </div>
+      {canPay && draft.delivery.supplier.trim() && known.length > 0 ? (
+        <div className="invoice-pay">
+          <span className="muted">{t("sup.paidNow")}</span>
+          <NumberInput value={draft.paid ?? 0} parse={parsePrice} label={t("sup.paidNow")} onCommit={(paid) => setDraft((prev) => ({ ...prev, paid }))} />
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDraft((prev) => ({ ...prev, paid: total }))}>
+            {t("sup.paidAll")}: {formatAmdAmount(total)}
+          </button>
+          <div className="chips" role="group" aria-label={t("sup.method")}>
+            {(["cash", "bank"] as const).map((id) => (
+              <button key={id} type="button" className={(draft.payMethod ?? "cash") === id ? "active" : ""} aria-pressed={(draft.payMethod ?? "cash") === id} onClick={() => setDraft((prev) => ({ ...prev, payMethod: id }))}>
+                {t(id === "cash" ? "sup.cash" : "sup.bank")}
+              </button>
+            ))}
+          </div>
+          {total - (draft.paid ?? 0) > 0 ? (
+            <span>
+              {t("sup.willOwe")}: <b>{formatAmdAmount(total - (draft.paid ?? 0))} {t("common.amd")}</b>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       {twice ? <p className="banner warn">{t("delivery.twice").replace("{date}", new Date(twice.createdAt).toLocaleDateString("ru-RU"))}</p> : null}
       {camera ? <CameraScan message={scanAnswer()} paused={Boolean(form) || busy} onScan={scan} onClose={() => setCamera(false)} /> : null}
       <div className="receive-top">

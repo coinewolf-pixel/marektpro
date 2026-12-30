@@ -227,7 +227,7 @@ describe("till events become receipts, stock and shifts the owner sees on the we
     const invoice = rows.find((d) => d.number === "Ա-15")!;
     expect(invoice).toMatchObject({ supplier: "Հաց ՍՊԸ", invoiceDate: "2026-12-27", totalAmd: 1100.1, positions: 1, canceledAt: null });
     expect((await getDelivery(storeId, invoice.id)).lines).toEqual([
-      { productId: product.id, nameHy: "Հաց", nameRu: "Хлеб", unit: "հատ", qty: 6, costPriceAmd: 183.35 },
+      { productId: product.id, nameHy: "Հաց", nameRu: "Хлеб", unit: "հատ", qty: 6, costPriceAmd: 183.35, returnedQty: 0 },
     ]);
     expect((await listProducts(storeId, "all"))[0]).toMatchObject({ stockQty: 20, costPriceAmd: 183.35 });
     expect((await pullCatalog(storeId)).suppliers.sort()).toEqual(["Հաց ՍՊԸ", "Շուկա"]);

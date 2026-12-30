@@ -341,7 +341,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
   const { shifts, receipts, receiptItems, cashOps } = sales;
   const { products, barcodes, branchStock } = goods;
   const catalogPick = scope ? scope.catalog : "all";
-  const [organizations, stores, branches, terminals, users, queues, stockMoves, deliveries, syncEvents, subscriptions, invoices, consents, emailOtps, masterCatalog, tariffPlans] =
+  const [organizations, stores, branches, terminals, users, queues, stockMoves, deliveries, suppliers, supplierPayments, syncEvents, subscriptions, invoices, consents, emailOtps, masterCatalog, tariffPlans] =
     await Promise.all([
       client.organization.findMany({ where: orgIds ? { id: { in: orgIds } } : {} }),
       client.store.findMany({ where: org }),
@@ -362,6 +362,8 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
               })
             : NO_ROWS,
       !scope ? client.delivery.findMany() : scope.deliveries ? loadDeliveries(client, storeId, scope.deliveries) : NO_ROWS,
+      !scope ? client.supplier.findMany() : scope.suppliers ? client.supplier.findMany({ where: { storeId } }) : NO_ROWS,
+      !scope ? client.supplierPayment.findMany() : scope.suppliers ? client.supplierPayment.findMany({ where: { storeId } }) : NO_ROWS,
       scope ? loadEvents(client, scope) : client.syncEvent.findMany({ omit: { payloadJson: true } }),
       client.subscription.findMany({ where: org }),
       client.billingPayment.findMany({ where: org }),
@@ -541,13 +543,17 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     invoiceDate: row.invoiceDate,
     totalAmd: num(row.totalAmd),
     positions: row.positions,
-    kind: row.kind === "count" ? "count" : "receive",
+    kind: row.kind === "count" || row.kind === "supplier_return" ? row.kind : "receive",
     surplusAmd: num(row.surplusAmd),
     shortageAmd: num(row.shortageAmd),
     author: row.author,
+    originalId: row.originalId,
+    inDebt: row.inDebt,
     canceledAt: iso(row.canceledAt),
     createdAt: isoReq(row.createdAt),
   }));
+  db.suppliers = suppliers.map((row) => ({ ...row, openingAmd: num(row.openingAmd), createdAt: isoReq(row.createdAt) }));
+  db.supplierPayments = supplierPayments.map((row) => ({ ...row, amountAmd: num(row.amountAmd), method: row.method === "bank" ? "bank" : "cash", canceledAt: iso(row.canceledAt), createdAt: isoReq(row.createdAt) }));
   db.syncEvents = syncEvents.map((row) => ({
     id: row.id,
     idempotencyKey: row.idempotencyKey,
@@ -643,7 +649,7 @@ type Table = Exclude<keyof DatabaseShape, "version">;
 /** Порядок записи: сначала те, на кого ссылаются. Удаление идёт в обратном порядке. */
 const TABLES = [
   "organizations", "stores", "branches", "terminals", "users", "products", "branchStock", "shifts", "receipts", "cashOps", "queues",
-  "stockMoves", "deliveries", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
+  "stockMoves", "deliveries", "suppliers", "supplierPayments", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
 ] as const satisfies readonly Table[];
 
 type Fingerprint = Record<Table, Map<string, string>>;
@@ -705,6 +711,8 @@ async function deleteRows(tx: Tx, removed: Record<Table, string[]>): Promise<voi
   await each("queues", (ids) => tx.heldQueue.deleteMany(where(ids)));
   await each("stockMoves", (ids) => tx.stockMovement.deleteMany(where(ids)));
   await each("deliveries", (ids) => tx.delivery.deleteMany(where(ids)));
+  await each("suppliers", (ids) => tx.supplier.deleteMany(where(ids)));
+  await each("supplierPayments", (ids) => tx.supplierPayment.deleteMany(where(ids)));
   await each("syncEvents", (ids) => tx.syncEvent.deleteMany(where(ids)));
   await each("shifts", (ids) => tx.shift.deleteMany(where(ids)));
   await each("branchStock", (keys) =>
@@ -1067,8 +1075,16 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
     await client.delivery.upsert({
       where: { id: row.id },
       create: { ...row, canceledAt, createdAt: new Date(row.createdAt) },
-      update: { branchId: row.branchId, canceledAt },
+      update: { branchId: row.branchId, supplier: row.supplier, inDebt: row.inDebt, canceledAt },
     });
+  }
+  for (const row of snapshot.suppliers) {
+    const { id, createdAt, ...rest } = row;
+    await client.supplier.upsert({ where: { id }, create: { ...rest, id, createdAt: new Date(createdAt) }, update: { name: rest.name, key: rest.key, tin: rest.tin, phone: rest.phone, note: rest.note, openingAmd: rest.openingAmd } });
+  }
+  for (const row of snapshot.supplierPayments) {
+    const canceledAt = row.canceledAt ? new Date(row.canceledAt) : null;
+    await client.supplierPayment.upsert({ where: { id: row.id }, create: { ...row, canceledAt, createdAt: new Date(row.createdAt) }, update: { supplierKey: row.supplierKey, canceledAt } });
   }
   for (const row of snapshot.syncEvents) {
     await client.syncEvent.upsert({
@@ -1270,6 +1286,8 @@ export async function resetPrismaStore(): Promise<void> {
     prisma.heldQueue.deleteMany(),
     prisma.stockMovement.deleteMany(),
     prisma.delivery.deleteMany(),
+    prisma.supplier.deleteMany(),
+    prisma.supplierPayment.deleteMany(),
     prisma.syncEvent.deleteMany(),
     prisma.shift.deleteMany(),
     prisma.productBarcode.deleteMany(),

@@ -1,6 +1,7 @@
 import { roundMoney, roundQty, sumMoney } from "@marketpro/shared";
 import type { CloudI18nKey } from "./i18n";
 import type { CashierRow, DayRow, GoodsRow, PurchaseRow, SalesReport, StockRow, SupplierRow } from "./reports";
+import type { StatementLine, SupplierBalance } from "./suppliers";
 import type { CellKind, Sheet } from "./xlsx-write";
 
 /** Одна таблица на экран и на Excel: колонки описаны один раз, поэтому расходиться им негде. */
@@ -116,6 +117,7 @@ export function stockColumns(canCost: boolean, locale: Locale, unit: (unit: stri
     { label: "rep.unit", kind: "text", value: (r) => unit(r.unit), width: 9 },
     qty("rep.opening", (r) => r.openingQty),
     qty("rep.received", (r) => r.receivedQty),
+    ...(rows.some((r) => r.sentBackQty !== 0) ? [qty("rep.sentBack", (r) => r.sentBackQty)] : []),
     qty("rep.returned", (r) => r.returnedQty),
     qty("rep.sold", (r) => r.soldQty),
     qty("rep.writeoff", (r) => r.writtenOffQty),
@@ -140,6 +142,26 @@ export const PURCHASE_COLUMNS = (noName: string): Column<PurchaseRow>[] => [
   { label: "rep.invoiceDate", kind: "text", value: (r) => (r.invoiceDate ? day(r.invoiceDate) : ""), width: 13 },
   { label: "rep.positions", kind: "int", value: (r) => r.positions },
   { label: "rep.sum", kind: "money", value: (r) => r.totalAmd, sum: true },
+];
+
+export const BALANCE_COLUMNS: Column<SupplierBalance>[] = [
+  { label: "rep.supplier", kind: "text", value: (r) => r.name, width: 34 },
+  { label: "sup.tin", kind: "text", value: (r) => r.tin, width: 12 },
+  { label: "sup.received", kind: "money", value: (r) => r.receivedAmd, sum: true },
+  { label: "sup.returned", kind: "money", value: (r) => r.returnedAmd, sum: true },
+  { label: "sup.paid", kind: "money", value: (r) => r.paidAmd, sum: true },
+  { label: "sup.debt", kind: "money", value: (r) => r.debtAmd, sum: true },
+];
+
+export const statementColumns = (t: Translate): Column<StatementLine>[] => [
+  { label: "rep.day", kind: "text", value: (r) => day(r.day), width: 24 },
+  {
+    label: "sup.document", kind: "text", width: 40,
+    value: (r) => [t(r.kind === "receive" ? "sup.kindReceive" : r.kind === "payment" ? (r.method === "bank" ? "sup.kindBank" : "sup.kindCash") : "sup.kindReturn"), r.number && `№ ${r.number}`, r.note].filter(Boolean).join(" · "),
+  },
+  { label: "sup.plus", kind: "money", value: (r) => r.plusAmd || null, sum: true },
+  { label: "sup.minus", kind: "money", value: (r) => r.minusAmd || null, sum: true },
+  { label: "sup.balance", kind: "money", value: (r) => r.balanceAmd },
 ];
 
 /** Итог колонки. Если хоть у одной строки числа нет, сумма была бы неполной: её показываем, но помечаем рядом. */

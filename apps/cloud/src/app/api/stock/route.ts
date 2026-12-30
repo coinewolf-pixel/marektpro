@@ -5,6 +5,7 @@ import { requirePermission, scopedBranchId, stripCost } from "@/lib/rbac-http";
 import { importProblems, parseProductFile, readLineCodes } from "@/lib/product-import";
 import { withProductsStamp } from "@/lib/products-stamp";
 import type { StockBatchLine } from "@/lib/domain";
+import type { PaymentInput } from "@/lib/suppliers";
 import type { StockMoveType } from "@/lib/types";
 
 export async function GET(request: Request) {
@@ -39,6 +40,7 @@ export async function POST(request: Request) {
       batchId?: string;
       lines?: StockBatchLine[];
       delivery?: unknown;
+      paid?: PaymentInput;
       productId: string;
       type: StockMoveType | "transfer";
       qty: number;
@@ -53,6 +55,8 @@ export async function POST(request: Request) {
       const products = await applyStockBatch(session.storeId, {
         ...body,
         delivery: cleanDelivery(body.delivery),
+        paid: body.paid && hasPermission(session.role, "payables") ? body.paid : undefined,
+        author: session.name,
         branchId: scopedBranchId(session, body.branchId),
         lines: canCost ? body.lines : body.lines.map(({ costPriceAmd: _hidden, ...line }) => line),
       });

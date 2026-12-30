@@ -36,6 +36,7 @@ import { mutateDb, readDb } from "./persistence";
 import { findBoundTill, findStoreByToken } from "./prisma-store";
 import { shiftSums } from "./shift-sums";
 import { limitsForStore } from "./normalize";
+import { pushPayment, returnedFrom, type PaymentInput } from "./suppliers";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
 import type { Locale } from "./i18n";
@@ -522,6 +523,8 @@ function applyStockLines(
       surplusAmd: 0,
       shortageAmd: 0,
       author: "",
+      originalId: null,
+      inDebt: true,
       canceledAt: null,
       createdAt,
     });
@@ -531,7 +534,7 @@ function applyStockLines(
 
 export async function applyStockBatch(
   storeId: string,
-  input: { batchId?: string; type: string; lines: StockBatchLine[]; note?: string; branchId?: string | null; delivery?: DeliveryInfo }
+  input: { batchId?: string; type: string; lines: StockBatchLine[]; note?: string; branchId?: string | null; delivery?: DeliveryInfo; paid?: PaymentInput; author?: string }
 ) {
   const { type, lines } = input;
   if (!isBatchType(type) || !Array.isArray(lines) || lines.length === 0 || lines.length > 1000) throw new DomainError("invalid_move");
@@ -542,13 +545,15 @@ export async function applyStockBatch(
     if (!Number.isFinite(qty) || qty < min || qty > 1_000_000 || !(cost >= 0)) throw new DomainError("invalid_move");
   }
   const batchId = /^[\w-]{8,64}$/.test(input.batchId ?? "") ? `${storeId}:${input.batchId}` : newId();
-  return mutateDb({ store: storeId, products: { ids: lines.map((line) => line.productId ?? "") }, moves: { batches: [batchId] }, deliveries: {} }, (db) => {
+  return mutateDb({ store: storeId, products: { ids: lines.map((line) => line.productId ?? "") }, moves: { batches: [batchId] }, deliveries: {}, suppliers: true }, (db) => {
     if (lines.some((line) => !db.products.some((p) => p.id === line.productId && p.storeId === storeId))) {
       throw new DomainError("not_found", 404);
     }
     const branchId = operationalBranchId(db, storeId, input.branchId);
     if (batchApplied(db, batchId)) throw new DomainError("already_received", 409);
-    return applyStockLines(db, storeId, branchId, { batchId, type, lines, note: input.note, delivery: input.delivery }).map((p) => overlayProduct(db, p, branchId));
+    const touched = applyStockLines(db, storeId, branchId, { batchId, type, lines, note: input.note, delivery: input.delivery });
+    if (type === "receive" && input.paid) pushPayment(db, storeId, input.delivery?.supplier ?? "", input.paid, { author: input.author, deliveryId: batchId });
+    return touched.map((p) => overlayProduct(db, p, branchId));
   });
 }
 
@@ -567,6 +572,8 @@ export interface DeliveryLine {
   unit: string;
   qty: number;
   costPriceAmd: number | null;
+  /** Сколько из этого уже вернули поставщику. */
+  returnedQty: number;
 }
 
 export async function getDelivery(storeId: string, id: string): Promise<{ delivery: Delivery; lines: DeliveryLine[] }> {
@@ -576,13 +583,15 @@ export async function getDelivery(storeId: string, id: string): Promise<{ delive
   const moves = stockMoves.filter((m) => m.type === "receive");
   const { products } = await readDb({ store: storeId, products: { ids: moves.map((m) => m.productId) } });
   const byId = new Map(products.map((p) => [p.id, p]));
+  const docs = (await readDb({ store: storeId, deliveries: { latest: { limit: 1_000_000, kind: "supplier_return", from: delivery.createdAt } } })).deliveries.filter((d) => d.originalId === id);
+  const back = docs.length > 0 ? returnedFrom({ deliveries: docs, stockMoves: (await readDb({ store: storeId, moves: { batches: docs.map((d) => d.id) } })).stockMoves }, id) : new Map<string, number>();
   return {
     delivery,
     lines: moves
       .sort((a, b) => Number(a.id.slice(id.length + 1)) - Number(b.id.slice(id.length + 1)))
       .map((m) => {
         const product = byId.get(m.productId);
-        return { productId: m.productId, nameHy: product?.nameHy ?? "", nameRu: product?.nameRu ?? "", unit: product?.unit ?? "", qty: m.qty, costPriceAmd: m.costPriceAmd };
+        return { productId: m.productId, nameHy: product?.nameHy ?? "", nameRu: product?.nameRu ?? "", unit: product?.unit ?? "", qty: m.qty, costPriceAmd: m.costPriceAmd, returnedQty: back.get(m.productId) ?? 0 };
       }),
   };
 }
@@ -590,6 +599,9 @@ export async function getDelivery(storeId: string, id: string): Promise<{ delive
 /** Ошибочный приход: товар уходит с остатка обратно, а сам приход остаётся в журнале с пометкой. */
 export async function cancelDelivery(storeId: string, id: string): Promise<Delivery> {
   const { lines } = await getDelivery(storeId, id);
+  if (lines.some((line) => line.returnedQty > 0)) {
+    throw new DomainError("has_returns", 409, "Այս մուտքից ապրանք արդեն վերադարձվել է մատակարարին, չեղարկել հնարավոր չէ", "По этому приходу уже был возврат поставщику, отменить его нельзя");
+  }
   return mutateDb(
     { store: storeId, products: { ids: lines.map((line) => line.productId) }, moves: { batches: [id] }, deliveries: { ids: [id] } },
     (db) => {
@@ -691,7 +703,7 @@ export async function saveCount(
     const document: Delivery = {
       id, storeId, branchId, supplier: "", number: String((Number(db.deliveries.find((d) => d.kind === "count")?.number) || 0) + 1), invoiceDate: null,
       totalAmd: roundMoney(surplusAmd - shortageAmd), positions: counted.length, kind: "count", surplusAmd: roundMoney(surplusAmd), shortageAmd: roundMoney(shortageAmd),
-      author: String(input.author ?? "").slice(0, 120), canceledAt: null, createdAt,
+      author: String(input.author ?? "").slice(0, 120), originalId: null, inDebt: true, canceledAt: null, createdAt,
     };
     db.deliveries.push(document);
     return document;

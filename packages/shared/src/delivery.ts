@@ -31,7 +31,9 @@ export function parsePrice(value: string): number | null {
   return price <= 1_000_000_000 ? price : null;
 }
 
-const key = (value: string) => value.toLowerCase().replace(/[\s"'«»„“”.,-]/g, "");
+/** Один и тот же поставщик, как бы его ни написали: без кавычек, пробелов и регистра. */
+export const supplierKey = (name: string): string => name.toLowerCase().replace(/[\s"'«»„“”.,-]/g, "");
+const key = supplierKey;
 
 /** Та же накладная уже была: тот же поставщик и номер. Без номера сравнивать нечего. */
 export function sameDelivery<T extends { supplier: string; number: string }>(known: readonly T[], info: DeliveryInfo): T | undefined {
