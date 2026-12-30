@@ -75,7 +75,7 @@ export function PromoBand({ plans, offer, note, action, festive = false }: { pla
         <div className="gift-text">
           <h2 id="gift-title">{t("gift.title")}</h2>
           <p className="gift-lead">{fill(t("gift.lead"))}</p>
-          <p>{t("gift.month").replace("{price}", formatAmdAmount(cheapest.priceAmd))}</p>
+          <p>{t("gift.month").replace("{price}", formatAmdAmount(cheapest.priceAmd).replace(/\s/g, "\u00a0"))}</p>
           {note ? <p>{note}</p> : null}
           <div className="gift-end">
             <div>
