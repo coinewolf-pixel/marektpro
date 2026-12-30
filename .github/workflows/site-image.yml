@@ -1,0 +1,48 @@
+name: Site image
+
+# Сервер собирает сайт из этого же Dockerfile. Проверяем здесь, что образ собирается, запускается и не съедает диск.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/cloud/Dockerfile"
+      - "apps/cloud/docker-entrypoint.sh"
+      - "apps/cloud/prisma/**"
+      - "package-lock.json"
+      - ".dockerignore"
+      - ".github/workflows/site-image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: mp
+          POSTGRES_PASSWORD: mp
+          POSTGRES_DB: mp
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          free() { df --output=avail -BM / | tail -1 | tr -dc 0-9; }
+          before=$(free)
+          (while sleep 1; do free; echo; done > /tmp/free) & watch=$!
+          docker build -q -f apps/cloud/Dockerfile -t site .
+          kill $watch
+          echo "Сборке нужно места: $((before - $(grep . /tmp/free | sort -n | head -1))) МБ"
+          docker image inspect site --format 'Образ: {{.Size}}' | awk '{printf "%s %d МБ\n", $1, $2/1048576}'
+
+      - name: Start
+        run: |
+          docker run -d --name site --network host -e DATABASE_URL=postgresql://mp:mp@127.0.0.1:5432/mp -e SESSION_SECRET=ci-only-secret-ci-only-secret-ci-only -e PORT=3100 site
+          for i in $(seq 1 40); do code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/login || true); [ "$code" = 200 ] && break; sleep 2; done
+          docker logs site 2>&1 | tail -20
+          [ "$code" = 200 ]
