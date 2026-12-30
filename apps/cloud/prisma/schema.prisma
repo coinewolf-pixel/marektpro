@@ -105,6 +105,7 @@ model Store {
   deliveries     Delivery[]
   suppliers      Supplier[]
   supplierPayments SupplierPayment[]
+  supplierItems SupplierItem[]
 
   @@index([organizationId])
 }
@@ -388,6 +389,8 @@ model Delivery {
   author      String    @default("")
   /// У возврата поставщику: из какого прихода.
   originalId  String?
+  /// Строки счёта, которые на склад не идут: доставка, услуги. В totalAmd уже входят.
+  otherAmd    Decimal   @default(0) @db.Decimal(14, 2)
   /// Входит в долг поставщику. У приходов, записанных до появления расчётов, нет: оплачены они или нет, неизвестно.
   inDebt      Boolean   @default(true)
   canceledAt  DateTime?
@@ -416,6 +419,22 @@ model Supplier {
 }
 
 /// Оплата поставщику.
+/// Какой товар магазина стоит за строкой счёта поставщика: в e-Invoicing штрихкодов нет, связь запоминается.
+model SupplierItem {
+  id          String   @id @default(uuid())
+  storeId     String
+  store       Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  supplierTin String
+  /// Название и единица из счёта, без кавычек, пробелов и регистра.
+  itemKey     String
+  productId   String
+  /// Сколько единиц магазина в одной единице счёта.
+  factor      Decimal  @default(1) @db.Decimal(12, 3)
+  updatedAt   DateTime @default(now())
+
+  @@unique([storeId, supplierTin, itemKey])
+}
+
 model SupplierPayment {
   id          String    @id @default(uuid())
   storeId     String

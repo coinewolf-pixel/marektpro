@@ -225,7 +225,7 @@ export async function returnToSupplier(storeId: string, deliveryId: string, inpu
     });
     const document: Delivery = {
       id, storeId, branchId: delivery.branchId, supplier: delivery.supplier, number: delivery.number, invoiceDate: null, totalAmd: deliveryTotal(taken), positions: taken.length,
-      kind: "supplier_return", surplusAmd: 0, shortageAmd: 0, author: text(input.author, 120), originalId: deliveryId, inDebt: delivery.inDebt, canceledAt: null, createdAt,
+      kind: "supplier_return", surplusAmd: 0, shortageAmd: 0, author: text(input.author, 120), originalId: deliveryId, otherAmd: 0, inDebt: delivery.inDebt, canceledAt: null, createdAt,
     };
     db.deliveries.push(document);
     return document;

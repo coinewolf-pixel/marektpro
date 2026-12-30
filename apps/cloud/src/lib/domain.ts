@@ -456,6 +456,8 @@ export interface StockBatchLine {
   sku?: string;
   qty: number;
   costPriceAmd?: number | null;
+  /** Сумма строки из счёта поставщика: цена за штуку округлена, сумма точная. */
+  sumAmd?: number | null;
 }
 
 type StockBatchType = "receive" | "writeoff" | "inventory";
@@ -476,7 +478,7 @@ function applyStockLines(
   const touched: Product[] = [];
   if (batchApplied(db, batch.batchId)) return touched;
   const createdAt = batch.createdAt ?? nowIso();
-  const taken: Array<{ qty: number; costPriceAmd: number | null }> = [];
+  const taken: Array<{ qty: number; costPriceAmd: number | null; sumAmd?: number | null }> = [];
   batch.lines.forEach((line, index) => {
     const product =
       db.products.find((p) => p.storeId === storeId && p.id === line.productId) ??
@@ -506,7 +508,7 @@ function applyStockLines(
       createdAt,
     });
     touched.push(product);
-    taken.push({ qty, costPriceAmd });
+    taken.push({ qty, costPriceAmd, sumAmd: line.sumAmd });
   });
   if (batch.type === "receive" && taken.length > 0) {
     const info = cleanDelivery(batch.delivery);
@@ -524,6 +526,7 @@ function applyStockLines(
       shortageAmd: 0,
       author: "",
       originalId: null,
+      otherAmd: 0,
       inDebt: true,
       canceledAt: null,
       createdAt,
@@ -534,7 +537,9 @@ function applyStockLines(
 
 export async function applyStockBatch(
   storeId: string,
-  input: { batchId?: string; type: string; lines: StockBatchLine[]; note?: string; branchId?: string | null; delivery?: DeliveryInfo; paid?: PaymentInput; author?: string }
+  input: { batchId?: string; type: string; lines: StockBatchLine[]; note?: string; branchId?: string | null; delivery?: DeliveryInfo; paid?: PaymentInput; author?: string },
+  /** Что ещё записать той же операцией. */
+  also?: (db: DatabaseShape, deliveryId: string) => void
 ) {
   const { type, lines } = input;
   if (!isBatchType(type) || !Array.isArray(lines) || lines.length === 0 || lines.length > 1000) throw new DomainError("invalid_move");
@@ -553,6 +558,7 @@ export async function applyStockBatch(
     if (batchApplied(db, batchId)) throw new DomainError("already_received", 409);
     const touched = applyStockLines(db, storeId, branchId, { batchId, type, lines, note: input.note, delivery: input.delivery });
     if (type === "receive" && input.paid) pushPayment(db, storeId, input.delivery?.supplier ?? "", input.paid, { author: input.author, deliveryId: batchId });
+    also?.(db, batchId);
     return touched.map((p) => overlayProduct(db, p, branchId));
   });
 }
@@ -703,7 +709,7 @@ export async function saveCount(
     const document: Delivery = {
       id, storeId, branchId, supplier: "", number: String((Number(db.deliveries.find((d) => d.kind === "count")?.number) || 0) + 1), invoiceDate: null,
       totalAmd: roundMoney(surplusAmd - shortageAmd), positions: counted.length, kind: "count", surplusAmd: roundMoney(surplusAmd), shortageAmd: roundMoney(shortageAmd),
-      author: String(input.author ?? "").slice(0, 120), originalId: null, inDebt: true, canceledAt: null, createdAt,
+      author: String(input.author ?? "").slice(0, 120), originalId: null, otherAmd: 0, inDebt: true, canceledAt: null, createdAt,
     };
     db.deliveries.push(document);
     return document;

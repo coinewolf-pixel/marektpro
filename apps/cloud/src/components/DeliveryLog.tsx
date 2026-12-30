@@ -135,6 +135,12 @@ export function DeliveryLog({ branchId, onChanged }: { branchId: string; onChang
                       {line.costPriceAmd != null ? <b>{formatAmdAmount(lineMoney(line.qty, line.costPriceAmd, 0).totalAmd)} {t("common.amd")}</b> : null}
                     </li>
                   ))}
+                  {row.otherAmd > 0 ? (
+                    <li>
+                      <span className="grow muted">{t("einv.skipped")}</span>
+                      <b>{formatAmdAmount(row.otherAmd)} {t("common.amd")}</b>
+                    </li>
+                  ) : null}
                 </ul>
               ) : (
                 <p className="muted">{t("common.loading")}</p>

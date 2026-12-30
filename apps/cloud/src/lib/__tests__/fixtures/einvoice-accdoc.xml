@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ExportedAccDocData xmlns="http://www.taxservice.am/tp3/invoice/definitions">
+  <AccountingDocument Version="1.0">
+      <Type>1</Type>
+      <Traceable>false</Traceable>
+      <GeneralInfo>
+        <InvoiceNumber>
+          <Number>000000201</Number>
+          <Series>Բ</Series>
+        </InvoiceNumber>
+        <DeliveryDate>2026-12-30</DeliveryDate>
+        <Procedure>1</Procedure>
+      </GeneralInfo>
+      <SupplierInfo>
+        <Taxpayer>
+          <TIN>07654321</TIN>
+          <Name>ԱՁ Արամ Պետրոսյան</Name>
+          <Address>ք. Աշտարակ</Address>
+        </Taxpayer>
+      </SupplierInfo>
+      <BuyerInfo>
+        <Taxpayer>
+          <TIN>@BUYER@</TIN>
+          <Name>«ԽԱՆՈՒԹ» ՍՊԸ</Name>
+        </Taxpayer>
+      </BuyerInfo>
+      <GoodsInfo>
+        <Good>
+          <GoodId>00000000-0000-4000-8000-000000000007</GoodId>
+          <Description>Պանիր Լոռի</Description>
+          <ClassifierCode>0406</ClassifierCode>
+          <Unit>կգ</Unit>
+          <Amount>4.5</Amount>
+          <PricePerUnit>2200.0</PricePerUnit>
+          <Price>9900</Price>
+          <TotalPrice>9900</TotalPrice>
+        </Good>
+        <Total>
+          <TotalPrice>9900</TotalPrice>
+        </Total>
+      </GoodsInfo>
+    </AccountingDocument>
+</ExportedAccDocData>

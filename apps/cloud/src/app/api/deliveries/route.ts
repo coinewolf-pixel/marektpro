@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   try {
     const canCost = hasPermission(session.role, "cost_view");
     const rows = await listDeliveries(session.storeId, scopedBranchId(session, branchParam(request)));
-    return ok({ deliveries: rows.map((row) => (canCost ? row : { ...row, totalAmd: null })) });
+    return ok({ deliveries: rows.map((row) => (canCost ? row : { ...row, totalAmd: null, otherAmd: 0 })) });
   } catch (error) {
     return handleDomain(error);
   }

@@ -160,6 +160,7 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
   db.deliveries ??= [];
   db.suppliers ??= [];
   db.supplierPayments ??= [];
+  db.supplierItems ??= [];
   db.syncEvents ??= [];
   db.subscriptions ??= [];
   db.invoices ??= [];
