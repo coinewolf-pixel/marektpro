@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { useLocale } from "@/components/LocaleProvider";
 import { formatDateTime } from "@/lib/format";
@@ -22,6 +22,12 @@ export function TaxAccountCard() {
   useEffect(() => {
     void load();
   }, [load]);
+  // по ссылке из кассы и приёмки страница сразу показывает эту карточку: она появляется позже остальных
+  const card = useRef<HTMLDivElement | null>(null);
+  const loaded = state !== null;
+  useEffect(() => {
+    if (loaded && window.location.hash === "#e-invoicing") card.current?.scrollIntoView({ block: "center" });
+  }, [loaded]);
   // ждём загрузку или кассу, которую владелец сейчас включает
   const waiting = Boolean(state && (state.running || (!state.till && (!state.connected || state.blocked))));
   useEffect(() => {
@@ -51,7 +57,7 @@ export function TaxAccountCard() {
   const asking = !state.connected || state.blocked;
   const field = (key: keyof typeof form) => ({ value: form[key], onChange: (e: any) => setForm({ ...form, [key]: e.target.value }) });
   return (
-    <div className="card narrow" id="e-invoicing">
+    <div className="card narrow" id="e-invoicing" ref={card}>
       <h2>e-Invoicing</h2>
       <p className="muted">{t("tax.about")}</p>
       {state.connected ? (

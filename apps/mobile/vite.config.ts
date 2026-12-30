@@ -9,6 +9,7 @@ const shim = (name: string) => here(`src/shims/${name}.ts`);
 const REPLACED: Record<string, string> = {
   [here("../desktop/src/devices/label-printer.ts")]: shim("label-printer"),
   [here("../desktop/src/main/updater.ts")]: shim("updater"),
+  [here("../desktop/src/main/cabinet.ts")]: shim("cabinet"),
 };
 
 function desktopSources(): Plugin {

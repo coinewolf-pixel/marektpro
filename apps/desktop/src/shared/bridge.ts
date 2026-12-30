@@ -1,4 +1,4 @@
-import type { CloudPage } from "./cloud-url";
+import type { CabinetPage, CloudPage } from "./cloud-url";
 import type {
   CartLine,
   CheckoutInput,
@@ -52,6 +52,8 @@ export interface MarketProBridge {
   openRemoteTool(id: import("./types.js").RemoteTool["id"]): Promise<void>;
   openHelpLink(link: "anydesk" | "quickAssist"): Promise<void>;
   openCloudPage(page: CloudPage, cloudUrl?: string): Promise<void>;
+  /** Кабинет сайта в окне программы. */
+  openCabinet(page?: CabinetPage): Promise<void>;
   listProducts(): Promise<ProductRecord[]>;
   searchProducts(query: string): Promise<ProductRecord[]>;
   scanBarcode(barcode: string): Promise<ScanMatch | null>;

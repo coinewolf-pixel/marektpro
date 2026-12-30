@@ -10,8 +10,10 @@ const handlers = new Map<string, Handler>();
 vi.mock("electron", () => ({
   ipcMain: { handle: (name: string, fn: Handler) => handlers.set(name, fn) },
   shell: { openExternal: vi.fn() },
-  BrowserWindow: class {},
+  BrowserWindow: { fromWebContents: () => null },
 }));
+const cabinet = { openCabinet: vi.fn(async () => undefined), closeCabinet: vi.fn() };
+vi.mock("../main/cabinet", () => cabinet);
 
 const { registerIpc } = await import("../main/ipc");
 const hdm = { printReport: vi.fn(async () => undefined), cashInOut: vi.fn(async () => undefined), logout: vi.fn(async () => undefined) };
@@ -54,6 +56,24 @@ describe("roles inside the till program", () => {
     expect(hdm.printReport).not.toHaveBeenCalled();
     const { settings } = await call("session:get");
     expect(JSON.stringify([settings, await call("settings:get")])).not.toMatch(/device-secret|device-pin/);
+  });
+
+  it("opens the cabinet for everyone but the cashier, and e-Invoicing for the owner only", async () => {
+    await expect(call("app:openCabinet")).rejects.toThrow(/Not authenticated/);
+    await login("cashier-1", "1111");
+    await refused("app:openCabinet", "home");
+    await login("stock-1", "2222");
+    await call("app:openCabinet", "home");
+    await refused("app:openCabinet", "tax");
+    db.setUserPin("owner-1", "9999");
+    cabinet.closeCabinet.mockClear();
+    await login("owner-1", "9999");
+    // за кассой другой человек: кабинет прежнего закрывается
+    expect(cabinet.closeCabinet).toHaveBeenCalledOnce();
+    await call("app:openCabinet", "tax");
+    expect(cabinet.openCabinet.mock.calls.map(([input]: any) => [input.userId, input.page])).toEqual([["stock-1", "home"], ["owner-1", "tax"]]);
+    await call("session:logout");
+    expect(cabinet.closeCabinet).toHaveBeenCalledTimes(2);
   });
 
   it("lets the warehouse work with goods only", async () => {

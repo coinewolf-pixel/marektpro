@@ -35,7 +35,7 @@ import { HidKeyboardWedgeScanner, listenForScans } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
 import { isBarcodeInput, isEditableElement, shouldYieldKeyboard } from "../shared/focus-guard";
 import { cartAfterFiscalCheckout, localizeCheckoutError, successBannerAfterCartChange } from "../shared/pos-checkout";
-import { visiblePosTabs, type PosTab } from "../shared/session-state";
+import { visiblePosTabs, type PosTab, canOpenCabinet } from "../shared/session-state";
 import type {
   CartLine,
   DesktopGate,
@@ -62,6 +62,7 @@ import { CameraButton, CameraScan, onPhone } from "./Camera";
 import { HelpButton } from "./HelpPanel";
 import { LowStock, stockLeft, type StockAlerts } from "./LowStock";
 import { ReceiveView } from "./ReceiveView";
+import { TaxCard } from "./TaxCard";
 import { ThemeToggle } from "./ThemeToggle";
 import { DeviceSalesCard } from "./DeviceSalesCard";
 import { DevicesCard } from "./DevicesCard";
@@ -184,6 +185,7 @@ export function App() {
   const busyScreen = showPinSwitch || asking || newGoods !== null;
 
   const canSell = user ? hasPermission(user.role, "pos") : false;
+  const cabinetAction = useDeviceAction(locale);
 
   const loadAlerts = useCallback(async () => {
     const rows = await api.stockAlerts().catch(() => []);
@@ -667,6 +669,8 @@ export function App() {
   };
   const hdmState = HDM_STATE[hw?.hdm ?? "idle"];
   const pending = sync?.pendingOutboxCount ?? 0;
+  const cabinet = !onPhone() && canOpenCabinet(user?.role);
+  const openCabinet = () => cabinetAction.run(() => api.openCabinet());
   const access = sync?.access ?? null;
   // начатую смену касса дорабатывает, а новую не открывает, пока счёт не оплачен
   const locked = access?.state === "closed" && (!shiftOpen || !salesAllowed(access));
@@ -682,6 +686,7 @@ export function App() {
           </div>
         )}
         {locked ? null : <AccessBanner locale={locale} access={access} />}
+        {cabinetAction.error ? <div className="update-banner warn">{cabinetAction.error}</div> : null}
         {sync?.notice && <div className="update-banner warn">{sync.notice} {dt(locale, "status.salesGoOn")}</div>}
       </div>
       {tabs.length > 1 && (
@@ -694,6 +699,12 @@ export function App() {
                 <span>{dt(locale, TABS[id].label)}</span>
               </button>
             ))}
+            {cabinet ? (
+              <button className="apart" disabled={cabinetAction.busy} title={dt(locale, "cabinet.hint")} onClick={() => void openCabinet()}>
+                <Icon name="reports" />
+                <span>{dt(locale, "cabinet.open")}</span>
+              </button>
+            ) : null}
           </nav>
         </aside>
       )}
@@ -724,6 +735,11 @@ export function App() {
             {sync?.online ? dt(locale, "status.online") : dt(locale, "status.offline")}
             {pending > 0 ? ` · ${dt(locale, "status.pending")} ${pending}` : ""}
           </button>
+          {cabinet && tabs.length <= 1 ? (
+            <button disabled={cabinetAction.busy} title={dt(locale, "cabinet.hint")} onClick={() => void openCabinet()}>
+              <Icon name="reports" size={18} /> {dt(locale, "cabinet.open")}
+            </button>
+          ) : null}
           <HelpButton locale={locale} onClosed={() => scanRef.current?.focus()} />
           <ThemeToggle locale={locale} />
           <LanguageToggle locale={locale} onChange={setLocale} />
@@ -1441,6 +1457,7 @@ function HardwareView({ locale, settings, isOwner, onSaved }: { locale: Locale; 
             )}
           </div>
         </section>
+      {isOwner && !onPhone() ? <TaxCard locale={locale} /> : null}
       <section className="block">
         <h3>{dt(locale, "hw.pcIpTitle")}</h3>
         {network && network.interfaces.length === 0 && <p className="hint">{dt(locale, "hw.pcIpNone")}</p>}

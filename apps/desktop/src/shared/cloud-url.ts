@@ -19,6 +19,20 @@ const PAGE_PATHS: Record<CloudPage, string> = {
 export function cloudPageUrl(page: string, cloudUrl?: string | null): string {
   const path = PAGE_PATHS[page as CloudPage];
   if (!path) throw new Error("Unknown cloud page");
+  return `${cloudOrigin(cloudUrl)}${path}`;
+}
+
+export type CabinetPage = "home" | "tax";
+
+const CABINET_PATHS: Record<CabinetPage, string> = { home: "/app", tax: "/app/settings#e-invoicing" };
+
+export function cabinetUrl(page: string, cloudUrl?: string | null): string {
+  const path = CABINET_PATHS[page as CabinetPage];
+  if (!path) throw new Error("Unknown cabinet page");
+  return `${cloudOrigin(cloudUrl)}${path}`;
+}
+
+export function cloudOrigin(cloudUrl?: string | null): string {
   let origin = DEFAULT_CLOUD_ORIGIN;
   if (cloudUrl) {
     try {
@@ -29,5 +43,5 @@ export function cloudPageUrl(page: string, cloudUrl?: string | null): string {
       // неверный адрес: открываем основной сайт
     }
   }
-  return `${origin}${path}`;
+  return origin;
 }
