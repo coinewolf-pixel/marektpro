@@ -25,6 +25,7 @@ import { useLocale } from "@/components/LocaleProvider";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon } from "@/components/Icon";
 import { ConfirmButton } from "@/components/ConfirmButton";
+import { NumberInput } from "@/components/NumberInput";
 import { EMPTY_PRODUCT, ProductDrawer, findBarcode, type CabinetProduct, type ProductForm } from "@/components/ProductDrawer";
 import type { BranchOption } from "@/components/BranchFilter";
 import { fetchDeliveries, type DeliveryRow } from "@/components/DeliveryLog";
@@ -49,28 +50,6 @@ function loadDraft(): Draft {
     // черновика нет
   }
   return newDraft();
-}
-
-/** Значение применяется по Enter или уходу из поля. */
-function NumberInput({ value, label, parse, onCommit }: { value: number; label: string; parse: (text: string) => number | null; onCommit: (value: number) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <input
-      value={draft ?? String(value)}
-      inputMode="decimal"
-      aria-label={label}
-      onFocus={(e: any) => e.target.select()}
-      onChange={(e: any) => setDraft(e.target.value)}
-      onKeyDown={(e: any) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-      }}
-      onBlur={() => {
-        const next = parse(draft ?? "");
-        if (next !== null) onCommit(next);
-        setDraft(null);
-      }}
-    />
-  );
 }
 
 /** Приёмка на склад сканером: скан прибавляет штуку, весовая этикетка прибавляет вес, новый код ждёт карточку. */

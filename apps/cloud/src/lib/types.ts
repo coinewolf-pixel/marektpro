@@ -6,6 +6,7 @@ export type TaxRegime = "turnover" | "vat" | "micro";
 export type SubscriptionStatus = "trial" | "active" | "grace" | "expired";
 export type InvoiceStatus = "pending" | "paid" | "cancelled";
 export type StockMoveType = "receive" | "writeoff" | "inventory" | "sale" | "return" | "transfer_out" | "transfer_in";
+export type DeliveryKind = "receive" | "count";
 export type ReceiptKind = "sale" | "return";
 export type BranchFilter = string | "all";
 export type StoreStatus = "active" | "suspended";
@@ -233,7 +234,7 @@ export interface StockMove {
   createdAt: string;
 }
 
-/** Приход по накладной поставщика; его строки лежат в движениях с номером «<id>:<строка>». */
+/** Складской документ: приход или инвентаризация; его строки лежат в движениях с номером «<id>:<строка>». */
 export interface Delivery {
   id: string;
   storeId: string;
@@ -243,6 +244,11 @@ export interface Delivery {
   invoiceDate: string | null;
   totalAmd: number;
   positions: number;
+  kind: DeliveryKind;
+  /** Только у инвентаризации. */
+  surplusAmd: number;
+  shortageAmd: number;
+  author: string;
   canceledAt: string | null;
   createdAt: string;
 }

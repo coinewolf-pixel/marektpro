@@ -155,8 +155,10 @@ async function loadSales(client: Tx, scope: DbScope) {
   if (pick.fiscal?.length) or.push({ hdmRseq: { in: pick.fiscal.map((f) => f.rseq) }, hdmCrn: { in: [...new Set(pick.fiscal.map((f) => f.crn))] } });
   if (counted.length) or.push({ shiftId: { in: counted } });
   if (pick.since !== undefined) or.push({ createdAt: { gte: new Date(pick.since) } });
+  if (pick.soldSince !== undefined) or.push({ createdAt: { gte: new Date(pick.soldSince) } });
   const receipts = or.length ? await client.receipt.findMany({ where: { storeId, OR: or } }) : [];
   const listed = new Set<string>();
+  if (pick.soldSince !== undefined) for (const row of receipts) if (row.createdAt.toISOString() >= pick.soldSince) listed.add(row.id);
   if (pick.page) {
     const { limit, before, branchId, terminalId } = pick.page;
     const known = new Set(receipts.map((r) => r.id));
@@ -310,7 +312,7 @@ async function loadDeliveries(client: Tx, storeId: string, { ids, latest }: NonN
   const named = ids?.length ? await client.delivery.findMany({ where: { storeId, id: { in: ids } } }) : [];
   const recent = latest
     ? await client.delivery.findMany({
-        where: { storeId, ...(latest.branchId ? { branchId: latest.branchId } : {}), ...(latest.from ? { createdAt: { gte: new Date(latest.from) } } : {}) },
+        where: { storeId, ...(latest.kind ? { kind: latest.kind } : {}), ...(latest.branchId ? { branchId: latest.branchId } : {}), ...(latest.from ? { createdAt: { gte: new Date(latest.from) } } : {}) },
         orderBy: { createdAt: "desc" },
         take: latest.limit,
       })
@@ -351,8 +353,13 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
         ? client.stockMovement.findMany()
         : scope.moves?.all
           ? client.stockMovement.findMany({ where: { storeId } })
-          : scope.moves?.batches?.length
-            ? client.stockMovement.findMany({ where: { storeId, OR: scope.moves.batches.map((batch) => ({ id: { startsWith: `${batch}:` } })) } })
+          : scope.moves?.batches?.length || scope.moves?.since !== undefined
+            ? client.stockMovement.findMany({
+                where: {
+                  storeId,
+                  OR: [...(scope.moves.batches ?? []).map((batch) => ({ id: { startsWith: `${batch}:` } })), ...(scope.moves.since !== undefined ? [{ createdAt: { gte: new Date(scope.moves.since) } }] : [])],
+                },
+              })
             : NO_ROWS,
       !scope ? client.delivery.findMany() : scope.deliveries ? loadDeliveries(client, storeId, scope.deliveries) : NO_ROWS,
       scope ? loadEvents(client, scope) : client.syncEvent.findMany({ omit: { payloadJson: true } }),
@@ -534,6 +541,10 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     invoiceDate: row.invoiceDate,
     totalAmd: num(row.totalAmd),
     positions: row.positions,
+    kind: row.kind === "count" ? "count" : "receive",
+    surplusAmd: num(row.surplusAmd),
+    shortageAmd: num(row.shortageAmd),
+    author: row.author,
     canceledAt: iso(row.canceledAt),
     createdAt: isoReq(row.createdAt),
   }));

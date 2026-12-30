@@ -1,4 +1,4 @@
-import type { DatabaseShape, Store } from "./types";
+import type { DatabaseShape, DeliveryKind, Store } from "./types";
 
 /**
  * Какая часть базы нужна операции. Раньше каждый запрос читал всё: все магазины, товары и чеки сразу,
@@ -18,9 +18,9 @@ export interface DbScope {
   products?: "all" | ProductPick;
   sales?: SalesPick;
   /** Складские движения. Пустой объект: операция только добавляет новые. */
-  moves?: { batches?: string[]; all?: boolean };
+  moves?: { batches?: string[]; all?: boolean; /** Не раньше этого времени. */ since?: string };
   /** Приходы по накладным. Пустой объект: операция только добавляет новые. */
-  deliveries?: { ids?: string[]; latest?: { limit: number; from?: string; branchId?: string } };
+  deliveries?: { ids?: string[]; latest?: { limit: number; kind?: DeliveryKind; from?: string; branchId?: string } };
   /** События касс. */
   events?: { keys?: string[]; perTill?: boolean; latest?: boolean; problems?: boolean };
   queues?: boolean;
@@ -52,6 +52,8 @@ export interface SalesPick {
   fiscal?: Array<{ crn: string; rseq: number }>;
   /** Чеки не раньше этого времени, без строк (товаров в чеке). */
   since?: string;
+  /** Чеки не раньше этого времени вместе со строками: что продали, пока считали склад. */
+  soldSince?: string;
   /** Последние чеки со строками: журнал чеков листают, а не читают целиком. */
   page?: { limit: number; before?: string; branchId?: string; terminalId?: string };
   /** Смены без их чеков. */
@@ -159,8 +161,8 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
       : []
   );
   const receipts = sales
-    ? db.receipts.filter((r) => own(r) && (listed.has(r.id) || has(sales.receipts, r.id) || has(sales.receiptKeys, r.idempotencyKey) || sales.fiscal?.some((f) => f.crn === r.hdmCrn && f.rseq === r.hdmRseq) || counted.has(r.shiftId) || (sales.since !== undefined && r.createdAt >= sales.since)))
-        .map((r) => (listed.has(r.id) || has(sales.receipts, r.id) || has(sales.receiptKeys, r.idempotencyKey) ? r : { ...r, items: [] }))
+    ? db.receipts.filter((r) => own(r) && (listed.has(r.id) || has(sales.receipts, r.id) || has(sales.receiptKeys, r.idempotencyKey) || sales.fiscal?.some((f) => f.crn === r.hdmCrn && f.rseq === r.hdmRseq) || counted.has(r.shiftId) || (sales.since !== undefined && r.createdAt >= sales.since) || (sales.soldSince !== undefined && r.createdAt >= sales.soldSince)))
+        .map((r) => (listed.has(r.id) || has(sales.receipts, r.id) || has(sales.receiptKeys, r.idempotencyKey) || (sales.soldSince !== undefined && r.createdAt >= sales.soldSince) ? r : { ...r, items: [] }))
     : [];
 
   const pick = scope.products;
@@ -210,7 +212,7 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
     cashOps: sales ? db.cashOps.filter((c) => own(c) && (counted.has(c.shiftId) || has(sales.cashOps, c.id))) : [],
     queues: scope.queues ? db.queues.filter(own) : [],
     stockMoves: scope.moves
-      ? db.stockMoves.filter((m) => own(m) && (scope.moves!.all || scope.moves!.batches?.some((batch) => m.id.startsWith(`${batch}:`))))
+      ? db.stockMoves.filter((m) => own(m) && (scope.moves!.all || (scope.moves!.since !== undefined && m.createdAt >= scope.moves!.since) || scope.moves!.batches?.some((batch) => m.id.startsWith(`${batch}:`))))
       : [],
     deliveries: pickDeliveries(db, scope),
     syncEvents: events,
@@ -225,7 +227,7 @@ function pickDeliveries(db: DatabaseShape, scope: DbScope): DatabaseShape["deliv
   const own = db.deliveries.filter((d) => d.storeId === scope.store);
   const recent = latest
     ? own
-        .filter((d) => (!latest.branchId || d.branchId === latest.branchId) && (!latest.from || d.createdAt >= latest.from))
+        .filter((d) => (!latest.branchId || d.branchId === latest.branchId) && (!latest.kind || d.kind === latest.kind) && (!latest.from || d.createdAt >= latest.from))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, latest.limit)
     : [];
