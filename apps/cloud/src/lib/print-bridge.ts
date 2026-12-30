@@ -17,7 +17,8 @@ export const RESULT_TTL_MS = 180_000;
 const PRESENCE_TTL_MS = 12_000;
 const KEEP_FINISHED_MS = 15 * 60_000;
 
-export type BridgeJobKind = "sale" | "openShift";
+/** tunnel: касса открывает соединение с налоговой, см. tax-tunnel.ts. */
+export type BridgeJobKind = "sale" | "openShift" | "tunnel";
 export type BridgeJobStatus = "pending" | "claimed" | "done" | "failed" | "expired" | "unknown";
 
 export interface BridgeSaleLine {
@@ -43,7 +44,7 @@ export interface BridgeJob {
   terminalId: string;
   kind: BridgeJobKind;
   userId: string;
-  payload: BridgeSalePayload | { openingCashAmd: number };
+  payload: BridgeSalePayload | { openingCashAmd: number } | { tunnelId: string };
   status: BridgeJobStatus;
   result: Record<string, unknown> | null;
   error: string | null;
@@ -60,6 +61,8 @@ export interface TillPresence {
   shiftOpen: boolean;
   hdmConfigured: boolean;
   version: string;
+  /** Программа кассы умеет соединять сайт с налоговой. */
+  tunnel?: boolean;
 }
 
 interface Waiter {

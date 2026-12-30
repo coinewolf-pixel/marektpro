@@ -16,6 +16,7 @@ export async function POST(request: Request): Promise<Response> {
       shiftOpen?: boolean;
       hdmConfigured?: boolean;
       version?: string;
+      tunnel?: boolean;
     }>(request);
     const terminal = await requireTill(request, body);
     if (terminal instanceof Response) return terminal;
@@ -28,6 +29,7 @@ export async function POST(request: Request): Promise<Response> {
         shiftOpen: Boolean(body.shiftOpen),
         hdmConfigured: Boolean(body.hdmConfigured),
         version: String(body.version ?? "").slice(0, 20),
+        tunnel: body.tunnel === true,
       },
       HOLD_MS,
       request.signal

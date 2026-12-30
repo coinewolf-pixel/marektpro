@@ -27,7 +27,7 @@ interface Call { url: string; init: RequestInit; body: string }
 /** Налоговая для проверки: отвечает так, как описано в её WSDL и yaml. */
 function taxOffice(docs: Doc[]) {
   const office = {
-    docs, calls: [] as Call[], password: PASSWORD, login: "ok" as "ok" | "down" | "html" | "fault", viaUrl: "" as string, broken: new Set<string>(), emptyIsNull: true,
+    docs, calls: [] as Call[], password: PASSWORD, login: "ok" as "ok" | "down" | "html" | "fault", viaUrl: "" as string, broken: new Set<string>(), emptyIsNull: true, token: "head.body.sign",
     logins: () => office.calls.filter((c) => c.url === LOGIN).length,
     exports: () => office.calls.filter((c) => c.url.endsWith("/dispatcher/xml-export")).length,
   };
@@ -43,10 +43,10 @@ function taxOffice(docs: Doc[]) {
       if (office.login === "fault") return soap(`<S:Fault><faultcode>S:Server</faultcode><faultstring>Internal error</faultstring></S:Fault>`, 500);
       const sent = /Password="([^"]*)"/.exec(body)![1]!.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
       return sent === office.password
-        ? soap(`<ns2:LoginWebResponse xmlns:ns2="http://www.taxservice.am/tp3/invoice/definitions"><ns2:Status Code="0" Message="OK"/><ns2:AuthToken>head.body.sign</ns2:AuthToken></ns2:LoginWebResponse>`)
+        ? soap(`<ns2:LoginWebResponse xmlns:ns2="http://www.taxservice.am/tp3/invoice/definitions"><ns2:Status Code="0" Message="OK"/><ns2:AuthToken>${office.token}</ns2:AuthToken></ns2:LoginWebResponse>`)
         : soap(`<ns2:LoginWebResponse xmlns:ns2="http://www.taxservice.am/tp3/invoice/definitions"><ns2:Status Code="7" Message="Սխալ մուտքանուն կամ գաղտնաբառ"/></ns2:LoginWebResponse>`);
     }
-    if (new Headers(init.headers).get("cookie") !== "jwt-auth-token=head.body.sign") return json({ ok: false, failure: { code: "fault/client/unauthorizedAccess", message: "JWT token is not provided" } });
+    if (new Headers(init.headers).get("cookie") !== `jwt-auth-token=${office.token}`) return json({ ok: false, failure: { code: "fault/client/unauthorizedAccess", message: "JWT token is not provided" } });
     const { payload } = body ? JSON.parse(body) : { payload: {} };
     if (url === `${SITE}/api/invoice/invoice-list`) {
       const statuses = /#status in \[([^\]]*)\]/.exec(payload.condition)![1]!;
@@ -160,10 +160,10 @@ describe("supplier invoices loaded from the tax service", () => {
     expect(answer.data.messageRu).toBe("Налоговая не приняла логин или пароль: Սխալ մուտքանուն կամ գաղտնաբառ");
     expect(answer.text).not.toContain(PASSWORD);
     expect(await taxAccount(s.storeId)).toBeNull();
-    for (const [mode, words] of [["down", "ECONNREFUSED"], ["html", "HTTP 502"]] as const) {
-      office.login = mode;
-      expect((await s.connect()).data.messageRu).toBe(`Налоговая не отвечает: ${words}`);
-    }
+    office.login = "html";
+    expect((await s.connect()).data.messageRu).toBe("Налоговая не отвечает: HTTP 502");
+    office.login = "down";
+    expect((await s.connect()).data.messageRu).toContain("Откройте программу MarketPro");
     expect((await s.call({ action: "connect", tin: "123", login: "a", password: "b" })).status).toBe(400);
     expect((await s.call({ action: "connect", tin: s.tin, login: "", password: "b" })).status).toBe(400);
   });
@@ -202,10 +202,35 @@ describe("supplier invoices loaded from the tax service", () => {
     await s.connect();
     office.login = "down";
     await syncTax(s.storeId);
-    expect(await taxState(s.storeId)).toMatchObject({ blocked: false, error: "offline:ECONNREFUSED" });
+    expect(await taxState(s.storeId)).toMatchObject({ blocked: false, error: "till:" });
     office.login = "ok";
     await syncTax(s.storeId);
     expect((await taxState(s.storeId)).error).toBe("");
+  });
+
+  it("does not log in again while the pass is valid, and logs in once more when it was withdrawn", async () => {
+    const s = await shop();
+    const office = taxOffice([]);
+    const pass = (n: number, minutes: number) => `h${n}.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + minutes * 60 })).toString("base64url")}.s`;
+    office.token = pass(1, 120);
+    await s.connect();
+    expect(office.logins()).toBe(1);
+    // касса выключена, а счета всё равно обновляются
+    office.login = "down";
+    await syncTax(s.storeId);
+    expect(await taxState(s.storeId)).toMatchObject({ error: "" });
+    expect(office.logins()).toBe(1);
+    office.login = "ok";
+    office.token = pass(2, 120);
+    await syncTax(s.storeId);
+    expect(await taxState(s.storeId)).toMatchObject({ error: "", blocked: false });
+    expect(office.logins()).toBe(2);
+    // просроченный пропуск не используем
+    office.token = pass(3, 0);
+    await s.connect();
+    const n = office.logins();
+    await syncTax(s.storeId);
+    expect(office.logins()).toBe(n + 1);
   });
 
   it("forgives one unclear refusal at login, but does not knock again and again", async () => {

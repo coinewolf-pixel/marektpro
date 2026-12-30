@@ -22,11 +22,13 @@ export function TaxAccountCard() {
   useEffect(() => {
     void load();
   }, [load]);
+  // ждём загрузку или кассу, которую владелец сейчас включает
+  const waiting = Boolean(state && (state.running || (!state.till && (!state.connected || state.blocked))));
   useEffect(() => {
-    if (!state?.running) return;
+    if (!waiting) return;
     const timer = window.setTimeout(() => void load(), 3000);
     return () => window.clearTimeout(timer);
-  }, [state, load]);
+  }, [state, waiting, load]);
 
   async function send(body: object) {
     setBusy(true);
@@ -64,6 +66,7 @@ export function TaxAccountCard() {
       {state.error ? <p className="error">{taxMessage(state.error, locale)}</p> : null}
       {state.blocked ? <p className="banner warn">{t("tax.blocked")}</p> : null}
       {error ? <p className="error" role="alert">{error}</p> : null}
+      {asking && !state.till && !error ? <p className="banner warn">{taxMessage("till:", locale)}</p> : null}
       {asking ? (
         <form onSubmit={(e: any) => void connect(e)} autoComplete="off">
           <label className="field">
