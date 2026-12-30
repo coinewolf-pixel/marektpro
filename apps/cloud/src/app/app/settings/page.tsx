@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { hasPermission, type Role } from "@marketpro/shared";
+import { TaxAccountCard } from "@/components/TaxAccountCard";
 import { useLocale } from "@/components/LocaleProvider";
 import { IndustryPicker } from "@/components/IndustryPicker";
 import { DownloadTill } from "@/components/DownloadTill";
@@ -183,6 +184,8 @@ export default function SettingsPage() {
         {saved ? <p>{t("settings.saved")}</p> : null}
       </form>
 
+      {hasPermission(role, "tax_account") ? <TaxAccountCard /> : null}
+
       <div className="card">
         <h2>{t("settings.branches")}</h2>
         <table className="table">
@@ -237,9 +240,9 @@ export default function SettingsPage() {
       <div className="card">
         <h2>{t("settings.terminals")}</h2>
         <p className="muted">{t("download.pasteHint")}</p>
-        <p>
+        <div>
           <DownloadTill />
-        </p>
+        </div>
         <table className="table">
           <thead>
             <tr>

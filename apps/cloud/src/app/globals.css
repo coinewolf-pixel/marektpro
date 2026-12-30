@@ -258,6 +258,9 @@ a.stat:hover { border-color: var(--blue); }
 .einvoice-open input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .einvoice-open:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
 .einvoice-open.busy { opacity: 0.6; }
+.tax-acts { flex-wrap: wrap; align-items: center; gap: 10px; }
+.card .tax-acts { margin-top: 14px; }
+.tax-safe { margin: 14px 0 0; }
 .einvoice-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
 .einvoice-head > .grow { flex: 1 1 280px; }
 .einvoice-head h2, .einvoice-head p { margin: 0; }

@@ -8,6 +8,7 @@ export type Permission =
   | "shift_admin"  // X/Z-report, cash in/out, shift totals, dashboard, store & ՀԴՄ settings
   | "reports"      // period reports and Excel for the accountant (cost columns need cost_view)
   | "payables"     // suppliers: payments, opening debt, contacts; expenses and bank statement
+  | "tax_account"  // connect the store's e-Invoicing login (tax service)
   | "staff"        // create/manage staff accounts
   | "billing";     // subscription, invoices, plan changes
 
@@ -21,7 +22,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
   warehouse: ["stock", "cost_view"],
   accountant: ["reports", "cost_view", "payables"],
   manager: ["pos", "pos_return", "stock", "shift_admin", "reports", "staff"],
-  owner: ["pos", "pos_return", "stock", "cost_view", "shift_admin", "reports", "payables", "staff", "billing"],
+  owner: ["pos", "pos_return", "stock", "cost_view", "shift_admin", "reports", "payables", "tax_account", "staff", "billing"],
 } as const;
 
 export function hasPermission(role: Role, permission: Permission): boolean {

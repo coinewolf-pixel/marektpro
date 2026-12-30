@@ -5,6 +5,7 @@ import { readDb } from "./persistence";
 import { withPrismaTransaction } from "./prisma-store";
 import { rememberStaffRoles } from "./staff-access";
 import type { DatabaseShape } from "./types";
+import { forgetTaxInMemory } from "./tax-store";
 
 /**
  * Удаляет магазин насовсем: филиалы, кассы, сотрудников, товары, склад, чеки и отчёты. Его почта, телефон и ИНН снова свободны.
@@ -17,7 +18,10 @@ export async function adminDeleteStore(storeId: string, typedName: string): Prom
   if (!store) throw new DomainError("not_found", 404);
   if (typedName.trim() !== store.name.trim()) throw new DomainError("delete_name", 409);
   if (prismaEnabled()) await deleteFromPrisma(storeId, store.organizationId);
-  else await mutateMemoryDb(null, (db) => deleteFromMemory(db, storeId, store.organizationId), () => undefined);
+  else {
+    await mutateMemoryDb(null, (db) => deleteFromMemory(db, storeId, store.organizationId), () => undefined);
+    forgetTaxInMemory(storeId);
+  }
   // открытые кабинеты этого магазина закрываются сразу, а не когда истечёт сессия
   rememberStaffRoles([store], []);
 }
@@ -35,6 +39,8 @@ async function deleteFromPrisma(storeId: string, organizationId: string): Promis
     await tx.supplierItem.deleteMany(where);
     await tx.expense.deleteMany(where);
     await tx.moneyLine.deleteMany(where);
+    await tx.taxInvoice.deleteMany(where);
+    await tx.taxAccount.deleteMany(where);
     await tx.supplier.deleteMany(where);
     await tx.syncEvent.deleteMany(where);
     await tx.shift.deleteMany(where);

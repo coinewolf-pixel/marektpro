@@ -51,8 +51,10 @@ function received(deliveries: Delivery[], supplier: string, number: string): Del
   return sameDelivery(live, { supplier, number, date: null }) ?? (number.length >= 8 ? live.find((d) => supplierKey(d.number) === supplierKey(number)) : undefined);
 }
 
-export async function openEInvoices(storeId: string, xml: string): Promise<OpenInvoice[]> {
-  const invoices = parseEInvoices(xml);
+export const openEInvoices = (storeId: string, xml: string): Promise<OpenInvoice[]> => matchEInvoices(storeId, parseEInvoices(xml));
+
+/** Счета рядом с магазином: чей поставщик, принят ли уже, какой товар стоит за строкой. */
+export async function matchEInvoices(storeId: string, invoices: EInvoice[]): Promise<OpenInvoice[]> {
   const db = await readDb({ store: storeId, products: "all", suppliers: true, deliveries: { latest: { limit: ALL, kind: "receive" } } });
   // магазин мог ещё не вписать свой ՀՎՀՀ: тогда сверять счёт не с чем
   const tin = db.organizations.find((o) => o.id === db.stores.find((s) => s.id === storeId)?.organizationId)?.tin ?? "";

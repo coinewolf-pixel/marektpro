@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { attachScanner, formatAmdAmount, hasPermission, matchProductByBarcode, parseQty, plainBarcode, roundMoney, roundQty, type Role, type ScanTarget } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
@@ -76,8 +76,11 @@ export function EInvoiceButton({ onOpen, onError }: { onOpen: (invoices: OpenInv
 }
 
 /** Приход по счетам e-Invoicing: список счетов из файла, затем один счёт и товар к каждой его строке. */
-export function EInvoicePanel({ invoices, role, products, branches, branchId, onChanged, onClose }: {
+export function EInvoicePanel({ invoices, title, note, role, products, branches, branchId, onChanged, onClose }: {
   invoices: OpenInvoice[];
+  /** Счета из налоговой: свой заголовок и время обновления. У файла их нет. */
+  title?: string;
+  note?: ReactNode;
   role: Role;
   products: CabinetProduct[];
   branches: BranchOption[];
@@ -87,7 +90,7 @@ export function EInvoicePanel({ invoices, role, products, branches, branchId, on
 }) {
   const { t } = useLocale();
   const ready = invoices.filter((invoice) => !invoice.problem);
-  const [open, setOpen] = useState<OpenInvoice | null>(ready.length === 1 && invoices.length === 1 ? ready[0]! : null);
+  const [open, setOpen] = useState<OpenInvoice | null>(!title && ready.length === 1 && invoices.length === 1 ? ready[0]! : null);
   const [done, setDone] = useState<string[]>([]);
   /** Что показали в соседнем счёте этого же файла: второй раз не спрашиваем. */
   const [learned, setLearned] = useState<Record<string, { productId: string; factor: number }>>({});
@@ -100,6 +103,7 @@ export function EInvoicePanel({ invoices, role, products, branches, branchId, on
   });
   const why = (invoice: OpenInvoice) => {
     if (done.includes(invoice.number)) return t("einv.received");
+    if (invoice.problem === "canceled" && invoice.receivedAt) return t("einv.canceledAfter").replace("{day}", day(invoice.receivedAt));
     if (invoice.problem === "received") return `${t("einv.received")} ${day(invoice.receivedAt!)}`;
     return invoice.problem ? t(`einv.${invoice.problem}`) : "";
   };
@@ -110,14 +114,14 @@ export function EInvoicePanel({ invoices, role, products, branches, branchId, on
         key={open.number}
         {...{ role, products, branches, branchId, onChanged }}
         invoice={taught(open)}
-        onBack={invoices.length > 1 ? () => setOpen(null) : onClose}
+        onBack={title || invoices.length > 1 ? () => setOpen(null) : onClose}
         onDone={(answers) => {
           setLearned((prev) => ({
             ...prev,
             ...Object.fromEntries(open.lines.flatMap((line, i) => (answers[i]!.productId && !answers[i]!.skip ? [[learnKey(open, line), { productId: answers[i]!.productId!, factor: answers[i]!.factor }]] : []))),
           }));
           setDone((prev) => [...prev, open.number]);
-          if (invoices.length > 1) setOpen(null);
+          if (title || invoices.length > 1) setOpen(null);
         }}
       />
     );
@@ -128,9 +132,11 @@ export function EInvoicePanel({ invoices, role, products, branches, branchId, on
         ← {t("receive.open")}
       </button>
       <h2>
-        {t("einv.inFile")}: {invoices.length}
+        {title ?? t("einv.inFile")}: {title ? ready.filter((invoice) => !done.includes(invoice.number)).length : invoices.length}
       </h2>
-      <div className="table-wrap">
+      {note}
+      {invoices.length === 0 ? <div className="card empty">{t("tax.none")}</div> : null}
+      <div className="table-wrap" hidden={invoices.length === 0}>
         <table className="table stack einvoice-list">
           <thead>
             <tr>
