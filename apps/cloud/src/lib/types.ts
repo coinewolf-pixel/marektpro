@@ -1,3 +1,4 @@
+import type { ExpenseKind } from "./money-kinds";
 import type { Role } from "@marketpro/shared";
 import type { Locale } from "./i18n";
 import type { PlanId } from "./legal-config";
@@ -273,6 +274,36 @@ export interface Supplier {
   createdAt: string;
 }
 
+export interface Expense {
+  id: string;
+  storeId: string;
+  /** ГГГГ-ММ-ДД. */
+  day: string;
+  kind: ExpenseKind;
+  amountAmd: number;
+  method: "cash" | "bank";
+  note: string;
+  author: string;
+  canceledAt: string | null;
+  createdAt: string;
+}
+
+/** Деньги ушли, а на что, ещё нужно сказать: списание из выписки банка или изъятие из кассы. */
+export interface MoneyLine {
+  id: string;
+  storeId: string;
+  key: string;
+  source: "bank" | "till";
+  day: string;
+  amountAmd: number;
+  party: string;
+  details: string;
+  state: "new" | "expense" | "supplier" | "skip";
+  /** Расход или оплата поставщику, которые из неё получились. */
+  refId: string | null;
+  createdAt: string;
+}
+
 /** Какой товар магазина стоит за строкой счёта поставщика. */
 export interface SupplierItem {
   id: string;
@@ -444,6 +475,8 @@ export interface DatabaseShape {
   suppliers: Supplier[];
   supplierPayments: SupplierPayment[];
   supplierItems: SupplierItem[];
+  expenses: Expense[];
+  moneyLines: MoneyLine[];
   syncEvents: SyncEvent[];
   subscriptions: Subscription[];
   invoices: Invoice[];
@@ -471,6 +504,8 @@ export function emptyDatabase(): DatabaseShape {
     suppliers: [],
     supplierPayments: [],
     supplierItems: [],
+    expenses: [],
+    moneyLines: [],
     syncEvents: [],
     subscriptions: [],
     invoices: [],

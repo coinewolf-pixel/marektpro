@@ -174,12 +174,18 @@ export async function paySupplier(storeId: string, key: string, input: PaymentIn
   });
 }
 
+/** Расход или оплату, сделанные из строки выписки, отменили: строку снова нужно разобрать. */
+export function reopenLine(db: Pick<DatabaseShape, "moneyLines">, refId: string): void {
+  for (const line of db.moneyLines) if (line.refId === refId) Object.assign(line, { state: "new", refId: null });
+}
+
 /** Ошибочная оплата остаётся в списке с пометкой, долг возвращается. */
 export async function cancelSupplierPayment(storeId: string, id: string): Promise<SupplierPayment> {
-  return mutateDb({ store: storeId, suppliers: true }, (db) => {
+  return mutateDb({ store: storeId, suppliers: true, money: true }, (db) => {
     const payment = db.supplierPayments.find((p) => p.id === id);
     if (!payment) throw new DomainError("not_found", 404);
     payment.canceledAt ??= nowIso();
+    reopenLine(db, id);
     return payment;
   });
 }

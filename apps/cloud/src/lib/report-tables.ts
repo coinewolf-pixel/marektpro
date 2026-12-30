@@ -1,7 +1,10 @@
 import { roundMoney, roundQty, sumMoney } from "@marketpro/shared";
 import type { CloudI18nKey } from "./i18n";
+import type { MoneyReport } from "./money";
+import { kindKey } from "./money-kinds";
 import type { CashierRow, DayRow, GoodsRow, PurchaseRow, SalesReport, StockRow, SupplierRow } from "./reports";
 import type { StatementLine, SupplierBalance } from "./suppliers";
+import type { Expense } from "./types";
 import type { CellKind, Sheet } from "./xlsx-write";
 
 /** Одна таблица на экран и на Excel: колонки описаны один раз, поэтому расходиться им негде. */
@@ -203,4 +206,42 @@ export function summarySheet(name: string, title: string[], totals: SalesReport[
     ["rep.closingSale", sumMoney(stock.map((r) => r.closingSaleAmd))],
   ];
   return { name, title, columns: [{ label: t("rep.metric"), kind: "text", width: 44 }, { label: t("rep.value"), kind: "money", width: 18 }], rows: rows.map(([key, value]) => [t(key), value]) };
+}
+
+/** Строка расчёта чистой прибыли: минус вычитается. */
+export interface MoneyRow {
+  key: string;
+  label: CloudI18nKey;
+  amountAmd: number;
+  strong?: boolean;
+}
+
+export function moneyRows(report: MoneyReport): MoneyRow[] {
+  const loss = (key: string, label: CloudI18nKey, amountAmd: number): MoneyRow[] => (amountAmd === 0 ? [] : [{ key, label, amountAmd: -amountAmd }]);
+  return [
+    { key: "net", label: "mon.revenue", amountAmd: report.netAmd },
+    ...loss("nocost", "mon.noCost", report.noCostAmd),
+    ...loss("cost", "mon.cost", report.costAmd),
+    { key: "gross", label: "mon.salesProfit", amountAmd: report.salesProfitAmd, strong: true },
+    ...loss("writeoff", "mon.writeoff", report.writeoffAmd),
+    ...loss("count", report.countLossAmd > 0 ? "mon.countLoss" : "mon.countGain", report.countLossAmd),
+    ...report.expenses.map((row): MoneyRow => ({ key: row.kind, label: kindKey(row.kind), amountAmd: -row.amountAmd })),
+    { key: "profit", label: "mon.profit", amountAmd: report.profitAmd, strong: true },
+  ];
+}
+
+export const EXPENSE_COLUMNS = (t: Translate): Column<Expense>[] => [
+  { label: "mon.day", kind: "text", value: (r) => day(r.day), width: 13 },
+  { label: "mon.kind", kind: "text", value: (r) => t(kindKey(r.kind)), width: 26 },
+  { label: "sup.method", kind: "text", value: (r) => t(r.method === "cash" ? "sup.cash" : "sup.bank"), width: 12 },
+  { label: "sup.note", kind: "text", value: (r) => r.note, width: 44 },
+  { label: "mon.author", kind: "text", value: (r) => r.author, width: 20 },
+  { label: "sup.amount", kind: "money", value: (r) => r.amountAmd, sum: true },
+];
+
+export function moneySheet(name: string, title: string[], report: MoneyReport, t: Translate): Sheet {
+  return {
+    name, title, columns: [{ label: name, kind: "text", width: 40 }, { label: t("sup.amount"), kind: "money", width: 18 }],
+    rows: [...moneyRows(report).map((row) => [t(row.label), row.amountAmd]), [null, null], [t("mon.suppliersPaid"), report.suppliersAmd]],
+  };
 }
