@@ -140,12 +140,20 @@ async function main(): Promise<void> {
   const GS = "\u001d";
   const pack = (serial: string) => `0104850001000013215${serial}${GS}93dGVz`;
   await until("касса готова к новому чеку", async () => (await rows.count()) === 0);
+  await page.evaluate(() => {
+    const log = ((window as any).keyLog = [] as string[]);
+    window.addEventListener("keydown", (event) => log.push([event.key, event.code, Math.round(event.timeStamp), Math.round(performance.now()), (event.target as HTMLElement).id || (event.target as HTMLElement).tagName].join(" ")), true);
+  });
+  const keys = async () => console.log("нажатия:", (await page.evaluate(() => (window as any).keyLog.splice(0))).join(" | "), "\nполя:", await page.evaluate(() => [...document.querySelectorAll("input")].map((input) => `${input.id}=${input.value}`).join(" ")));
   scanWithHardware("4850001000013");
+  await keys();
   await until("товар от сканера в чеке", async () => (await rows.count()) === 1, 20);
   scanWithHardware(pack("AbC!12"));
+  await keys();
   await until("QR той же пачки", async () => /1\/1/.test(await rows.first().innerText()), 20);
   // тот же разделитель другой клавишей: так настроена часть сканеров
   scanWithHardware(pack("xYz/34"), "F8");
+  await keys();
   await until("вторая пачка по одному QR", async () => /2\/2/.test(await rows.first().innerText()), 20);
   await shot("5-scanner");
   await page.locator(".till-dock .primary").click();
