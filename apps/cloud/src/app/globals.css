@@ -246,6 +246,21 @@ a.stat:hover { border-color: var(--blue); }
 .page > section:not(.card, .promo) { display: flex; flex-direction: column; gap: 12px; }
 .table td a { color: var(--link); font-weight: 700; }
 .facts a { color: var(--link); }
+/* ---------- Отчёты ---------- */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button { min-height: 40px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); font-size: 14px; font-weight: 700; }
+.chips button:hover { border-color: var(--blue); }
+.chips button.active { background: var(--blue); border-color: var(--blue); color: var(--blue-ink); }
+.report-period { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.report-period .dates { gap: 8px; }
+.report-period input { min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--well); color: var(--text); font-size: 15px; }
+.stat small { display: block; margin-top: 6px; font-size: 13px; line-height: 1.35; }
+.table.report td.num { white-space: nowrap; }
+.table.report th { white-space: normal; vertical-align: bottom; }
+.table.report td:first-child { min-width: 170px; }
+.table.report .total td { background: var(--surface-2); font-weight: 700; }
+.filters .btn { align-self: flex-end; }
+
 .inbox { display: grid; gap: 18px; align-items: start; }
 .inbox.reading { grid-template-columns: minmax(260px, 380px) minmax(0, 1fr); }
 .letters { display: block; padding: 6px; }
@@ -707,6 +722,10 @@ a.stat:hover { border-color: var(--blue); }
   .table.stack td:first-child { display: block; text-align: left; font-size: 16px; margin-bottom: 4px; }
   .table.stack td:first-child::before, .table.stack td.actions::before { display: none; }
   .table.stack td.actions { justify-content: flex-end; gap: 6px; }
+  .table.report .wide-only { display: none; }
+  .table.report .total { background: var(--surface-2); }
+  .report-period .dates { width: 100%; }
+  .report-period .dates input { flex: 1; min-width: 0; }
 
   .drawer { inset: auto 0 0 0; width: 100%; max-height: 94vh; border-left: 0; border-radius: 22px 22px 0 0; animation-name: rise; }
   .drawer-body .grid-2 { grid-template-columns: 1fr 1fr; }

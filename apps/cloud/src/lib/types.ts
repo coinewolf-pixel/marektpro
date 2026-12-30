@@ -160,6 +160,8 @@ export interface ReceiptItem {
   unitPriceAmd: number;
   discountAmd: number;
   lineTotalAmd: number;
+  /** Закупочная цена единицы в день продажи; у старых чеков нет. */
+  costPriceAmd?: number | null;
 }
 
 export interface Receipt {
@@ -226,6 +228,8 @@ export interface StockMove {
   costPriceAmd: number | null;
   note: string | null;
   counterpartBranchId: string | null;
+  /** Остаток по учёту до пересчёта, только у `inventory`. */
+  beforeQty?: number | null;
   createdAt: string;
 }
 

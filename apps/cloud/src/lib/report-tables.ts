@@ -1,0 +1,184 @@
+import { roundMoney, roundQty, sumMoney } from "@marketpro/shared";
+import type { CloudI18nKey } from "./i18n";
+import type { CashierRow, DayRow, GoodsRow, PurchaseRow, SalesReport, StockRow, SupplierRow } from "./reports";
+import type { CellKind, Sheet } from "./xlsx-write";
+
+/** Одна таблица на экран и на Excel: колонки описаны один раз, поэтому расходиться им негде. */
+export interface Column<T> {
+  label: CloudI18nKey;
+  kind: CellKind;
+  value: (row: T) => string | number | null;
+  /** Складывается в строке «Итого». Количество разных товаров не складываем. */
+  sum?: boolean;
+  width?: number;
+}
+
+type Locale = "hy" | "ru";
+type Translate = (key: CloudI18nKey) => string;
+
+export const GOODS_GROUPS = ["product", "brand", "adg", "dep"] as const;
+export type GoodsGroup = (typeof GOODS_GROUPS)[number];
+
+export interface GoodsLine {
+  key: string;
+  name: string;
+  note: string;
+  soldQty: number | null;
+  returnedQty: number | null;
+  discountAmd: number;
+  netAmd: number;
+  costAmd: number | null;
+  profitAmd: number | null;
+}
+
+/** У части товаров группы нет закупочной цены: складываем известное, о выручке без неё сказано над таблицей. */
+const add = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : roundMoney(a + b));
+
+/** Товары как есть или сложенные по фирме, коду ԱՏԳ или отделу ՀԴՄ. */
+export function goodsLines(rows: GoodsRow[], by: GoodsGroup, locale: Locale, unit: (unit: string) => string): GoodsLine[] {
+  const found = new Map<string, GoodsLine>();
+  for (const row of rows) {
+    const key = by === "product" ? `${row.productId}:${row.adgCode}:${row.dep}` : by === "brand" ? row.brand : by === "adg" ? row.adgCode : String(row.dep);
+    const name = by === "product" ? (locale === "hy" ? row.nameHy : row.nameRu) || row.nameHy : key;
+    const same = found.get(key);
+    if (!same) {
+      found.set(key, {
+        key, name, note: by === "product" ? [unit(row.unit), row.adgCode, row.brand].filter(Boolean).join(" · ") : "",
+        soldQty: by === "product" ? row.soldQty : null, returnedQty: by === "product" ? row.returnedQty : null,
+        discountAmd: row.discountAmd, netAmd: row.netAmd, costAmd: row.costAmd, profitAmd: row.profitAmd,
+      });
+      continue;
+    }
+    same.discountAmd = roundMoney(same.discountAmd + row.discountAmd);
+    same.netAmd = roundMoney(same.netAmd + row.netAmd);
+    same.costAmd = add(same.costAmd, row.costAmd);
+    same.profitAmd = add(same.profitAmd, row.profitAmd);
+  }
+  return [...found.values()].sort((a, b) => b.netAmd - a.netAmd);
+}
+
+const day = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
+const margin = (row: { costAmd: number | null; profitAmd: number | null }) => {
+  const revenue = (row.costAmd ?? 0) + (row.profitAmd ?? 0);
+  return row.profitAmd === null || revenue <= 0 ? null : row.profitAmd / revenue;
+};
+
+export function goodsColumns(by: GoodsGroup, canCost: boolean): Column<GoodsLine>[] {
+  return [
+    { label: by === "product" ? "rep.product" : by === "brand" ? "rep.brand" : by === "adg" ? "rep.adg" : "rep.dep", kind: "text", value: (r) => r.name, width: 38 },
+    ...(by === "product"
+      ? ([
+          { label: "rep.sold", kind: "qty", value: (r) => r.soldQty },
+          { label: "rep.returned", kind: "qty", value: (r) => r.returnedQty },
+        ] as Column<GoodsLine>[])
+      : []),
+    { label: "rep.discount", kind: "money", value: (r) => r.discountAmd, sum: true },
+    { label: "rep.net", kind: "money", value: (r) => r.netAmd, sum: true },
+    ...(canCost
+      ? ([
+          { label: "rep.cost", kind: "money", value: (r) => r.costAmd, sum: true },
+          { label: "rep.profit", kind: "money", value: (r) => r.profitAmd, sum: true },
+          { label: "rep.margin", kind: "percent", value: margin },
+        ] as Column<GoodsLine>[])
+      : []),
+  ];
+}
+
+export function dayColumns(rows: DayRow[]): Column<DayRow>[] {
+  const several = new Set(rows.map((r) => r.branch)).size > 1;
+  return [
+    { label: "rep.day", kind: "text", value: (r) => day(r.day), width: 13 },
+    ...(several ? ([{ label: "rep.branch", kind: "text", value: (r) => r.branch }] as Column<DayRow>[]) : []),
+    { label: "rep.till", kind: "text", value: (r) => r.till },
+    { label: "rep.receipts", kind: "int", value: (r) => r.receipts, sum: true },
+    { label: "rep.numbers", kind: "text", value: (r) => (r.firstRseq === null ? "" : r.firstRseq === r.lastRseq ? String(r.firstRseq) : `${r.firstRseq}–${r.lastRseq}`) },
+    { label: "rep.sales", kind: "money", value: (r) => r.salesAmd, sum: true },
+    { label: "rep.returns", kind: "money", value: (r) => r.returnsAmd, sum: true },
+    { label: "rep.cash", kind: "money", value: (r) => r.cashAmd, sum: true },
+    { label: "rep.card", kind: "money", value: (r) => r.cardAmd, sum: true },
+    ...(rows.some((r) => r.idramAmd !== 0) ? ([{ label: "dash.idram", kind: "money", value: (r) => r.idramAmd, sum: true }] as Column<DayRow>[]) : []),
+    { label: "rep.net", kind: "money", value: (r) => r.netAmd, sum: true },
+  ];
+}
+
+export const CASHIER_COLUMNS: Column<CashierRow>[] = [
+  { label: "rep.cashier", kind: "text", value: (r) => r.name || "—", width: 28 },
+  { label: "rep.sales", kind: "money", value: (r) => r.salesAmd, sum: true },
+  { label: "rep.returns", kind: "money", value: (r) => r.returnsAmd, sum: true },
+  { label: "rep.discount", kind: "money", value: (r) => r.discountAmd, sum: true },
+  { label: "rep.net", kind: "money", value: (r) => r.netAmd, sum: true },
+];
+
+export function stockColumns(canCost: boolean, locale: Locale, unit: (unit: string) => string, rows: StockRow[] = []): Column<StockRow>[] {
+  const qty = (label: CloudI18nKey, value: (r: StockRow) => number): Column<StockRow> => ({ label, kind: "qty", value });
+  return [
+    { label: "rep.product", kind: "text", value: (r) => (locale === "hy" ? r.nameHy : r.nameRu) || r.nameHy, width: 38 },
+    { label: "rep.unit", kind: "text", value: (r) => unit(r.unit), width: 9 },
+    qty("rep.opening", (r) => r.openingQty),
+    qty("rep.received", (r) => r.receivedQty),
+    qty("rep.returned", (r) => r.returnedQty),
+    qty("rep.sold", (r) => r.soldQty),
+    qty("rep.writeoff", (r) => r.writtenOffQty),
+    ...(rows.some((r) => r.movedQty !== 0) ? [qty("rep.moved", (r) => r.movedQty)] : []),
+    qty("rep.counted", (r) => r.countedQty),
+    qty("rep.closing", (r) => r.closingQty),
+    ...(canCost ? ([{ label: "rep.closingCost", kind: "money", value: (r) => r.closingCostAmd, sum: true }] as Column<StockRow>[]) : []),
+    { label: "rep.closingSale", kind: "money", value: (r) => r.closingSaleAmd, sum: true },
+  ];
+}
+
+export const SUPPLIER_COLUMNS = (noName: string): Column<SupplierRow>[] => [
+  { label: "rep.supplier", kind: "text", value: (r) => r.supplier || noName, width: 34 },
+  { label: "rep.deliveries", kind: "int", value: (r) => r.deliveries, sum: true },
+  { label: "rep.sum", kind: "money", value: (r) => r.totalAmd, sum: true },
+];
+
+export const PURCHASE_COLUMNS = (noName: string): Column<PurchaseRow>[] => [
+  { label: "rep.received", kind: "text", value: (r) => day(new Date(Date.parse(r.createdAt) + 4 * 3_600_000).toISOString()), width: 13 },
+  { label: "rep.supplier", kind: "text", value: (r) => r.supplier || noName, width: 34 },
+  { label: "rep.invoice", kind: "text", value: (r) => r.number },
+  { label: "rep.invoiceDate", kind: "text", value: (r) => (r.invoiceDate ? day(r.invoiceDate) : ""), width: 13 },
+  { label: "rep.positions", kind: "int", value: (r) => r.positions },
+  { label: "rep.sum", kind: "money", value: (r) => r.totalAmd, sum: true },
+];
+
+/** Итог колонки. Если хоть у одной строки числа нет, сумма была бы неполной: её показываем, но помечаем рядом. */
+export function totalOf<T>(rows: T[], column: Column<T>): number | null {
+  if (!column.sum) return null;
+  const values = rows.map(column.value).filter((v): v is number => typeof v === "number");
+  return column.kind === "money" ? sumMoney(values) : roundQty(values.reduce((a, b) => a + b, 0));
+}
+
+export function toSheet<T>(name: string, title: string[], rows: T[], columns: Column<T>[], t: Translate): Sheet {
+  return {
+    name,
+    title,
+    columns: columns.map((c) => ({ label: t(c.label), kind: c.kind, width: c.width })),
+    rows: rows.map((row) => columns.map((c) => c.value(row))),
+    total: rows.length > 0 ? columns.map((c, i) => (i === 0 ? t("rep.total") : totalOf(rows, c))) : undefined,
+  };
+}
+
+/** Первый лист: главные числа периода одной колонкой. */
+export function summarySheet(name: string, title: string[], totals: SalesReport["totals"], stock: StockRow[], canCost: boolean, t: Translate): Sheet {
+  const rows: Array<[CloudI18nKey, number | null]> = [
+    ["rep.sales", totals.salesAmd],
+    ["rep.returns", totals.returnsAmd],
+    ["rep.net", totals.netAmd],
+    ["rep.cash", totals.cashAmd],
+    ["rep.card", totals.cardAmd],
+    ...(totals.idramAmd ? ([["dash.idram", totals.idramAmd]] as Array<[CloudI18nKey, number]>) : []),
+    ["rep.discount", totals.discountAmd],
+    ["rep.receipts", totals.receipts],
+    ...(canCost
+      ? ([
+          ["rep.cost", totals.costAmd],
+          ["rep.profit", totals.profitAmd],
+          ["rep.noCost", totals.noCostAmd],
+          ["rep.closingCost", sumMoney(stock.map((r) => r.closingCostAmd ?? 0))],
+        ] as Array<[CloudI18nKey, number | null]>)
+      : []),
+    ["rep.closingSale", sumMoney(stock.map((r) => r.closingSaleAmd))],
+  ];
+  return { name, title, columns: [{ label: t("rep.metric"), kind: "text", width: 44 }, { label: t("rep.value"), kind: "money", width: 18 }], rows: rows.map(([key, value]) => [t(key), value]) };
+}

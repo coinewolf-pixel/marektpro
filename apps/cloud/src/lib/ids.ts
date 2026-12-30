@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { dayOf, dayStartIso } from "./period";
 
 const PUBLIC_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -23,8 +24,7 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-export function startOfTodayIso(): string {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.toISOString();
+/** Начало сегодняшнего дня по Еревану: сервер живёт по UTC, и без этого «сегодня» началось бы в четыре утра. */
+export function startOfTodayIso(now = Date.now()): string {
+  return dayStartIso(dayOf(now));
 }

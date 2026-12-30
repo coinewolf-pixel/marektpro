@@ -11,6 +11,7 @@ datasource db {
 enum Role {
   cashier
   warehouse
+  accountant
   manager
   owner
 }
@@ -306,6 +307,8 @@ model ReceiptItem {
   unitPriceAmd Int
   discountAmd  Decimal @default(0) @db.Decimal(14, 2)
   lineTotalAmd Decimal @db.Decimal(14, 2)
+  /// Закупочная цена единицы в день продажи: по ней считается прибыль. У старых чеков пусто.
+  costPriceAmd Decimal? @db.Decimal(14, 2)
 
   @@index([receiptId])
 }
@@ -353,9 +356,12 @@ model StockMovement {
   costPriceAmd        Decimal?      @db.Decimal(14, 2)
   note                String?
   counterpartBranchId String?
+  /// Сколько было по учёту до пересчёта (только `inventory`): разница и есть излишек или недостача.
+  beforeQty           Decimal?      @db.Decimal(12, 3)
   createdAt           DateTime      @default(now())
 
   @@index([storeId, createdAt])
+  @@index([storeId, branchId, createdAt])
   @@map("StockMove")
 }
 

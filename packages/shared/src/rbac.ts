@@ -1,4 +1,4 @@
-export type Role = "cashier" | "warehouse" | "manager" | "owner";
+export type Role = "cashier" | "warehouse" | "accountant" | "manager" | "owner";
 
 export type Permission =
   | "pos"          // sell, scan, hold/resume queues, view retail sale prices
@@ -6,19 +6,21 @@ export type Permission =
   | "stock"        // receive stock, write-offs, Excel import, product create/edit/delete
   | "cost_view"    // view purchase cost prices, supplier invoices, profit margins
   | "shift_admin"  // X/Z-report, cash in/out, shift totals, dashboard, store & ՀԴՄ settings
+  | "reports"      // period reports and Excel for the accountant (cost columns need cost_view)
   | "staff"        // create/manage staff accounts
   | "billing";     // subscription, invoices, plan changes
 
 /**
  * Single source of truth for MarketPro RBAC.
- * Кассир видит только кассу, кладовщик (оператор) только товары и склад, владелец всё.
+ * Кассир видит только кассу, кладовщик (оператор) только товары и склад, бухгалтер только отчёты, владелец всё.
  * Both backend/IPC handlers AND UI controls MUST enforce hasPermission(role, perm).
  */
 export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
   cashier: ["pos"],
   warehouse: ["stock", "cost_view"],
-  manager: ["pos", "pos_return", "stock", "shift_admin", "staff"],
-  owner: ["pos", "pos_return", "stock", "cost_view", "shift_admin", "staff", "billing"],
+  accountant: ["reports", "cost_view"],
+  manager: ["pos", "pos_return", "stock", "shift_admin", "reports", "staff"],
+  owner: ["pos", "pos_return", "stock", "cost_view", "shift_admin", "reports", "staff", "billing"],
 } as const;
 
 export function hasPermission(role: Role, permission: Permission): boolean {
@@ -32,5 +34,5 @@ export function assertPermission(role: Role, permission: Permission): void {
 }
 
 export function isRole(value: string): value is Role {
-  return value === "cashier" || value === "warehouse" || value === "manager" || value === "owner";
+  return value === "cashier" || value === "warehouse" || value === "accountant" || value === "manager" || value === "owner";
 }
