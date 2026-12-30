@@ -42,6 +42,7 @@ enum StockMoveType {
   return
   transfer_out
   transfer_in
+  supplier_return
 }
 
 enum StoreStatus {
@@ -102,6 +103,8 @@ model Store {
   queues         HeldQueue[]
   stockMoves     StockMovement[]
   deliveries     Delivery[]
+  suppliers      Supplier[]
+  supplierPayments SupplierPayment[]
 
   @@index([organizationId])
 }
@@ -377,17 +380,59 @@ model Delivery {
   invoiceDate String?
   totalAmd    Decimal   @db.Decimal(14, 2)
   positions   Int
-  /// receive: приход, count: инвентаризация.
+  /// receive: приход, count: инвентаризация, supplier_return: возврат поставщику.
   kind        String    @default("receive")
   /// Только у инвентаризации: излишек и недостача по закупочной цене и кто считал.
   surplusAmd  Decimal   @default(0) @db.Decimal(14, 2)
   shortageAmd Decimal   @default(0) @db.Decimal(14, 2)
   author      String    @default("")
+  /// У возврата поставщику: из какого прихода.
+  originalId  String?
+  /// Входит в долг поставщику. У приходов, записанных до появления расчётов, нет: оплачены они или нет, неизвестно.
+  inDebt      Boolean   @default(true)
   canceledAt  DateTime?
   createdAt   DateTime  @default(now())
 
   @@index([storeId, createdAt])
   @@index([storeId, kind, createdAt])
+}
+
+/// Карточка поставщика. Приход знает поставщика по названию, карточка добавляет к нему ՀՎՀՀ, телефон и начальный долг.
+model Supplier {
+  id         String   @id @default(uuid())
+  storeId    String
+  store      Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name       String
+  /// Название без кавычек, пробелов и регистра.
+  key        String
+  tin        String   @default("")
+  phone      String   @default("")
+  note       String   @default("")
+  /// Сколько магазин был должен до начала работы в программе; минус: переплатил.
+  openingAmd Decimal  @default(0) @db.Decimal(14, 2)
+  createdAt  DateTime @default(now())
+
+  @@unique([storeId, key])
+}
+
+/// Оплата поставщику.
+model SupplierPayment {
+  id          String    @id @default(uuid())
+  storeId     String
+  store       Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  supplierKey String
+  amountAmd   Decimal   @db.Decimal(14, 2)
+  /// cash или bank.
+  method      String
+  /// День оплаты, ГГГГ-ММ-ДД.
+  paidOn      String
+  note        String    @default("")
+  author      String    @default("")
+  deliveryId  String?
+  canceledAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([storeId, supplierKey])
 }
 
 model SyncEvent {

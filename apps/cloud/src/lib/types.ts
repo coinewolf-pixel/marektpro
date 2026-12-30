@@ -5,8 +5,8 @@ import type { PlanId } from "./legal-config";
 export type TaxRegime = "turnover" | "vat" | "micro";
 export type SubscriptionStatus = "trial" | "active" | "grace" | "expired";
 export type InvoiceStatus = "pending" | "paid" | "cancelled";
-export type StockMoveType = "receive" | "writeoff" | "inventory" | "sale" | "return" | "transfer_out" | "transfer_in";
-export type DeliveryKind = "receive" | "count";
+export type StockMoveType = "receive" | "writeoff" | "inventory" | "sale" | "return" | "transfer_out" | "transfer_in" | "supplier_return";
+export type DeliveryKind = "receive" | "count" | "supplier_return";
 export type ReceiptKind = "sale" | "return";
 export type BranchFilter = string | "all";
 export type StoreStatus = "active" | "suspended";
@@ -249,6 +249,38 @@ export interface Delivery {
   surplusAmd: number;
   shortageAmd: number;
   author: string;
+  /** У возврата поставщику: из какого прихода. */
+  originalId: string | null;
+  /** Нет у приходов, записанных до появления расчётов с поставщиками: оплачены ли они, неизвестно. */
+  inDebt: boolean;
+  canceledAt: string | null;
+  createdAt: string;
+}
+
+export interface Supplier {
+  id: string;
+  storeId: string;
+  name: string;
+  /** Название без кавычек, пробелов и регистра: по нему приход находит карточку. */
+  key: string;
+  tin: string;
+  phone: string;
+  note: string;
+  /** Долг магазина до начала работы в программе; минус: переплата. */
+  openingAmd: number;
+  createdAt: string;
+}
+
+export interface SupplierPayment {
+  id: string;
+  storeId: string;
+  supplierKey: string;
+  amountAmd: number;
+  method: "cash" | "bank";
+  paidOn: string;
+  note: string;
+  author: string;
+  deliveryId: string | null;
   canceledAt: string | null;
   createdAt: string;
 }
@@ -394,6 +426,8 @@ export interface DatabaseShape {
   queues: HeldQueue[];
   stockMoves: StockMove[];
   deliveries: Delivery[];
+  suppliers: Supplier[];
+  supplierPayments: SupplierPayment[];
   syncEvents: SyncEvent[];
   subscriptions: Subscription[];
   invoices: Invoice[];
@@ -418,6 +452,8 @@ export function emptyDatabase(): DatabaseShape {
     queues: [],
     stockMoves: [],
     deliveries: [],
+    suppliers: [],
+    supplierPayments: [],
     syncEvents: [],
     subscriptions: [],
     invoices: [],

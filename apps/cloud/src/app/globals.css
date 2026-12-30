@@ -252,6 +252,18 @@ a.stat:hover { border-color: var(--blue); }
 .count-rest[open] summary { margin-bottom: 10px; }
 .count-rest .list { max-height: 320px; overflow-y: auto; margin-top: 12px; }
 
+.invoice-pay { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.invoice-pay > input { width: 130px; min-height: 42px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--well); color: var(--text); font-size: 16px; text-align: right; }
+.back-qty { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.back-qty input { width: 78px; min-height: 38px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--well); color: var(--text); font-size: 16px; text-align: right; }
+.sent-back { margin-left: 8px; }
+.supplier-row { cursor: pointer; }
+.link-btn.plain { padding: 0; color: inherit; font-size: inherit; text-decoration: none; text-align: left; }
+.pay-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0 14px; align-items: end; }
+.pay-form .btn { min-height: 44px; margin-bottom: 14px; }
+.pay-form .chips { margin-bottom: 14px; }
+.pay-form .chips button { min-height: 44px; flex: 1; }
+
 /* ---------- Отчёты ---------- */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips button { min-height: 40px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); font-size: 14px; font-weight: 700; }

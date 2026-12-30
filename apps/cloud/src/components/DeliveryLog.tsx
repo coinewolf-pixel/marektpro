@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { formatAmdAmount, lineMoney } from "@marketpro/shared";
+import { formatAmdAmount, lineMoney, parseQty, roundQty } from "@marketpro/shared";
 import { ConfirmButton } from "@/components/ConfirmButton";
+import { NumberInput } from "@/components/NumberInput";
 import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { useLocale } from "@/components/LocaleProvider";
 import { branchQuery } from "@/components/BranchFilter";
@@ -27,6 +28,9 @@ export function DeliveryLog({ branchId, onChanged }: { branchId: string; onChang
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [lines, setLines] = useState<DeliveryLine[] | null>(null);
+  /** Возврат поставщику: сколько каждого товара; `null`: не возвращаем. */
+  const [back, setBack] = useState<{ batchId: string; qty: Record<string, number> } | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     const found = await fetchDeliveries(branchId);
@@ -40,6 +44,7 @@ export function DeliveryLog({ branchId, onChanged }: { branchId: string; onChang
 
   async function show(id: string) {
     setLines(null);
+    setBack(null);
     if (open === id) return setOpen(null);
     setOpen(id);
     const res = await fetch(`/api/deliveries/${id}`).catch(() => null);
@@ -47,9 +52,31 @@ export function DeliveryLog({ branchId, onChanged }: { branchId: string; onChang
     else setError(t("error.network"));
   }
 
+  async function sendBack(id: string) {
+    if (!back || busy) return;
+    setBusy(true);
+    const res = await fetch(`/api/deliveries/${id}/return`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ batchId: back.batchId, lines: Object.entries(back.qty).flatMap(([productId, qty]) => (qty > 0 ? [{ productId, qty }] : [])) }),
+    }).catch(() => null);
+    setBusy(false);
+    if (!res?.ok) {
+      const body = (await res?.json().catch(() => null)) as { messageHy?: string; messageRu?: string } | null;
+      return setError((locale === "hy" ? body?.messageHy : body?.messageRu) || t(res ? "common.error" : "error.network"));
+    }
+    setError("");
+    setOpen(null);
+    await show(id);
+    await Promise.all([load(), onChanged()]);
+  }
+
   async function cancel(id: string) {
     const res = await fetch(`/api/deliveries/${id}`, { method: "DELETE" }).catch(() => null);
-    if (!res?.ok) return setError(t("common.error"));
+    if (!res?.ok) {
+      const body = (await res?.json().catch(() => null)) as { messageHy?: string; messageRu?: string } | null;
+      return setError((locale === "hy" ? body?.messageHy : body?.messageRu) || t("common.error"));
+    }
     await Promise.all([load(), onChanged()]);
   }
 
@@ -86,7 +113,21 @@ export function DeliveryLog({ branchId, onChanged }: { branchId: string; onChang
                 <ul>
                   {lines.map((line) => (
                     <li key={line.productId}>
-                      <span className="grow">{(locale === "hy" ? line.nameHy : line.nameRu) || line.nameHy}</span>
+                      <span className="grow">
+                        {(locale === "hy" ? line.nameHy : line.nameRu) || line.nameHy}
+                        {line.returnedQty > 0 ? <span className="tag warn sent-back">{t("sup.sentBack")}: {line.returnedQty}</span> : null}
+                      </span>
+                      {back && line.qty > line.returnedQty ? (
+                        <span className="back-qty">
+                          <NumberInput
+                            value={back.qty[line.productId] ?? 0}
+                            label={t("sup.backQty")}
+                            parse={(value) => (/^\s*0+\s*$/.test(value) ? 0 : parseQty(value))}
+                            onCommit={(qty) => setBack({ ...back, qty: { ...back.qty, [line.productId]: Math.min(qty, roundQty(line.qty - line.returnedQty)) } })}
+                          />
+                          / {roundQty(line.qty - line.returnedQty)}
+                        </span>
+                      ) : null}
                       <span>
                         {line.qty} {unitLabel(line.unit, t)}
                         {line.costPriceAmd != null ? ` × ${formatAmdAmount(line.costPriceAmd)}` : ""}
@@ -98,8 +139,23 @@ export function DeliveryLog({ branchId, onChanged }: { branchId: string; onChang
               ) : (
                 <p className="muted">{t("common.loading")}</p>
               )}
-              {row.canceledAt ? null : (
+              {row.canceledAt || !lines ? null : back ? (
                 <div className="delivery-cancel">
+                  <span className="muted small">{t("sup.backHint")}</span>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBack(null)}>
+                    {t("common.close")}
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" disabled={busy || !Object.values(back.qty).some((qty) => qty > 0)} onClick={() => void sendBack(row.id)}>
+                    {t("sup.back")}
+                  </button>
+                </div>
+              ) : (
+                <div className="delivery-cancel">
+                  {lines.some((line) => line.qty > line.returnedQty) ? (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBack({ batchId: crypto.randomUUID(), qty: {} })}>
+                      {t("sup.back")}
+                    </button>
+                  ) : null}
                   <span className="muted small">{t("delivery.cancelHint")}</span>
                   <ConfirmButton className="btn btn-ghost btn-sm" sure={t("delivery.cancelSure")} label={t("delivery.cancel")} onConfirm={() => void cancel(row.id)}>
                     {t("delivery.cancel")}

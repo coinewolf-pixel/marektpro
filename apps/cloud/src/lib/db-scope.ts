@@ -21,6 +21,8 @@ export interface DbScope {
   moves?: { batches?: string[]; all?: boolean; /** Не раньше этого времени. */ since?: string };
   /** Приходы по накладным. Пустой объект: операция только добавляет новые. */
   deliveries?: { ids?: string[]; latest?: { limit: number; kind?: DeliveryKind; from?: string; branchId?: string } };
+  /** Карточки поставщиков и оплаты им: их немного, читаем все. */
+  suppliers?: boolean;
   /** События касс. */
   events?: { keys?: string[]; perTill?: boolean; latest?: boolean; problems?: boolean };
   queues?: boolean;
@@ -68,7 +70,7 @@ export interface SalesPick {
   cashOps?: string[];
 }
 
-type Heavy = "products" | "branchStock" | "shifts" | "receipts" | "cashOps" | "stockMoves" | "deliveries" | "syncEvents" | "queues" | "masterCatalog" | "emailOtps" | "consents";
+type Heavy = "products" | "branchStock" | "shifts" | "receipts" | "cashOps" | "stockMoves" | "deliveries" | "suppliers" | "supplierPayments" | "syncEvents" | "queues" | "masterCatalog" | "emailOtps" | "consents";
 
 /** Таблицы, которых нет в запросе операции. */
 export function absentTables(scope: DbScope): Set<Heavy> {
@@ -80,6 +82,7 @@ export function absentTables(scope: DbScope): Set<Heavy> {
   need(scope.sales, "shifts", "receipts", "cashOps");
   need(scope.moves, "stockMoves");
   need(scope.deliveries, "deliveries");
+  need(scope.suppliers, "suppliers", "supplierPayments");
   need(scope.events, "syncEvents");
   need(scope.queues, "queues");
   need(scope.catalog, "masterCatalog");
@@ -215,6 +218,8 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
       ? db.stockMoves.filter((m) => own(m) && (scope.moves!.all || (scope.moves!.since !== undefined && m.createdAt >= scope.moves!.since) || scope.moves!.batches?.some((batch) => m.id.startsWith(`${batch}:`))))
       : [],
     deliveries: pickDeliveries(db, scope),
+    suppliers: scope.suppliers ? db.suppliers.filter(own) : [],
+    supplierPayments: scope.suppliers ? db.supplierPayments.filter(own) : [],
     syncEvents: events,
     consents: [],
     emailOtps: scope.otp ? db.emailOtps.filter((row) => row.email === scope.otp!.email) : [],

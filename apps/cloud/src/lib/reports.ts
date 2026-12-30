@@ -127,6 +127,7 @@ export interface StockRow {
   unit: string;
   openingQty: number;
   receivedQty: number;
+  sentBackQty: number;
   returnedQty: number;
   soldQty: number;
   writtenOffQty: number;
@@ -371,7 +372,7 @@ export async function salesReport(storeId: string, period: Period, branchId?: st
   };
 }
 
-const EFFECT: Record<StockFact["kind"], 1 | -1> = { receive: 1, return: 1, transfer_in: 1, inventory: 1, sale: -1, writeoff: -1, transfer_out: -1, cancel: -1 };
+const EFFECT: Record<StockFact["kind"], 1 | -1> = { receive: 1, return: 1, transfer_in: 1, inventory: 1, sale: -1, writeoff: -1, transfer_out: -1, supplier_return: -1, cancel: -1 };
 
 export async function stockReport(storeId: string, period: Period, branchId?: string | null): Promise<StockRow[]> {
   const { where } = await placeOf(storeId, branchId);
@@ -399,6 +400,7 @@ export async function stockReport(storeId: string, period: Period, branchId?: st
         productId: product.id, sku: product.sku, nameHy: product.nameHy, nameRu: product.nameRu || product.nameHy, brand: product.brand, adgCode: product.adgCode, unit: product.unit,
         openingQty: opening,
         receivedQty: roundQty(inside("receive") - inside("cancel")),
+        sentBackQty: roundQty(inside("supplier_return")),
         returnedQty: roundQty(inside("return")),
         soldQty: roundQty(inside("sale")),
         writtenOffQty: roundQty(inside("writeoff")),
