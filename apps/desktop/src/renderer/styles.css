@@ -360,8 +360,24 @@ button.stat-card.active { outline: 2px solid var(--blue); }
 .scanbox > .camera-btn { position: absolute; top: 50%; right: 12px; margin-top: -20px; }
 .view > .camera-scan { position: sticky; top: -10px; z-index: 6; }
 
-/* ---------- Телефон: чек на весь экран, оплата открывается поверх, разделы внизу ---------- */
-@media (max-width: 760px) {
+/* ---------- Планшет и небольшой монитор: таблица с кнопками шире экрана ---------- */
+@media (max-width: 1100px) {
+  /* строка таблицы становится карточкой: название сверху, значения с подписями под ним */
+  table.data, table.data tbody { display: block; }
+  table.data thead { display: none; }
+  table.data tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 12px 14px; border-bottom: 1px solid var(--line-soft); }
+  table.data tr:last-child { border-bottom: 0; }
+  table.data tr.last { background: var(--blue-soft); }
+  table.data tr.unknown { background: var(--warn-bg); }
+  table.data td, table.receive tr td { display: grid; gap: 2px; padding: 0; border: 0; background: none !important; text-align: left !important; }
+  table.data td.cart-name { flex: 1 1 100%; }
+  table.data td[data-label]::before { content: attr(data-label); font-size: 12px; font-weight: 400; color: var(--muted); }
+  table.data td.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+  table.data td.actions button + button { margin-left: 0; }
+}
+
+/* ---------- Телефон и планшет стоя: чек на весь экран, оплата открывается поверх, разделы внизу ---------- */
+@media (max-width: 900px) {
   .phone-only { display: block; }
   html, body, #root { overflow: hidden; }
   .app, .app.mini, .app.solo { display: flex; flex-direction: column; }
@@ -411,18 +427,6 @@ button.stat-card.active { outline: 2px solid var(--blue); }
   .hotkeys { display: none; }
 
   .wide-only { display: none; }
-  /* строка таблицы становится карточкой: название сверху, значения с подписями под ним */
-  table.data, table.data tbody { display: block; }
-  table.data thead { display: none; }
-  table.data tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 12px 14px; border-bottom: 1px solid var(--line-soft); }
-  table.data tr:last-child { border-bottom: 0; }
-  table.data tr.last { background: var(--blue-soft); }
-  table.data tr.unknown { background: var(--warn-bg); }
-  table.data td, table.receive tr td { display: grid; gap: 2px; padding: 0; border: 0; background: none !important; text-align: left !important; }
-  table.data td.cart-name { flex: 1 1 100%; }
-  table.data td[data-label]::before { content: attr(data-label); font-size: 12px; font-weight: 400; color: var(--muted); }
-  table.data td.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-  table.data td.actions button + button { margin-left: 0; }
   .stat-cards.wide .stat-card { padding: 12px 16px; }
   .stat-cards.wide strong { font-size: 21px; }
   .stat-card strong, .stat-card span { white-space: nowrap; }
@@ -450,6 +454,15 @@ button.stat-card.active { outline: 2px solid var(--blue); }
   .auth-card { padding: 20px 18px; }
   .auth-head { flex-direction: column-reverse; gap: 10px; }
   .auth-head .prefs { align-self: flex-end; }
+}
+
+@media (min-width: 560px) and (max-width: 900px) {
+  .goods-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+  .till-dock { padding: 14px 20px; }
+  .till-dock button { max-width: 340px; min-height: 60px; }
+  .till.paying .till-pay { padding-inline: max(24px, calc(50vw - 270px)); }
+  .till-pay > .numpad { max-height: 420px; }
+  .sidebar nav button span, .mini .sidebar nav button span { font-size: 12.5px; }
 }
 
 /* Коды маркировки E-Mark: сколько считано в строке чека и какие упаковки возвращают */
