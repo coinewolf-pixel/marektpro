@@ -30,7 +30,7 @@ const events: Array<{ eventType: string; payload: Record<string, unknown> }> = [
 const answers: Record<string, (body: any) => unknown> = {
   "/api/desktop/login": () => ({ token: "session", user: { id: "u1", name: "Арам", role: "owner", email: "a@b.am" }, store, branches: [branch], terminals: [seat] }),
   "/api/desktop/bind-terminal": () => ({ store, terminal: { ...seat, bindToken: "bind" }, syncToken: "tok" }),
-  "/api/desktop/bootstrap": () => ({ store, branch, terminal: { ...seat, bindToken: "bind" }, syncToken: "tok", products: [product("bread", "Հաց", 250.5, "4850001000030"), product("milk", "Կաթ", 520, "4850001000013")], staff: [{ id: "u1", nameHy: "Արամ", nameRu: "Арам", role: "owner", pinHash: null }] }),
+  "/api/desktop/bootstrap": () => ({ store, branch, terminal: { ...seat, bindToken: "bind" }, syncToken: "tok", products: [product("bread", "Հաց", 250.5, "4850001000037"), product("milk", "Կաթ", 520, "4850001000013")], staff: [{ id: "u1", nameHy: "Արամ", nameRu: "Арам", role: "owner", pinHash: null }] }),
   "/api/sync/push": (body) => {
     events.push(...body.events);
     return { acceptedKeys: body.events.map((event: { idempotencyKey: string }) => event.idempotencyKey) };
@@ -168,12 +168,26 @@ async function main(): Promise<void> {
   await page.locator(".pay-now").click();
   await until("чек по сканеру", () => hdm.sales.length === 3);
   assert.deepEqual(hdm.requests.filter((request) => request.op === HDM_OP.SALE_RECEIPT).at(-1)!.body.eMarks, [pack("AbC!12"), pack("xYz/34")]);
+
+  // очередь у кассы: двадцать товаров подряд, ни одного промаха
+  for (let i = 1; i <= 20; i++) {
+    scanner.scan(i % 2 ? "4850001000037" : "4850001000013");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  await scanned("двадцать сканов подряд", async () => {
+    const qty = await page.locator(".cart-row input").evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+    return (await rows.count()) === 2 && qty.filter((value) => value === "10").length === 2;
+  });
+  // сканер проснулся и потерял первую цифру: новый товар с чужим кодом предлагать нельзя
+  scanner.scan("850001000013");
+  await scanned("обрывок кода не принят", async () => (await page.getByText("прочитан не полностью").count()) > 0 && (await page.locator(".drawer, [role=dialog]").count()) === 0);
+  await shot("6-odd-code");
   scanner.unplug();
   console.log("внешний сканер: штрихкод и QR маркировки дошли до ՀԴՄ без искажений");
 
   await page.locator(".till-main .camera-btn").click();
   await until("видео с камеры", () => page.evaluate(() => (document.querySelector<HTMLVideoElement>(".camera-scan video")?.videoWidth ?? 0) > 0));
-  await shot("6-camera");
+  await shot("7-camera");
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
   await until("«Назад» закрывает камеру", async () => (await page.locator(".camera-scan").count()) === 0, 10);
   const info = await page.evaluate(() => [navigator.userAgent, (window as any).MpNative.info(), (window as any).MpNative.networks()]);

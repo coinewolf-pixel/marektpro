@@ -29,6 +29,7 @@ import {
   type Role,
   salesAllowed,
   trimMarks,
+  verifyGtin,
 } from "@marketpro/shared";
 import { HidKeyboardWedgeScanner, listenForScans } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
@@ -164,6 +165,7 @@ export function App() {
   /** Незнакомый код на кассе: карточка нового товара и код маркировки, с которым он пойдёт в чек. */
   const [newGoods, setNewGoods] = useState<{ form: ProductForm; mark?: string } | null>(null);
   const lastCharAt = useRef(0);
+  const oddCode = useRef("");
 
   const total = cartTotalAmd(cart);
   const tendered = parseTenderInput(tenderInput);
@@ -345,9 +347,18 @@ export function App() {
       const code = plainBarcode(barcode);
       // штрихкод обязан совпасть целиком: поиск по части кода положил бы в чек чужой товар
       const isCode = /^\d{8,}$/.test(code);
+      const again = oddCode.current === code;
+      oddCode.current = "";
       const found = isCode ? products.filter((p) => p.sku === code) : await api.searchProducts(code);
       if (found[0]) await addProduct(found[0], 1, mark);
-      else if (isCode && user && hasPermission(user.role, "stock")) {
+      else if (isCode && !again && !verifyGtin(code)) {
+        // контрольная цифра не сошлась: беспроводной сканер после сна теряет начало кода. Тот же код второй раз значит, что он такой и есть
+        oddCode.current = code;
+        setQuery("");
+        setPayFailed(false);
+        setLastScan(`${dt(locale, "products.oddCode")} ${code}`);
+        setError(`${dt(locale, "products.oddCode")} ${code}`);
+      } else if (isCode && user && hasPermission(user.role, "stock")) {
         // товара ещё нет: карточка открывается сразу, название, фирма и ԱՏԳ подставятся из базы, остаётся цена
         setQuery("");
         setCamera(false);
