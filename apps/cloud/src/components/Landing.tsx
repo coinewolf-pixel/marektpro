@@ -150,7 +150,6 @@ export function Landing({ plans, offer, season, goods }: { plans: PublicPlan[]; 
               <strong>{formatAmdAmount(goods)}</strong>
               <div>
                 <h2>{t("goods.title")}</h2>
-                <p>{t("goods.desc")}</p>
               </div>
             </section>
           ) : null}
