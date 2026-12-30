@@ -7,7 +7,7 @@ export type Permission =
   | "cost_view"    // view purchase cost prices, supplier invoices, profit margins
   | "shift_admin"  // X/Z-report, cash in/out, shift totals, dashboard, store & ՀԴՄ settings
   | "reports"      // period reports and Excel for the accountant (cost columns need cost_view)
-  | "payables"     // suppliers: payments, opening debt, contacts
+  | "payables"     // suppliers: payments, opening debt, contacts; expenses and bank statement
   | "staff"        // create/manage staff accounts
   | "billing";     // subscription, invoices, plan changes
 

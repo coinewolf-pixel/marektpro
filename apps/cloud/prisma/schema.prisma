@@ -106,6 +106,8 @@ model Store {
   suppliers      Supplier[]
   supplierPayments SupplierPayment[]
   supplierItems SupplierItem[]
+  expenses Expense[]
+  moneyLines MoneyLine[]
 
   @@index([organizationId])
 }
@@ -419,6 +421,48 @@ model Supplier {
 }
 
 /// Оплата поставщику.
+/// Расход магазина: аренда, зарплата, налоги. Закупка товара сюда не входит.
+model Expense {
+  id         String    @id @default(uuid())
+  storeId    String
+  store      Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  /// День, ГГГГ-ММ-ДД.
+  day        String
+  kind       String
+  amountAmd  Decimal   @db.Decimal(14, 2)
+  /// cash или bank.
+  method     String
+  note       String    @default("")
+  author     String    @default("")
+  canceledAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([storeId, day])
+}
+
+/// Деньги, которые ушли, а на что, ещё нужно сказать: списание из выписки банка или изъятие из кассы.
+model MoneyLine {
+  id        String   @id @default(uuid())
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  /// Одна и та же строка второй раз не записывается.
+  key       String
+  /// bank или till.
+  source    String
+  day       String
+  amountAmd Decimal  @db.Decimal(14, 2)
+  party     String   @default("")
+  details   String   @default("")
+  /// new, expense, supplier или skip.
+  state     String   @default("new")
+  /// Расход или оплата поставщику, которые из неё получились.
+  refId     String?
+  createdAt DateTime @default(now())
+
+  @@unique([storeId, key])
+  @@index([storeId, state])
+}
+
 /// Какой товар магазина стоит за строкой счёта поставщика: в e-Invoicing штрихкодов нет, связь запоминается.
 model SupplierItem {
   id          String   @id @default(uuid())
