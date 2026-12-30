@@ -61,12 +61,12 @@ describe("raising a price", () => {
   it("only announces a higher price, and it starts on the promised day", async () => {
     const { organizationId } = await shop();
     await edit("start", { priceAmd: 5900 });
-    expect(await plan("start")).toMatchObject({ priceAmd: 4900, nextPriceAmd: 5900, nextPriceAt: EFFECT });
-    expect((await ownerNotices(organizationId)).raise).toEqual({ at: EFFECT, oldAmd: 4900, newAmd: 5900 });
-    expect(await createInvoice(organizationId, "start", "bank")).toMatchObject({ amountAmd: 4900 });
+    expect(await plan("start")).toMatchObject({ priceAmd: 2900, nextPriceAmd: 5900, nextPriceAt: EFFECT });
+    expect((await ownerNotices(organizationId)).raise).toEqual({ at: EFFECT, oldAmd: 2900, newAmd: 5900 });
+    expect(await createInvoice(organizationId, "start", "bank")).toMatchObject({ amountAmd: 2900 });
 
     vi.setSystemTime(Date.parse(EFFECT) - 1000);
-    expect((await plan("start")).priceAmd).toBe(4900);
+    expect((await plan("start")).priceAmd).toBe(2900);
     vi.setSystemTime(Date.parse(EFFECT));
     expect(await plan("start")).toMatchObject({ priceAmd: 5900, nextPriceAmd: null, nextPriceAt: null, updatedAt: EFFECT });
     expect((await ownerNotices(organizationId)).raise).toBeNull();

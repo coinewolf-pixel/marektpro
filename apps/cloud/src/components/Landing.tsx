@@ -130,6 +130,7 @@ export function Landing({ plans, offer, season, goods }: { plans: PublicPlan[]; 
           <PromoBand
             plans={plans}
             offer={offer}
+            festive={season !== null}
             note={t("billing.trialFirst")}
             action={
               <a className="btn promo-btn" href="#pricing">
@@ -205,6 +206,7 @@ export function Landing({ plans, offer, season, goods }: { plans: PublicPlan[]; 
             <PlanCards
               plans={plans}
               offer={offer}
+              festive={season !== null}
               action={() => (
                 <Link className="btn btn-primary" href="/register">
                   {t("pricing.cta")}

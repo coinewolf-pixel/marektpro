@@ -533,6 +533,39 @@ a.stat:hover { border-color: var(--blue); }
 @keyframes ny-fly { from { transform: translate(-112vw, 190px) rotate(-9deg) scale(0.66); } to { transform: none; } }
 @keyframes ny-bob { from { transform: none; } to { transform: translateY(-13px) rotate(-1.1deg); } }
 
+/* Новогоднее предложение: подарок в красной бумаге, на ленте висит ценник. Бумага одна и та же в светлой и тёмной теме. */
+.gift {
+  position: relative; display: grid; grid-template-columns: minmax(0, 470px) minmax(0, 1fr); align-items: center; gap: 0 54px;
+  margin: 58px 0 34px; padding: 40px 44px 40px 0; border-radius: 10px; color: #ffffff;
+  background: linear-gradient(90deg, transparent 212px, #d99a1f 212px, #f6cd68 224px, #e5ad35 236px, #f6cd68 250px, #cf901a 262px, transparent 262px), #a9151e;
+  box-shadow: 0 26px 50px -22px rgba(120, 8, 16, 0.75);
+}
+.gift-front { position: relative; display: grid; justify-items: center; padding: 96px 0 0 4px; }
+.gift-bow { position: absolute; top: -112px; left: 237px; width: 288px; height: auto; transform: translateX(-50%); filter: drop-shadow(0 10px 12px rgba(70, 4, 8, 0.45)); pointer-events: none; }
+.gift-tag {
+  position: relative; width: min(372px, calc(100% - 48px)); padding: 44px 28px 22px; text-align: center; color: #1b1410; background: #fffaf0;
+  clip-path: none; border-radius: 6px; transform: rotate(-2.2deg); transform-origin: 50% 0; box-shadow: 0 16px 26px -8px rgba(60, 3, 8, 0.6);
+}
+.gift-tag::before { content: ""; position: absolute; top: 14px; left: 50%; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: #a9151e; box-shadow: 0 0 0 5px #e5ad35, inset 0 2px 3px rgba(0, 0, 0, 0.45); }
+.gift-plan { font-weight: 700; font-size: 17px; }
+.gift-price { font-size: clamp(52px, 5.4vw, 70px); line-height: 1.04; font-weight: 800; letter-spacing: -0.045em; color: #a9151e; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gift-price span { font-size: 0.62em; letter-spacing: 0; }
+.gift-term { font-size: 17px; font-weight: 600; }
+.gift-term s { margin-left: 6px; color: #6d5f54; font-weight: 500; white-space: nowrap; }
+.gift-day { margin-top: 12px; padding-top: 11px; border-top: 2px dashed #dccdb6; font-size: 17px; font-weight: 700; }
+.gift-percent { position: absolute; right: -34px; top: -22px; display: grid; place-items: center; width: 92px; height: 92px; border-radius: 50%; background: #f2b632; color: #3a1500; font-size: 27px; font-weight: 800; letter-spacing: -0.04em; transform: rotate(9deg); box-shadow: 0 8px 14px -4px rgba(60, 3, 8, 0.55); }
+.gift-text { display: grid; gap: 8px; font-size: 16px; }
+.gift h2 { font-size: clamp(28px, 3.5vw, 42px); line-height: 1.1; letter-spacing: -0.03em; }
+.gift-lead { font-size: 19px; font-weight: 700; color: #ffe2a0; }
+.gift-end { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px 22px; margin-top: 14px; }
+.gift-left { margin-bottom: 7px; font-size: 14px; }
+.gift .countdown div { background: rgba(70, 3, 9, 0.55); border-radius: 8px; }
+.gift .promo-btn { min-height: 56px; padding: 12px 30px; font-size: 18px; background: #f2b632; color: #3a1500; }
+.gift .promo-btn:hover { background: #ffcb55; }
+.plans.festive .plan-term button.active { background: #a9151e; color: #ffffff; }
+.plans.festive .plan-term button.active .tag { background: #f2b632; color: #3a1500; }
+.plans.festive .price-was .tag { background: #a9151e; color: #ffffff; }
+
 /* Акция: одна яркая полоса на странице, остальное спокойное */
 .promo {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px 34px; padding: 26px 32px; border-radius: 24px;
@@ -717,6 +750,13 @@ a.stat:hover { border-color: var(--blue); }
   .promo { grid-template-columns: minmax(0, 1fr); padding: 22px 20px; gap: 14px; border-radius: 20px; }
   .promo-percent { font-size: 64px; }
   .countdown { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .gift { grid-template-columns: minmax(0, 1fr); gap: 26px; margin-top: 66px; padding: 26px 20px 26px; background: linear-gradient(90deg, transparent calc(50% - 22px), #d99a1f calc(50% - 22px), #f6cd68 calc(50% - 11px), #e5ad35 50%, #f6cd68 calc(50% + 11px), #cf901a calc(50% + 22px), transparent calc(50% + 22px)) top / 100% 300px no-repeat, #a9151e; }
+  .gift-front { padding: 74px 0 0; }
+  .gift-bow { left: 50%; top: -92px; width: 224px; }
+  .gift-tag { width: calc(100% - 34px); padding: 46px 14px 18px; }
+  .gift-price { font-size: 58px; }
+  .gift-percent { width: 72px; height: 72px; right: -17px; top: -36px; font-size: 21px; }
+  .gift-end { display: grid; }
   .law-dates { grid-template-columns: minmax(0, 1fr); }
   .facts { grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr); gap: 10px 16px; }
   .price > div:first-child { min-height: 0; }

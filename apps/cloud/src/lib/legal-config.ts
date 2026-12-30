@@ -24,7 +24,7 @@ export const LEGAL = {
   trialDays: 14,
   graceDays: 3,
   plans: {
-    start: { id: "start" as const, priceAmd: 4900, stores: 1, tills: 1, branches: 1 },
+    start: { id: "start" as const, priceAmd: 2900, stores: 1, tills: 1, branches: 1 },
     pro: { id: "pro" as const, priceAmd: 9900, stores: 1, tills: 3, branches: 1 },
     network: { id: "network" as const, priceAmd: 14900, stores: 3, tills: 3, branches: 3 },
   },

@@ -28,17 +28,17 @@ beforeEach(async () => {
 });
 
 it("reads the sums the way banks write them", () => {
-  expect(["4,900.00", "4 900,00", "4900", "4900.0", "+4\u00a0900,00 AMD", "4.900,00 ֏", "4,900"].map(cellAmount)).toEqual(Array(7).fill(4900));
-  expect(["-4900", "", "MP123456", "28.12.2026 10:00", "abc"].map(cellAmount)).toEqual([null, null, null, null, null]);
+  expect(["2,900.00", "2 900,00", "2900", "2900.0", "+2\u00a0900,00 AMD", "2.900,00 ֏", "2,900"].map(cellAmount)).toEqual(Array(7).fill(2900));
+  expect(["-2900", "", "MP123456", "28.12.2026 10:00", "abc"].map(cellAmount)).toEqual([null, null, null, null, null]);
 });
 
 it("counts a payment by its number and exact sum, however the number was typed", async () => {
   const [latin, cyrillic, bare] = [await bill(), await bill(), await bill()];
   const hits = await applyStatement([
     ["Дата", "Плательщик", "Приход", "Назначение"],
-    ["28.12.2026", "«Ա» ՍՊԸ", "4,900.00", `MarketPro mp ${latin.digits}`],
-    ["28.12.2026", "ООО Б", "4 900,00", `оплата МР-${cyrillic.digits} за программу`],
-    ["28.12.2026", "ИП В", "4900", `счёт ${bare.digits}`],
+    ["28.12.2026", "«Ա» ՍՊԸ", "2,900.00", `MarketPro mp ${latin.digits}`],
+    ["28.12.2026", "ООО Б", "2 900,00", `оплата МР-${cyrillic.digits} за программу`],
+    ["28.12.2026", "ИП В", "2900", `счёт ${bare.digits}`],
   ]);
   expect(hits.map((h) => h.state)).toEqual(["paid", "paid", "paid"]);
   for (const invoice of [latin, cyrillic, bare]) expect(await status(invoice.billNo)).toBe("paid");
@@ -49,9 +49,9 @@ it("opens nothing on a wrong sum, a cancelled or unknown number, and never pays 
   const [short, closed, twice] = [await bill(), await bill(), await bill()];
   await cancelInvoice(closed.billNo);
   const rows = [
-    ["4000", short.billNo], ["4900", closed.billNo], ["4900", twice.billNo], ["4900", "MP999999999"],
+    ["4000", short.billNo], ["2900", closed.billNo], ["2900", twice.billNo], ["2900", "MP999999999"],
     // чужие операции с похожими цифрами
-    ["12000", `договор ${short.digits}`], ["4900", "281226"], ["-4900", short.billNo],
+    ["12000", `договор ${short.digits}`], ["2900", "281226"], ["-2900", short.billNo],
   ];
   const states = async () => Object.fromEntries((await applyStatement(rows)).map((h) => [h.billNo, h.state]));
   expect(await states()).toEqual({ [short.billNo]: "amount", [closed.billNo]: "closed", [twice.billNo]: "paid", MP999999999: "unknown" });
@@ -63,11 +63,11 @@ it("opens nothing on a wrong sum, a cancelled or unknown number, and never pays 
 
 it("understands Excel, CSV with a title above, and a web page saved as .xls", async () => {
   const cells = (row: string[]) => row.map((c, i) => `<c r="${"ABC"[i]}1" t="inlineStr"><is><t>${c}</t></is></c>`).join("");
-  const xlsx = Buffer.from(zipSync({ "xl/worksheets/sheet1.xml": strToU8(`<worksheet><sheetData><row r="1">${cells(["28.12.2026", "4900", "MP123456"])}</row></sheetData></worksheet>`) }));
-  expect(statementRows(xlsx)).toEqual([["28.12.2026", "4900", "MP123456"]]);
-  expect(statementRows(Buffer.from('Քաղվածք, հաշիվ 157\n28.12.2026;"4 900,00";MP123456\n'))[1]).toEqual(["28.12.2026", "4 900,00", "MP123456"]);
-  expect(statementRows(Buffer.from("<html><table><tr><td>28.12.2026</td><td><b>4,900.00</b></td><td>MP123456</td></tr></table></html>"))).toEqual([["28.12.2026", "4,900.00", "MP123456"]]);
-  expect(statementRows(Buffer.from("\ufeff28.12.2026\t4900\tMP123456", "utf16le"))[0]).toEqual(["28.12.2026", "4900", "MP123456"]);
+  const xlsx = Buffer.from(zipSync({ "xl/worksheets/sheet1.xml": strToU8(`<worksheet><sheetData><row r="1">${cells(["28.12.2026", "2900", "MP123456"])}</row></sheetData></worksheet>`) }));
+  expect(statementRows(xlsx)).toEqual([["28.12.2026", "2900", "MP123456"]]);
+  expect(statementRows(Buffer.from('Քաղվածք, հաշիվ 157\n28.12.2026;"2 900,00";MP123456\n'))[1]).toEqual(["28.12.2026", "2 900,00", "MP123456"]);
+  expect(statementRows(Buffer.from("<html><table><tr><td>28.12.2026</td><td><b>2,900.00</b></td><td>MP123456</td></tr></table></html>"))).toEqual([["28.12.2026", "2,900.00", "MP123456"]]);
+  expect(statementRows(Buffer.from("\ufeff28.12.2026\t2900\tMP123456", "utf16le"))[0]).toEqual(["28.12.2026", "2900", "MP123456"]);
   expect(() => statementRows(Buffer.from("%PDF-1.7"))).toThrow("statement_format");
   expect(() => statementRows(Buffer.from("PK broken"))).toThrow("statement_format");
 });
@@ -76,7 +76,7 @@ it("is open only to the platform owner", async () => {
   const invoice = await bill();
   const send = (cookie: string) => {
     const body = new FormData();
-    body.set("file", new File([`28.12.2026;4900;${invoice.billNo}`], "s.csv"));
+    body.set("file", new File([`28.12.2026;2900;${invoice.billNo}`], "s.csv"));
     return POST(new Request("https://shop.test/api/admin/payments/statement", { method: "POST", headers: { cookie }, body }));
   };
   expect((await send("")).status).toBe(403);

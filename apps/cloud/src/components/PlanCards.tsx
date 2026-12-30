@@ -32,8 +32,10 @@ export interface PlanChoice {
 const MAX_EXTRA = 20;
 
 /** Тарифы как они есть в базе. Цену считает та же формула, что и счёт, поэтому суммы всегда совпадают. */
-export function PlanCards({ plans, offer = DEFAULT_OFFER, current, currentExtra = 0, action }: {
+export function PlanCards({ plans, offer = DEFAULT_OFFER, current, currentExtra = 0, festive = false, action }: {
   plans: PublicPlan[];
+  /** Праздничный вид: пока идёт акция, цена за год выглядит как на новогоднем ценнике. */
+  festive?: boolean;
   offer?: YearOffer;
   current?: string;
   currentExtra?: number;
@@ -47,7 +49,7 @@ export function PlanCards({ plans, offer = DEFAULT_OFFER, current, currentExtra 
   const largest = Math.max(1, ...plans.map((p) => p.maxBranches));
 
   return (
-    <div className="plans">
+    <div className={festive && sale ? "plans festive" : "plans"}>
       <div className="segmented plan-term" role="group" aria-label={t("billing.term")}>
         <button type="button" className={months === 1 ? "active" : ""} aria-pressed={months === 1} onClick={() => setMonths(1)}>
           {t("billing.byMonth")}

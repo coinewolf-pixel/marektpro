@@ -17,7 +17,7 @@ export const DEFAULT_TARIFF_PLANS: Array<Omit<TariffPlan, "id" | "createdAt" | "
     code: "start",
     nameHy: "1 խանութ, 1 դրամարկղ",
     nameRu: "1 магазин, 1 касса",
-    priceAmd: 4900,
+    priceAmd: 2900,
     maxBranches: 1,
     maxTerminals: 1,
     extraTillAmd: 0,
