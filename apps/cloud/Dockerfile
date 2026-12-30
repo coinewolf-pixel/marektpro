@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:22-alpine AS deps
+FROM node:22-alpine AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/cloud/package.json apps/cloud/package.json
@@ -10,11 +10,10 @@ COPY packages/shared/package.json packages/shared/package.json
 COPY packages/hdm-protocol/package.json packages/hdm-protocol/package.json
 COPY packages/camera/package.json packages/camera/package.json
 COPY apps/cloud/prisma apps/cloud/prisma
-RUN npm ci
-
-FROM node:22-alpine AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
+# Только то, что нужно сайту: программа для Windows и приложение тянут за собой Electron и сборщики, это полгигабайта лишнего на сервере.
+# Слой один и дальше не копируется: вторая копия node_modules занимала бы на диске столько же.
+RUN npm ci --no-audit --no-fund --include-workspace-root --workspace @marketpro/cloud --workspace @marketpro/shared --workspace @marketpro/hdm-protocol --workspace @marketpro/camera \
+ && npm cache clean --force
 COPY . .
 WORKDIR /app/apps/cloud
 RUN npx prisma generate
