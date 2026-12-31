@@ -7,6 +7,7 @@ import { formatAmdAmount, hasPermission, type Permission, type Role } from "@mar
 import { Icon, type IconName } from "./Icon";
 import { useLocale } from "./LocaleProvider";
 import { CompanySwitch } from "./CompanySwitch";
+import { SiteRestart } from "./SiteRestart";
 import { ShellFrame } from "./ShellFrame";
 import { useUi } from "./UiProvider";
 import { supportUrl } from "@/lib/contacts";
@@ -71,8 +72,12 @@ export function AppShell({ initialRole, initialName, storeId, children }: {
   const [raise, setRaise] = useState<{ at: string; oldAmd: number; newAmd: number } | null>(null);
   const [promo, setPromo] = useState<{ percent: number; until: string; amountAmd: number; fullAmd: number } | null>(null);
 
+  /** Сайт перезапускается или не отвечает база: вход действителен, нужно только подождать. */
+  const [down, setDown] = useState(false);
+
   useEffect(() => {
-    void fetch("/api/auth/me").then(async (res) => {
+    void fetch("/api/auth/me").catch(() => null).then(async (res) => {
+      if (!res || res.status >= 500) return setDown(true);
       if (!res.ok) {
         router.replace(entry);
         return;
@@ -100,6 +105,7 @@ export function AppShell({ initialRole, initialName, storeId, children }: {
     if (home) router.replace(home);
   }, [home, router]);
 
+  if (down) return <SiteRestart server />;
   return (
     <ShellFrame
       links={links}

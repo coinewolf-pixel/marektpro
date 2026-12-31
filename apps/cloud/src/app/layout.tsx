@@ -21,7 +21,8 @@ export async function generateViewport() {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await getLocale();
   const { theme, menuMini } = await getUiPrefs();
-  const [contacts, idram] = await Promise.all([siteContacts(), idramConfig()]);
+  // база могла не ответить в минуту обновления: из-за логотипов оплаты сайт закрываться не должен
+  const [contacts, payOnline] = await Promise.all([siteContacts(), idramConfig().then((idram) => idram.enabled, () => false)]);
   return (
     <html lang={locale} data-theme={theme}>
       <head>
@@ -33,7 +34,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       </head>
       <body>
         <LocaleProvider initial={locale}>
-          <UiProvider theme={theme} menuMini={menuMini} contacts={contacts} payOnline={idram.enabled}>
+          <UiProvider theme={theme} menuMini={menuMini} contacts={contacts} payOnline={payOnline}>
             {children}
           </UiProvider>
         </LocaleProvider>
