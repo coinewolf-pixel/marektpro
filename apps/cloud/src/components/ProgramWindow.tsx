@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
 import { Icon } from "@/components/Icon";
@@ -20,6 +21,18 @@ export function BackToTill() {
       <Icon name="pos" />
       <span>{t("program.back")}</span>
     </button>
+  );
+}
+
+/** Вход, документы, главная: меню кабинета здесь нет, а выход в кассу нужен и отсюда. */
+export function BackToTillCorner() {
+  const pathname = usePathname();
+  const program = useProgram();
+  if (program?.kind !== "till" || pathname === "/app" || pathname.startsWith("/app/")) return null;
+  return (
+    <div className="back-corner">
+      <BackToTill />
+    </div>
   );
 }
 
