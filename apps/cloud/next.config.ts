@@ -1,5 +1,36 @@
 import path from "node:path";
 
+interface Compilation {
+  chunkGraph: { getModuleId: (module: object) => string | number | null; setModuleId: (module: object, id: number) => void };
+  hooks: { optimizeModuleIds: { tap: (name: string, run: (modules: Iterable<object>) => void) => void } };
+}
+interface Compiler {
+  hooks: { compilation: { tap: (name: string, run: (compilation: Compilation) => void) => void } };
+}
+
+/**
+ * Webpack нумерует части сайта, и одной из десяти тысяч достаётся номер 0. Next.js принимает его за «номера нет»
+ * и теряет страницу: 31.12.2026 так перестала открываться касса в кабинете. Поэтому 0 заменяем на свободный номер.
+ */
+const noZeroModuleId = {
+  apply(compiler: Compiler) {
+    compiler.hooks.compilation.tap("NoZeroModuleId", (compilation) => {
+      compilation.hooks.optimizeModuleIds.tap("NoZeroModuleId", (modules) => {
+        // появляется у сборки только к этому шагу
+        const { chunkGraph } = compilation;
+        const all = [...modules];
+        const taken = new Set(all.map((module) => String(chunkGraph.getModuleId(module))));
+        for (const module of all) {
+          if (String(chunkGraph.getModuleId(module)) !== "0") continue;
+          let free = 1;
+          while (taken.has(String(free))) free += 1;
+          chunkGraph.setModuleId(module, free);
+        }
+      });
+    });
+  },
+};
+
 const nextConfig = {
   output: "standalone" as const,
   transpilePackages: ["@marketpro/camera", "@marketpro/hdm-protocol", "@marketpro/shared"],
@@ -22,7 +53,8 @@ const nextConfig = {
       ],
     },
   ],
-  webpack: (config: { resolve: { extensionAlias?: Record<string, string[]> } }) => {
+  webpack: (config: { resolve: { extensionAlias?: Record<string, string[]> }; plugins: object[] }) => {
+    config.plugins.push(noZeroModuleId);
     config.resolve.extensionAlias = {
       ".js": [".ts", ".tsx", ".js"],
     };
