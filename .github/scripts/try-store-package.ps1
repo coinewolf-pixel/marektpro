@@ -33,6 +33,7 @@ foreach ($app in @(
   if (-not $package) { throw "Пакет не установился" }
   Write-Host "Версия $($package.Version), семейство $($package.PackageFamilyName)"
   if ($package.Version -match "^0\.") { throw "Store не принимает версию, которая начинается с нуля" }
+  (New-Object -ComObject Shell.Application).MinimizeAll()
   Start-Process "shell:AppsFolder\$($package.PackageFamilyName)!$($app.Id)"
   Start-Sleep -Seconds 25
   Save-Screen $app.Name

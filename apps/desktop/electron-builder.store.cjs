@@ -27,7 +27,7 @@ module.exports = {
     publisher: process.env.STORE_PUBLISHER || "CN=MarketPro Test",
     publisherDisplayName: process.env.STORE_PUBLISHER_NAME || "MarketPro",
     backgroundColor: "transparent",
-    languages: ["hy-AM", "ru-RU", "en-US"],
+    languages: ["hy-AM", "ru-RU"],
     showNameOnTiles: false,
     artifactName: `MarketPro-${app === "pos" ? "POS" : "Accountant"}-Store.appx`,
   },
