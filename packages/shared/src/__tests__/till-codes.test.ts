@@ -15,6 +15,8 @@ describe("codes for goods without a barcode", () => {
     // «Другое» остаётся для редкого: оружие, искусство, особые позиции
     expect(new Set(other.map((code) => code.slice(0, 2)))).toEqual(new Set(["93"]));
     expect([tillGroup("0702"), tillGroup("0808"), tillGroup("1905"), tillGroup("1902"), tillGroup("1601"), tillGroup("1604"), tillGroup("4818"), tillGroup("96.02")].map((g) => g.id)).toEqual(["veg", "fruit", "bread", "grocery", "meat", "fish", "care", "service"]);
+    // базилик, орехи жареные, чечевица, соль, порошок для стирки, кабель, антифриз
+    expect(["1211", "2008", "0713", "2501", "3402", "8544", "3820"].map((code) => tillGroup(code).id)).toEqual(["veg", "fruit", "grocery", "grocery", "home", "build", "auto"]);
     // одна и та же строка не попала в две категории
     const all = TILL_GROUPS.flatMap((g) => [...g.codes]);
     expect(new Set(all).size).toBe(all.length);
