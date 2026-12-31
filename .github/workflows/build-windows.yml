@@ -8,6 +8,11 @@ on:
 
 permissions:
   contents: write
+  # пропуск, по которому сайт узнаёт нашу сборку
+  id-token: write
+
+concurrency:
+  group: build-windows
 
 jobs:
   build-windows:
@@ -58,13 +63,6 @@ jobs:
           done
           cat apps/desktop/release-accountant/accountant.yml
 
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: MarketPro-Windows-NSIS
-          path: apps/desktop/release/MarketPro-POS-Setup.exe
-          if-no-files-found: error
-
       - name: Publish GitHub Release
         shell: bash
         env:
@@ -82,3 +80,11 @@ jobs:
           else
             gh release create "$TAG" $ASSETS --title "MarketPro POS ${TAG}" --latest --generate-notes
           fi
+
+      - name: Put the new version on marketpro.am
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          node .github/scripts/publish-to-site.mjs \
+            apps/desktop/release/MarketPro-POS-Setup.exe apps/desktop/release/MarketPro-POS-Setup.exe.blockmap apps/desktop/release/latest.yml \
+            apps/desktop/release-accountant/MarketPro-Accountant-Setup.exe apps/desktop/release-accountant/MarketPro-Accountant-Setup.exe.blockmap apps/desktop/release-accountant/accountant.yml

@@ -2,6 +2,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { jsonError, requireSession } from "./rbac-http";
+import { releaseFile } from "./release-store";
 
 export const WINDOWS_INSTALLER_FILENAME = "MarketPro-POS-Setup.exe";
 export const WINDOWS_INSTALLER_CONTENT_TYPE = "application/octet-stream";
@@ -14,6 +15,7 @@ export function resolveWindowsInstallerPath(
 ): string | null {
   const candidates = [
     env.WINDOWS_INSTALLER_PATH,
+    releaseFile(WINDOWS_INSTALLER_FILENAME)?.path,
     DEFAULT_WINDOWS_INSTALLER_PATH,
     path.join(cwd, "downloads", WINDOWS_INSTALLER_FILENAME),
     path.join(cwd, "public", "downloads", WINDOWS_INSTALLER_FILENAME),

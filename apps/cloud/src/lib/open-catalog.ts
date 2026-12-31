@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, statfsSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, statfsSync } from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -7,6 +7,7 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { createGunzip } from "node:zlib";
 import { dataPath } from "./data-path";
 import { isOfficialAtgGoodsCode } from "./classifiers";
+import { releaseFile } from "./release-store";
 
 /**
  * Открытая база штрихкодов: миллионы товаров с названием, фирмой и разделом (откуда она берётся, написано в tools/barcodes/README.md).
@@ -150,12 +151,32 @@ export function openCatalogStatus(): OpenCatalogStatus {
   };
 }
 
-async function download(base: string): Promise<boolean> {
-  const answer = await fetch(`${base}/barcodes.json`, { signal: AbortSignal.timeout(30_000) });
+/** Базу кладёт рядом с сайтом сборка на GitHub. По сети её берут только там, где этого ещё не было. */
+async function newest(base: string | undefined): Promise<{ manifest: Manifest; open: () => Promise<Readable> } | null> {
+  const [described, packed] = [releaseFile("barcodes.json"), releaseFile("barcodes.db.gz")];
+  if (!base && described && packed) {
+    return { manifest: JSON.parse(readFileSync(described.path, "utf8")) as Manifest, open: async () => createReadStream(packed.path) };
+  }
+  const from = base ?? RELEASE;
+  const answer = await fetch(`${from}/barcodes.json`, { signal: AbortSignal.timeout(30_000) });
   // сборки ещё не было: это не поломка
-  if (answer.status === 404) return false;
+  if (answer.status === 404) return null;
   if (!answer.ok) throw new Error(`barcodes.json HTTP ${answer.status}`);
   const manifest = (await answer.json()) as Manifest;
+  return {
+    manifest,
+    open: async () => {
+      const res = await fetch(`${from}/${path.basename(manifest.file)}`, { signal: AbortSignal.timeout(HOUR) });
+      if (!res.ok || !res.body) throw new Error(`barcodes HTTP ${res.status}`);
+      return Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
+    },
+  };
+}
+
+async function download(base: string | undefined): Promise<boolean> {
+  const found = await newest(base);
+  if (!found) return false;
+  const { manifest } = found;
   const have = connection() ? openCatalogStatus().builtAt : null;
   if (have && have >= manifest.builtAt) return false;
 
@@ -166,8 +187,7 @@ async function download(base: string): Promise<boolean> {
   const disk = statfsSync(path.dirname(target));
   if (disk.bavail * disk.bsize < manifest.bytes + KEEP_FREE_BYTES) throw new Error("not enough disk space");
   try {
-    const res = await fetch(`${base}/${path.basename(manifest.file)}`, { signal: AbortSignal.timeout(HOUR) });
-    if (!res.ok || !res.body) throw new Error(`barcodes HTTP ${res.status}`);
+    const packed = await found.open();
     const hash = createHash("sha256");
     const measure = new Transform({
       transform(chunk: Buffer, _encoding, done) {
@@ -175,7 +195,7 @@ async function download(base: string): Promise<boolean> {
         done(null, chunk);
       },
     });
-    await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), createGunzip(), measure, createWriteStream(draft));
+    await pipeline(packed, createGunzip(), measure, createWriteStream(draft));
     if (hash.digest("hex") !== manifest.sha256) throw new Error("barcodes checksum mismatch");
     // старая база работает до этой строки, а новая открывается первым же запросом
     disconnect();
@@ -187,7 +207,7 @@ async function download(base: string): Promise<boolean> {
 }
 
 /** Скачивает новую базу, если она вышла. Второй вызов во время загрузки ждёт первый. */
-export function refreshOpenCatalog(base = process.env.OPEN_CATALOG_URL || RELEASE): Promise<boolean> {
+export function refreshOpenCatalog(base = process.env.OPEN_CATALOG_URL || undefined): Promise<boolean> {
   state.loading ??= download(base)
     .then((changed) => {
       state.error = null;

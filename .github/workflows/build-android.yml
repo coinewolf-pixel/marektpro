@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   build-android:
@@ -63,11 +64,13 @@ jobs:
           script: npx tsx apps/mobile/e2e/phone.ts apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()
+        continue-on-error: true
         with:
           name: phone-screens
           path: e2e-shots
           if-no-files-found: ignore
+          retention-days: 3
 
       - name: Unpack the signing key
         id: key
@@ -91,14 +94,16 @@ jobs:
           cp app/build/outputs/bundle/release/app-release.aab "$GITHUB_WORKSPACE/out/MarketPro-POS.aab"
           echo "{\"version\":\"0.1.$BUILD_NUMBER\"}" > "$GITHUB_WORKSPACE/out/latest-android.json"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MarketPro-Android
-          path: out
-
-      # без постоянного ключа новую версию нельзя поставить поверх старой, поэтому на сайт такая сборка не идёт
-      - name: Publish for marketpro.am
-        if: github.event_name == 'workflow_dispatch' && steps.key.outputs.signed == 'true'
+      # выпуски, в отличие от файлов сборки, места не занимают
+      - name: Keep the package for Google Play
+        if: github.event_name == 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload v0.1.0 out/MarketPro-POS.apk out/latest-android.json --clobber
+        run: |
+          gh release view android >/dev/null 2>&1 || gh release create android --prerelease --latest=false --title "MarketPro POS для Google Play" --notes "Последняя сборка. В Google Play загружают .aab."
+          gh release upload android out/MarketPro-POS.aab out/MarketPro-POS.apk out/latest-android.json --clobber
+
+      # без постоянного ключа новую версию нельзя поставить поверх старой, поэтому на сайт такая сборка не идёт
+      - name: Put the new version on marketpro.am
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.key.outputs.signed == 'true'
+        run: node .github/scripts/publish-to-site.mjs out/MarketPro-POS.apk out/latest-android.json
