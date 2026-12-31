@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
-import { classifierDoubt, rankClassifiers, suggestClassifiers } from "@marketpro/shared";
+import { classifierDoubt, rankClassifiers, suggestClassifiers, sureClassifier } from "@marketpro/shared";
 import { dataPath } from "./data-path";
 
 export interface ClassifierHit {
@@ -57,6 +57,11 @@ export function suggestForName(nameHy: string, nameRu = "", limit = 4): Classifi
 export function doubtForName(code: string, nameHy: string, nameRu = ""): ClassifierHit | null {
   const hit = classifierDoubt(loadClassifiers(), code, nameHy, nameRu);
   return hit && { code: hit.code, nameHy: hit.nameHy, nameRu: hit.nameRu, kind: hit.kind };
+}
+
+/** Код, который однозначно следует из названия («Сок яблочный»). Пусто, если подходят несколько: выбирает человек. */
+export function sureForName(nameHy: string, nameRu = ""): string {
+  return sureClassifier(loadClassifiers(), nameHy, nameRu);
 }
 
 export function isOfficialClassifierCode(code: string): boolean {

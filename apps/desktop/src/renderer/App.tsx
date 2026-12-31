@@ -3,7 +3,7 @@ import { UpdateBanner, UpdateSettingsCard, VersionLine } from "./UpdateBanner";
 import { HdmTestCard } from "./HdmTestCard";
 import { PendingReceipt } from "./PendingReceipt";
 import { ProblemsView } from "./ProblemsView";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   AMD_BANKNOTES,
   LABEL_SIZES,
@@ -68,6 +68,7 @@ import { CameraButton, CameraScan, onPhone } from "./Camera";
 import { HelpButton } from "./HelpPanel";
 import { LowStock, stockLeft, type StockAlerts } from "./LowStock";
 import { ReceiveView } from "./ReceiveView";
+import { SectionList, SectionRow, useSections } from "./Sections";
 import { TaxCard } from "./TaxCard";
 import { ThemeToggle } from "./ThemeToggle";
 import { CodeList } from "./CodeList";
@@ -1259,10 +1260,11 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
   const [onlyLow, setOnlyLow] = useState(false);
   const { busy, error, run } = useDeviceAction(locale);
   // поиск идёт по всем товарам, а строк на экране столько, чтобы касса не подвисала
-  useEffect(() => setLimit(ROWS_FIRST), [search]);
   const needle = search.trim().toLowerCase();
-  const pool = onlyLow ? products.filter((p) => alerts.has(p.id)) : products;
-  const shown = needle ? searchGoods(needle, pool) : pool;
+  const pool = useMemo(() => (onlyLow ? products.filter((p) => alerts.has(p.id)) : products), [products, alerts, onlyLow]);
+  const { sections, pick, goods, choose, key } = useSections(pool, locale);
+  const shown = needle ? searchGoods(needle, goods) : goods;
+  useEffect(() => setLimit(ROWS_FIRST), [search, key]);
   const totalUnits = products.reduce((sum, p) => sum + (p.stockQty > 0 ? p.stockQty : 0), 0);
   const outOfStock = products.filter((p) => p.stockQty <= 0).length;
 
@@ -1300,6 +1302,9 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
         {canStock && <button onClick={() => setReady(true)}><Icon name="list" size={18} /> {dt(locale, "ready.title")}</button>}
       </div>
       {error && <div className="error">{error}</div>}
+      <div className="with-sections">
+      <SectionList locale={locale} sections={sections} pick={pick} total={pool.length} onPick={choose} />
+      <div>
       {shown.length === 0 && <div className="empty">{dt(locale, "products.notFound")}</div>}
       {shown.length > 0 && (
         <table className="data">
@@ -1314,20 +1319,24 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
             </tr>
           </thead>
           <tbody>
-            {shown.slice(0, limit).map((p) => (
-              <tr key={p.id}>
+            {shown.slice(0, limit).map((p, index) => (
+              <Fragment key={p.id}>
+              {!needle && <SectionRow locale={locale} product={p} before={shown[index - 1]} pick={pick} sections={sections} columns={canCost ? 6 : 5} />}
+              <tr>
                 <td className="cart-name"><b>{productName(locale, p)}</b><span>{tillCodeOf(p) ? `${dt(locale, "codes.short").replace("{code}", tillCodeOf(p)!)} · ` : ""}{p.brand ? `${p.brand} · ` : ""}{p.sku}{p.barcodes[0] ? ` · ${p.barcodes[0]}` : ""}{p.isQuickTile ? " · ★" : ""}</span></td>
                 <td data-label={dt(locale, "products.adg")}><span className="badge">{p.adgCode}</span></td>
                 <td className="num" data-label={dt(locale, "products.price")}><b>{formatAmdAmount(p.salePriceAmd)} ֏</b></td>
                 {canCost && <td className="num muted" data-label={dt(locale, "products.cost")}>{p.costPriceAmd == null ? "—" : `${formatAmdAmount(p.costPriceAmd)} ֏`}</td>}
                 <td className="num" data-label={dt(locale, "products.stock")}><span className={p.stockQty <= 0 ? "tag bad" : alerts.has(p.id) ? "tag warn" : "tag"} title={alerts.has(p.id) ? stockLeft(locale, p, alerts.get(p.id)!) : undefined}>{p.stockQty} {unitLabel(locale, p.unit)}</span></td>
                 <td className="actions">
-                  <button disabled={busy} onClick={() => void run(() => printTags([{ productId: p.id, copies: 1 }]))}>{dt(locale, "products.printTag")}</button>
-                  {canStock && <button title={dt(locale, "products.receive")} aria-label={dt(locale, "products.receive")} onClick={() => setReceiving({ startWith: p.id })}>+</button>}
-                  {canStock && <button onClick={() => setForm(productToForm(p))}>{dt(locale, "products.edit")}</button>}
+                  <button className="icon-btn" disabled={busy} title={dt(locale, "products.printTag")} aria-label={dt(locale, "products.printTag")} onClick={() => void run(() => printTags([{ productId: p.id, copies: 1 }]))}><Icon name="printer" size={19} /></button>
+                  {canStock && <button className="icon-btn" title={dt(locale, "products.receive")} aria-label={dt(locale, "products.receive")} onClick={() => setReceiving({ startWith: p.id })}><Icon name="plus" size={19} /></button>}
+                  {canStock && <button className="icon-btn" title={dt(locale, "products.edit")} aria-label={dt(locale, "products.edit")} onClick={() => setForm(productToForm(p))}><Icon name="edit" size={19} /></button>}
                   {canStock && (
                     <button
-                      className={armed === p.id ? "danger" : ""}
+                      className={armed === p.id ? "danger" : "icon-btn"}
+                      title={dt(locale, "products.delete")}
+                      aria-label={armed === p.id ? undefined : dt(locale, "products.delete")}
                       onBlur={() => setArmed("")}
                       onClick={() => {
                         if (armed !== p.id) return setArmed(p.id);
@@ -1335,16 +1344,19 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
                         void run(() => window.marketpro.deleteProduct(p.id).then(() => onReload()));
                       }}
                     >
-                      {armed === p.id ? dt(locale, "products.deleteSure") : dt(locale, "products.delete")}
+                      {armed === p.id ? dt(locale, "products.deleteSure") : <Icon name="trash" size={19} />}
                     </button>
                   )}
                 </td>
               </tr>
+              </Fragment>
             ))}
           </tbody>
         </table>
       )}
       {shown.length > limit && <button className="more-rows" onClick={() => setLimit((n) => n + ROWS_NEXT)}>{dt(locale, "products.more")}: {shown.length - limit}</button>}
+      </div>
+      </div>
       {canStock && form && (
         <ProductDrawer
           locale={locale}

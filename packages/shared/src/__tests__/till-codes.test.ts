@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { computeEan13CheckDigit } from "../barcode";
-import { TILL_GROUPS, assignTillCodes, cleanTillCode, findByTillCode, findTyped, needsTillCode, nextTillCode, searchGoods, tillCodeList, tillCodeOf, tillGroup, type CodedProduct } from "../till-codes";
+import { SECTIONS, TILL_GROUPS, assignTillCodes, cleanTillCode, findByTillCode, findTyped, needsTillCode, nextTillCode, searchGoods, tillCodeList, tillCodeOf, tillGroup, type CodedProduct } from "../till-codes";
 
 const official = JSON.parse(readFileSync(path.join(__dirname, "../../../../data/classifiers/atg_aa_2026_official.json"), "utf8")) as { items?: Array<{ code: string }> } & Record<string, unknown>;
 const codes = ((official.items ?? Object.values(official).find(Array.isArray)) as Array<{ code: string }>).map((row) => row.code);
@@ -16,7 +16,11 @@ describe("codes for goods without a barcode", () => {
     expect(new Set(other.map((code) => code.slice(0, 2)))).toEqual(new Set(["93"]));
     expect([tillGroup("0702"), tillGroup("0808"), tillGroup("1905"), tillGroup("1902"), tillGroup("1601"), tillGroup("1604"), tillGroup("4818"), tillGroup("96.02")].map((g) => g.id)).toEqual(["veg", "fruit", "bread", "grocery", "meat", "fish", "care", "service"]);
     // базилик, орехи жареные, чечевица, соль, порошок для стирки, кабель, антифриз
-    expect(["1211", "2008", "0713", "2501", "3402", "8544", "3820"].map((code) => tillGroup(code).id)).toEqual(["veg", "fruit", "grocery", "grocery", "home", "build", "auto"]);
+    expect(["1211", "2008", "0713", "2501", "3402", "8544", "3820"].map((code) => tillGroup(code).id)).toEqual(["veg", "fruit", "grocery", "grocery", "chem", "build", "auto"]);
+    // сок, конфеты, мороженое, кофе, коньяк, лекарство, тарелка
+    expect(["2009", "1704", "2105", "0901", "2208", "3004", "6911"].map((code) => tillGroup(code).id)).toEqual(["drinks", "sweets", "sweets", "tea", "alcohol", "pharmacy", "dishes"]);
+    // на экране есть каждая категория и только один раз
+    expect(SECTIONS.map((g) => g.id).sort()).toEqual(TILL_GROUPS.map((g) => g.id).sort());
     // одна и та же строка не попала в две категории
     const all = TILL_GROUPS.flatMap((g) => [...g.codes]);
     expect(new Set(all).size).toBe(all.length);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { classifierMenu, tillGroupName } from "@marketpro/shared";
+import { classifierMenu, tillGroup, tillGroupName } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 
 export interface AtgHit {
@@ -122,6 +122,7 @@ export function AtgField({ value, nameHy, nameRu, onChange, source = "/api/class
         />
       </label>
       {chosen && hits.length === 0 ? <span className={better ? "atg-name off" : "atg-name"}>{title(chosen)}</span> : null}
+      {chosen && hits.length === 0 ? <span className="muted small">{t("sections.one")}: {tillGroupName(tillGroup(chosen.code), locale)}</span> : null}
       {checked ? null : <span className="error small">{t("products.pickAdg")}</span>}
       {better && checked && hits.length === 0 ? (
         <div className="atg-list doubt" role="alert">

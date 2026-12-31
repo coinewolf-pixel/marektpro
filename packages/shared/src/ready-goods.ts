@@ -1,4 +1,4 @@
-import { tillGroup, type TillGroup, TILL_GROUPS } from "./till-codes.js";
+import { SECTIONS, tillGroup, type TillGroup } from "./till-codes.js";
 import { UNITS } from "./weigh.js";
 
 /**
@@ -226,7 +226,7 @@ export const READY_GOODS: readonly ReadyGood[] = LIST.trim()
   });
 
 /** Готовый список по категориям кассы. */
-export const READY_GROUPS: ReadonlyArray<{ group: TillGroup; goods: readonly ReadyGood[] }> = TILL_GROUPS.flatMap((group) => {
+export const READY_GROUPS: ReadonlyArray<{ group: TillGroup; goods: readonly ReadyGood[] }> = SECTIONS.flatMap((group) => {
   const goods = READY_GOODS.filter((good) => tillGroup(good.adgCode).id === group.id);
   return goods.length > 0 ? [{ group, goods }] : [];
 });

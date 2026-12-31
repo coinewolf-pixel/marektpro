@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { classifierMenu, suggestClassifiers, type ClassifierItem } from "../classifier-search";
 import { READY_GOODS, READY_GROUPS, findReady, readyPicks } from "../ready-goods";
-import { TILL_GROUPS } from "../till-codes";
+import { SECTIONS } from "../till-codes";
 import { UNITS } from "../weigh";
 
 const official: ClassifierItem[] = (JSON.parse(readFileSync(path.resolve(__dirname, "../../../../data/classifiers/atg_aa_2026_official.json"), "utf8")) as { items: Array<{ code: string; name_hy: string; name_ru: string }> }).items
@@ -60,7 +60,7 @@ describe("codes by category for the product card", () => {
       const codes = menu.flatMap(({ items }) => items.map((i) => i.code));
       expect(new Set(codes).size).toBe(codes.length);
       for (const { adgCode } of READY_GOODS) expect(codes, adgCode).toContain(adgCode);
-      expect(menu.map(({ group }) => group.id)).toEqual(TILL_GROUPS.map((g) => g.id).filter((id) => menu.some(({ group }) => group.id === id)));
+      expect(menu.map(({ group }) => group.id)).toEqual(SECTIONS.map((g) => g.id).filter((id) => menu.some(({ group }) => group.id === id)));
       expect(menu.flatMap(({ items }) => items).every((i) => i.words.length > 0)).toBe(true);
     }
     expect(classifierMenu("ru")[0]!.items.find((i) => i.code === "0702")!.words).toMatch(/^Помидор/);

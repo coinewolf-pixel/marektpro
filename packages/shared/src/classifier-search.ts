@@ -1,5 +1,6 @@
 import { RETAIL_BRANDS, RETAIL_WORDS } from "./classifier-words.js";
-import { TILL_GROUPS, tillGroup, type TillGroup } from "./till-codes.js";
+import { FOREIGN_WORDS } from "./foreign-words.js";
+import { SECTIONS, tillGroup, type TillGroup } from "./till-codes.js";
 
 export interface ClassifierItem {
   code: string;
@@ -11,7 +12,7 @@ export interface ClassifierItem {
 interface Phrase {
   codes: string[];
   words: string[];
-  /** Вес слова: обычное название, марка с одним видом товара, марка с разными. */
+  /** Вес слова: обычное название, марка с одним видом товара, марка с разными. Марка чуть сильнее слова, но «Colgate toothbrush» это щётка. */
   weight: number;
 }
 
@@ -58,9 +59,92 @@ function parsePhrases(source: string, brand: boolean): Phrase[] {
       return lists
         .join(",")
         .split(",")
-        .map((phrase) => ({ codes, words: searchWords(phrase), weight: brand ? (weak ? 6 : 16) : 10 }))
+        .map((phrase) => ({ codes, words: searchWords(phrase), weight: brand ? (weak ? 6 : 13) : 10 }))
         .filter((p) => p.words.length > 0);
     });
+}
+
+interface ForeignPhrase {
+  code: string;
+  words: string[];
+  /** Главное слово в конце («apple juice») или в начале («jus de pomme»). */
+  tail: boolean;
+  weight: number;
+}
+
+/** Служебные слова выбрасываются, а после этих идёт уже не сам товар, а с чем он или из чего. */
+const LINKS = new Set("de la le les du des di del della dei the of and et und en for pour per za para da do el los las il lo".split(" "));
+const CUTS = new Set("with in avec mit con sin sans aux au alla al alle all od sa bez ze ohne without from on w na".split(" "));
+
+/** «Pâtes», «PATES» и «pate» одно слово: без знаков над буквами и без множественного числа. */
+function foreignWord(word: string): string {
+  if (word.length < 4) return word;
+  if (word.endsWith("ies") && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (/(ss|x|z|ch|sh|o)es$/.test(word)) return word.slice(0, -2);
+  return word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
+}
+
+export function foldLatin(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/ł/g, "l")
+    .replace(/ß/g, "ss")
+    .replace(/ø/g, "o")
+    .replace(/đ/g, "dj")
+    .replace(/ı/g, "i")
+    .replace(/œ/g, "oe")
+    .replace(/æ/g, "ae")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "");
+}
+
+/** Слова латиницей и место, после которого название говорит уже о добавках. */
+export function foreignWords(text: string): { words: string[]; main: number } {
+  const words: string[] = [];
+  let main = Infinity;
+  for (const raw of foldLatin(text).match(/[a-z]{2,}/g) ?? []) {
+    if (CUTS.has(raw)) main = Math.min(main, words.length || Infinity);
+    else if (!LINKS.has(raw) && !NOISE.has(raw)) words.push(foreignWord(raw));
+  }
+  return { words, main: Math.min(main, words.length) };
+}
+
+let foreign: Map<string, ForeignPhrase[]> | null = null;
+
+function foreignIndex(): Map<string, ForeignPhrase[]> {
+  if (foreign) return foreign;
+  foreign = new Map();
+  for (const line of FOREIGN_WORDS.trim().split("\n")) {
+    const [head = "", tail = "", lead = ""] = line.split("|");
+    for (const [list, isTail] of [[tail, true], [lead, false]] as const) {
+      for (const phrase of list.split(",").filter(Boolean)) {
+        const { words } = foreignWords(phrase);
+        if (words.length === 0) continue;
+        const known = foreign.get(words[0]!) ?? [];
+        known.push({ code: head.replace("~", ""), words, tail: isTail, weight: head.startsWith("~") ? 5 : 10 });
+        foreign.set(words[0]!, known);
+      }
+    }
+  }
+  return foreign;
+}
+
+function foreignScores(text: string): Map<string, number> {
+  const scores = new Map<string, number>();
+  if (!/\p{Script=Latin}{3}/u.test(text)) return scores;
+  const { words, main } = foreignWords(text);
+  for (let at = 0; at < words.length; at += 1) {
+    for (const phrase of foreignIndex().get(words[at]!) ?? []) {
+      const end = at + phrase.words.length;
+      if (end > words.length || phrase.words.some((word, i) => words[at + i] !== word)) continue;
+      const away = phrase.tail ? Math.max(0, main - end) : at;
+      const base = phrase.weight * phrase.words.length + (phrase.words.length - 1) * 5 + Math.max(0, 4 - away) * 0.8;
+      // «cookies with chocolate»: шоколад здесь не товар
+      const score = at < main ? base : base * 0.4;
+      scores.set(phrase.code, Math.max(scores.get(phrase.code) ?? 0, score));
+    }
+  }
+  return scores;
 }
 
 let phrases: Phrase[] | null = null;
@@ -93,7 +177,7 @@ export function rankClassifiers(items: readonly ClassifierItem[], query: string,
   phrases ??= [...parsePhrases(RETAIL_WORDS, false), ...parsePhrases(RETAIL_BRANDS, true)];
   const armenian = /[ա-և]/i.test(text);
 
-  const everyday = new Map<string, number>();
+  const everyday = foreignScores(text);
   for (const phrase of phrases) {
     let sum = 0;
     let place = words.length;
@@ -160,6 +244,27 @@ export function suggestClassifiers(items: readonly ClassifierItem[], nameHy: str
 const SURE = 9;
 
 /**
+ * Единственный подходящий код, если название называет товар прямо («Grapefruit juice», «Сок яблочный»).
+ * Пусто, если есть похожие коды из другой группы: тогда выбирает человек.
+ */
+export function sureClassifier(items: readonly ClassifierItem[], nameHy: string, nameRu = ""): string {
+  // «Oven baked yoghurt with herbs flavour» это чипсы: назван вкус, а не товар
+  if (/flavou?r|\btaste\b|со вкусом|համով/i.test(`${nameHy} ${nameRu}`)) return "";
+  const code = clearWinner(items, nameHy, nameRu);
+  // «Lays Чипсы Oven Baked Yoghurt»: товар назван по-русски, а латиницей марка и вкус
+  const [hy, ru] = [withoutLatin(nameHy), withoutLatin(nameRu)];
+  return code || hy === nameHy.trim() || !(hy || ru) ? code : clearWinner(items, hy, ru);
+}
+
+const withoutLatin = (name: string) => name.replace(/[a-z][a-z'’]*/gi, " ").replace(/\s+/g, " ").trim();
+
+function clearWinner(items: readonly ClassifierItem[], nameHy: string, nameRu: string): string {
+  const [best, ...rest] = suggestClassifiers(items, nameHy, nameRu, 40);
+  if (!best || best.score < SURE + 1 || best.kind !== "goods") return "";
+  return rest.some((hit) => hit.score > best.score * 0.72) ? "" : best.code;
+}
+
+/**
  * Подходящий код, если нынешний названию противоречит («Сигареты» с кодом корма для скота).
  * null: код подходит или по названию это не понять. Код услуги не обсуждаем: его выбирают не по товару.
  */
@@ -201,7 +306,7 @@ function buildMenu(locale: "hy" | "ru"): ClassifierMenu {
     const text = [...new Set(list)].slice(0, WORDS_SHOWN).join(", ");
     return { code, words: text.charAt(0).toUpperCase() + text.slice(1) };
   });
-  return TILL_GROUPS.flatMap((group) => {
+  return SECTIONS.flatMap((group) => {
     const own = items.filter(({ code, words: text }) => text && tillGroup(code).id === group.id);
     return own.length > 0 ? [{ group, items: own }] : [];
   });
