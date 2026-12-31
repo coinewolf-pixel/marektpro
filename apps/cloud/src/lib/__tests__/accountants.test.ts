@@ -15,6 +15,7 @@ import { GET as staffAccountants, POST as invite, DELETE as revoke } from "../..
 import { GET as staff } from "../../app/api/staff/route";
 import { GET as tax } from "../../app/api/tax/route";
 import { resetAccountantsForTests } from "../accountant-store";
+import { accountantId, readAccountantId, showAccountantId } from "../accountant-id";
 import { warmGuests } from "../accountants";
 import { addStaff, registerStore } from "../domain";
 import { resetFileStoreForTestsAsync } from "../file-store";
@@ -76,12 +77,12 @@ describe("an accountant with several shops", () => {
     const [a, b, c] = [await shop(), await shop(), await shop()];
     const email = `anna${seq}@acc.am`;
     expect((await a.call(invite, "POST", { email: ` ${email.toUpperCase()} ` })).status).toBe(200);
-    expect((await a.call(staffAccountants, "GET")).data.accountants).toEqual([{ email, name: "", waiting: true }]);
+    expect((await a.call(staffAccountants, "GET")).data.accountants).toEqual([{ email, name: "", shortId: null, waiting: true }]);
     const anna = browser();
     expect((await anna.enter(email)).status).toBe(200);
     // второй магазин открыл доступ уже после входа
     await b.call(invite, "POST", { email });
-    expect((await a.call(staffAccountants, "GET")).data.accountants).toEqual([{ email, name: "Աննա", waiting: false }]);
+    expect((await a.call(staffAccountants, "GET")).data.accountants).toEqual([{ email, name: "Աննա", shortId: expect.stringMatching(/^[1-9]\d{5}$/), waiting: false }]);
     expect((await anna.go(companies)).data.companies.map((row: any) => [row.name, row.tin])).toEqual([[a.name, `7900${String(a.n).padStart(4, "0")}`], [b.name, `7900${String(b.n).padStart(4, "0")}`]]);
 
     await addExpense(a.storeId, { kind: "rent", method: "bank", amountAmd: 111_000, day: today } as never, "x");
@@ -102,6 +103,61 @@ describe("an accountant with several shops", () => {
     expect((await anna.go(summary, "GET", undefined, `/s?storeId=${c.storeId}&${period}`)).status).toBe(404);
     const file = await anna.go(exportAll, "GET", undefined, `/e?${period}`);
     expect(file.headers.get("content-type")).toContain("spreadsheetml");
+  });
+
+  it("gives the accountant a short ID, and a shop opens access by it", async () => {
+    const [a, b] = [await shop(), await shop()];
+    const email = `id${seq}@acc.am`;
+    const anna = browser();
+    // бухгалтер регистрируется сам, магазинов у него ещё нет
+    expect((await anna.enter(email)).status).toBe(200);
+    const first = (await anna.go(companies)).data;
+    const { shortId } = first.accountant;
+    expect(first.companies).toEqual([]);
+    expect(readAccountantId(shortId)).toBe(shortId);
+    expect((await anna.go(companies)).data.accountant.shortId).toBe(shortId);
+
+    const find = (store: typeof a, id: string, bearer = store.token("owner")) => store.call(staffAccountants, "GET", undefined, `/s?id=${encodeURIComponent(id)}`, bearer);
+    expect(await find(a, showAccountantId(shortId))).toEqual({ status: 200, data: { name: "Աննա", email: `id***@acc.am`, already: false } });
+    // посмотреть ID это ещё не доступ
+    expect((await anna.go(companies)).data.companies).toEqual([]);
+    expect((await a.call(invite, "POST", { id: shortId })).status).toBe(200);
+    expect((await anna.go(companies)).data.companies.map((row: any) => row.name)).toEqual([a.name]);
+    expect((await find(a, shortId)).data.already).toBe(true);
+    expect((await find(b, shortId)).data.already).toBe(false);
+    expect((await anna.go(open, "POST", { storeId: b.storeId })).status).toBe(404);
+
+    // опечатка, незнакомый ID и чужая роль
+    const typo = `${shortId.slice(0, 5)}${(Number(shortId[5]) + 1) % 10}`;
+    expect(await find(a, typo)).toMatchObject({ status: 400, data: { error: "accountant_id_wrong" } });
+    const other = accountantId(shortId.startsWith("10000") ? 10001 : 10000);
+    expect(await find(a, other)).toMatchObject({ status: 404, data: { error: "accountant_id_unknown" } });
+    expect((await a.call(invite, "POST", { id: other })).status).toBe(404);
+    for (const role of ["manager", "cashier"]) {
+      const person = await addStaff(a.organizationId, a.storeId, { name: role, email: `${role}${seq}@acc.am`, password: "secret1", role } as never);
+      expect((await find(a, shortId, a.token(role, person.id))).status).toBe(403);
+      expect((await a.call(invite, "POST", { id: shortId }, "", a.token(role, person.id))).status).toBe(403);
+    }
+    // новый пароль ID не меняет
+    await anna.enter(email, "another-secret");
+    expect((await anna.go(companies)).data.accountant.shortId).toBe(shortId);
+  });
+
+  it("does not let anyone walk through IDs", async () => {
+    const a = await shop();
+    let last = 0;
+    for (let i = 0; i < 31; i += 1) last = (await a.call(staffAccountants, "GET", undefined, `/s?id=${accountantId(20_000 + i)}`)).status;
+    expect(last).toBe(429);
+  });
+
+  it("catches a wrong digit and two swapped ones", () => {
+    const id = accountantId(48_291);
+    for (let i = 0; i < 6; i += 1) {
+      for (let d = 0; d < 10; d += 1) if (String(d) !== id[i]) expect(readAccountantId(id.slice(0, i) + d + id.slice(i + 1))).toBeNull();
+      if (i < 5 && id[i] !== id[i + 1]) expect(readAccountantId(id.slice(0, i) + id[i + 1] + id[i] + id.slice(i + 2))).toBeNull();
+    }
+    expect(readAccountantId(` ID ${showAccountantId(id)} `)).toBe(id);
+    expect(["", "12345", "0123456", "anna"].map(readAccountantId)).toEqual([null, null, null, null]);
   });
 
   it("can do the accountant's work only", async () => {

@@ -1,5 +1,6 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { accessRows, accountantsByEmail, addAccess, dropAccess, findAccountant, saveAccountant, type Accountant } from "./accountant-store";
+import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto";
+import { accountantId, readAccountantId } from "./accountant-id";
+import { accessRows, accountantsByEmail, addAccess, claimShortId, dropAccess, findAccountant, saveAccountant, type Accountant } from "./accountant-store";
 import { DomainError } from "./domain-error";
 import { EmailValidationError, requireEmail } from "./email";
 import { ct } from "./i18n";
@@ -19,8 +20,8 @@ import { listSuppliers } from "./suppliers";
 import { taxState } from "./tax-sync";
 
 /**
- * Бухгалтер ведёт несколько магазинов под одним входом. Доступ открывает владелец каждого магазина по почте бухгалтера
- * и только к своему. Пароль бухгалтер придумывает сам после кода из письма: ни один владелец его не знает,
+ * Бухгалтер ведёт несколько магазинов под одним входом. Доступ открывает владелец каждого магазина по ID или почте
+ * бухгалтера и только к своему. Пароль бухгалтер придумывает сам после кода из письма: ни один владелец его не знает,
  * поэтому через бухгалтера в чужой магазин не попасть.
  */
 
@@ -85,8 +86,19 @@ export async function setAccountantPassword(input: { email?: string; code?: stri
   const before = await findAccountant({ email });
   const name = String(input.name ?? "").replace(/\s+/g, " ").trim().slice(0, 80) || before?.name || email.split("@")[0]!;
   const accountant = await saveAccountant({ email, name, passwordHash: hashPassword(password) });
+  await shortIdOf(accountant);
   for (const { storeId } of await accessRows({ email })) await refreshGuests(storeId);
   return accountant;
+}
+
+/** ID бухгалтера, который он даёт магазинам. Один раз выдан и больше не меняется. */
+export async function shortIdOf(accountant: Pick<Accountant, "id" | "shortId">): Promise<string> {
+  if (accountant.shortId) return accountant.shortId;
+  for (let i = 0; i < 50; i += 1) {
+    const given = await claimShortId(accountant.id, accountantId(randomInt(10_000, 100_000)));
+    if (given) return given;
+  }
+  throw new Error("no free accountant id");
 }
 
 // ---- кому открыт магазин
@@ -113,6 +125,7 @@ export async function warmGuests(): Promise<void> {
 export interface StoreAccountant {
   email: string;
   name: string;
+  shortId: string | null;
   /** Ещё не входил: письмо с приглашением у него на почте. */
   waiting: boolean;
 }
@@ -120,11 +133,33 @@ export interface StoreAccountant {
 export async function storeAccountants(storeId: string): Promise<StoreAccountant[]> {
   const rows = await accessRows({ storeId });
   const known = new Map((await accountantsByEmail(rows.map((row) => row.email))).map((a) => [a.email, a]));
-  return rows.map(({ email }) => ({ email, name: known.get(email)?.name ?? "", waiting: !known.has(email) }));
+  return rows.map(({ email }) => ({ email, name: known.get(email)?.name ?? "", shortId: known.get(email)?.shortId ?? null, waiting: !known.has(email) }));
 }
 
-export async function openAccess(storeId: string, emailRaw: string): Promise<{ mailed: boolean }> {
-  const email = emailOf(emailRaw);
+async function byShortId(raw: string): Promise<Accountant> {
+  const shortId = readAccountantId(raw);
+  if (!shortId) throw new DomainError("accountant_id_wrong");
+  const accountant = await findAccountant({ shortId });
+  if (!accountant) throw new DomainError("accountant_id_unknown", 404);
+  return accountant;
+}
+
+export interface FoundAccountant {
+  name: string;
+  /** Почта закрыта звёздочками: владелец узнаёт своего бухгалтера, а чужую почту по ID не узнать. */
+  email: string;
+  already: boolean;
+}
+
+/** Кому принадлежит ID: владелец видит имя до того, как открыть магазин. */
+export async function whoIs(storeId: string, rawId: string): Promise<FoundAccountant> {
+  const { name, email } = await byShortId(rawId);
+  const [box = "", domain = ""] = email.split("@");
+  return { name, email: `${box.slice(0, 2)}***@${domain}`, already: (await accessRows({ storeId, email })).length > 0 };
+}
+
+export async function openAccess(storeId: string, who: { id: string } | { email: string }): Promise<{ mailed: boolean }> {
+  const email = "id" in who ? (await byShortId(who.id)).email : emailOf(who.email);
   const store = (await readDb({ store: storeId })).stores.find((s) => s.id === storeId);
   if (!store) throw new DomainError("not_found", 404);
   if ((await accessRows({ storeId })).length >= 10) throw new DomainError("accountants_limit", 409, "Մեկ խանութին՝ մինչև 10 հաշվապահ", "На один магазин не больше 10 бухгалтеров");

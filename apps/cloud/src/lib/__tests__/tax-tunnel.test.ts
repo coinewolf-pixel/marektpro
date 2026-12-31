@@ -165,7 +165,7 @@ describe("login to the tax service through the shop's till", () => {
   it("goes through the accountant's program when the shop's till is off, and only for the accountant's shops", async () => {
     const [mine, foreign_] = [await shop(), await shop()];
     const accountant = await saveAccountant({ email: `tun${seq}@acc.am`, name: "Աննա", passwordHash: "x" });
-    await openAccess(mine.storeId, accountant.email);
+    await openAccess(mine.storeId, { email: accountant.email });
     const tax = await office(good);
     const cookie = `mp_accountant=${accountantToken(accountant)}`;
     const send = async (path: string, init: RequestInit) => {

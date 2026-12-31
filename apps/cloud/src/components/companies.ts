@@ -1,7 +1,7 @@
 import type { Company } from "@/lib/accountants";
 
 export interface CompanyList {
-  accountant: { email: string; name: string };
+  accountant: { email: string; name: string; shortId: string };
   companies: Company[];
 }
 

@@ -8,6 +8,7 @@ export interface Accountant {
   name: string;
   passwordHash: string;
   locale: "hy" | "ru" | null;
+  shortId: string | null;
 }
 
 export interface AccessRow {
@@ -29,12 +30,12 @@ export function forgetAccessInMemory(storeId: string): void {
   memory.access = memory.access.filter((row) => row.storeId !== storeId);
 }
 
-const toAccountant = (row: { id: string; email: string; name: string; passwordHash: string; locale: string | null }): Accountant => ({
-  id: row.id, email: row.email, name: row.name, passwordHash: row.passwordHash, locale: row.locale === "hy" || row.locale === "ru" ? row.locale : null,
+const toAccountant = (row: { id: string; email: string; name: string; passwordHash: string; locale: string | null; shortId: string | null }): Accountant => ({
+  id: row.id, shortId: row.shortId, email: row.email, name: row.name, passwordHash: row.passwordHash, locale: row.locale === "hy" || row.locale === "ru" ? row.locale : null,
 });
 
-export async function findAccountant(by: { id: string } | { email: string }): Promise<Accountant | null> {
-  if (!prismaEnabled()) return [...memory.accountants.values()].find((a) => ("id" in by ? a.id === by.id : a.email === by.email)) ?? null;
+export async function findAccountant(by: { id: string } | { email: string } | { shortId: string }): Promise<Accountant | null> {
+  if (!prismaEnabled()) return [...memory.accountants.values()].find((a) => ("id" in by ? a.id === by.id : "email" in by ? a.email === by.email : a.shortId === by.shortId)) ?? null;
   const row = await getPrismaClient().accountant.findUnique({ where: by });
   return row && toAccountant(row);
 }
@@ -43,12 +44,33 @@ export async function findAccountant(by: { id: string } | { email: string }): Pr
 export async function saveAccountant(input: { email: string; name: string; passwordHash: string }): Promise<Accountant> {
   if (!prismaEnabled()) {
     const before = await findAccountant({ email: input.email });
-    const saved = { ...(before ?? { id: newId(), locale: null }), ...input };
+    const saved = { ...(before ?? { id: newId(), locale: null, shortId: null }), ...input };
     memory.accountants.set(saved.id, saved);
     return saved;
   }
   const { email, ...rest } = input;
   return toAccountant(await getPrismaClient().accountant.upsert({ where: { email }, create: input, update: rest }));
+}
+
+/** Записывает ID, если его ещё нет, и возвращает действующий. `null`: такой уже занят. */
+export async function claimShortId(id: string, shortId: string): Promise<string | null> {
+  if (!prismaEnabled()) {
+    const row = memory.accountants.get(id);
+    if (!row || row.shortId) return row?.shortId ?? null;
+    if ([...memory.accountants.values()].some((a) => a.shortId === shortId)) return null;
+    memory.accountants.set(id, { ...row, shortId });
+    return shortId;
+  }
+  const db = getPrismaClient().accountant;
+  if (await db.findUnique({ where: { shortId } })) return null;
+  try {
+    await db.updateMany({ where: { id, shortId: null }, data: { shortId } });
+  } catch (error) {
+    // тот же ID в эту же секунду достался другому
+    if ((error as { code?: string }).code === "P2002") return null;
+    throw error;
+  }
+  return (await db.findUnique({ where: { id } }))?.shortId ?? null;
 }
 
 export async function setAccountantLocale(id: string, locale: "hy" | "ru"): Promise<void> {
