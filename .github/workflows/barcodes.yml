@@ -1,13 +1,15 @@
 name: Barcode base
 
-# Раз в месяц собирает открытую базу штрихкодов и кладёт её в выпуск «barcodes». Сайт забирает её оттуда сам.
+# Раз в месяц собирает открытую базу штрихкодов и кладёт её на marketpro.am.
 on:
   workflow_dispatch:
   schedule:
     - cron: "17 1 3 * *"
 
 permissions:
-  contents: write
+  contents: read
+  # пропуск, по которому сайт узнаёт нашу сборку
+  id-token: write
 
 concurrency:
   group: barcodes
@@ -51,7 +53,7 @@ jobs:
 
       - name: Pack
         run: |
-          FILE="barcodes-$(date -u +%Y%m%d%H%M).db.gz"
+          FILE=barcodes.db.gz
           SHA=$(sha256sum barcodes.db | cut -d' ' -f1)
           gzip -9 -c barcodes.db > "$FILE"
           node --no-warnings -e '
@@ -75,16 +77,6 @@ jobs:
             fs.writeFileSync("barcodes-sources.json", JSON.stringify({ changes: "Names, brands and categories were cleaned, shortened and merged by MarketPro.", sources: list, serbia: JSON.parse(fs.readFileSync("src/rs/sources.json", "utf8")) }, null, 2) + "\n");
           '
           cat barcodes.json
-          echo "FILE=$FILE" >> "$GITHUB_ENV"
 
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # предварительный выпуск: ссылка «последняя версия» должна вести на программу для Windows, а не сюда
-          gh release view barcodes >/dev/null 2>&1 || gh release create barcodes --prerelease --latest=false --title "Открытая база штрихкодов" --notes-file tools/barcodes/README.md
-          gh release upload barcodes "$FILE"
-          gh release upload barcodes barcodes-sources.json --clobber
-          gh release upload barcodes barcodes.json --clobber
-          gh release edit barcodes --prerelease --latest=false --notes-file tools/barcodes/README.md
-          gh release view barcodes --json assets --jq '.assets[].name' | grep '^barcodes-.*\.db\.gz$' | grep -vx "$FILE" | while read -r old; do gh release delete-asset barcodes "$old" --yes; done
+      - name: Put the base on marketpro.am
+        run: node .github/scripts/publish-to-site.mjs barcodes.db.gz barcodes-sources.json barcodes.json

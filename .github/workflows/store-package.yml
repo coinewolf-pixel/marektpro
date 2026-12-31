@@ -14,7 +14,7 @@ on:
       - ".github/scripts/try-store-package.ps1"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   package:
@@ -51,17 +51,20 @@ jobs:
       - name: Install and start both on Windows
         shell: powershell
         run: .github/scripts/try-store-package.ps1
+      # выпуски, в отличие от файлов сборки, места не занимают
       - name: Keep packages
-        uses: actions/upload-artifact@v4
-        with:
-          name: MarketPro-Store
-          path: apps/desktop/release-store/*/*.appx
-          if-no-files-found: error
-          retention-days: 14
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view store-packages >/dev/null 2>&1 || gh release create store-packages --prerelease --latest=false --title "Пакеты для Microsoft Store" --notes "Загружаются вручную в Partner Center."
+          gh release upload store-packages apps/desktop/release-store/*/*.appx --clobber
       - name: Keep what Windows showed
-        if: always()
+        if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: store-check
           path: store-check/
-          retention-days: 7
+          retention-days: 3

@@ -14,11 +14,11 @@
 | [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets) | 430 тыс. продуктов США | Общественное достояние (CC0) |
 | [`armenia.csv`](armenia.csv) | Армянские товары, которых нет в больших базах | Каждый код найден на открытой странице, адрес рядом |
 
-Издатели, адреса и даты загрузки каждого файла лежат в выпуске: `barcodes-sources.json`. Contains information licensed under the Open Government Licence – British Columbia.
+Издатели, адреса и даты загрузки каждого файла лежат рядом: https://marketpro.am/data/barcodes-sources.json. Contains information licensed under the Open Government Licence – British Columbia.
 
 Не используются: каталоги магазинов, где условия сайта запрещают копирование, и архивы, платные для коммерции (cijene.dev).
 
-Поэтому готовый файл распространяется по лицензии **ODbL 1.0** и лежит в открытом [выпуске `barcodes`](https://github.com/coinewolf-pixel/marektpro/releases/tag/barcodes). Contains information from Open Food Facts, made available under the Open Database License.
+Поэтому готовый файл распространяется по лицензии **ODbL 1.0** и доступен каждому: https://marketpro.am/data/barcodes.db.gz (описание: `/data/barcodes.json`). Contains information from Open Food Facts, made available under the Open Database License.
 
 ## Как собирается
 
@@ -36,6 +36,6 @@ node tools/barcodes/build.ts <папка с источниками> barcodes.db
 
 ## Где используется
 
-- Сайт скачивает файл сам (`apps/cloud/src/lib/open-catalog.ts`), сверяет SHA-256 и кладёт в `STORAGE_DIR`. Раз в 6 часов проверяет, нет ли новой. Состояние и кнопка: `/admin/catalog`.
+- Сборка кладёт файл на сайт сама (`.github/scripts/publish-to-site.mjs`), сайт (`apps/cloud/src/lib/open-catalog.ts`) сверяет SHA-256 и распаковывает его в `STORAGE_DIR`. Состояние и кнопка: `/admin/catalog`.
 - `GET /api/catalog/lookup?barcode=…` сначала ищет в общей базе магазинов, потом здесь. Касса Windows и приложение спрашивают этот же адрес; без интернета товар заводят вручную.
 - Код ԱՏԳ ԱԱ подставляется, только если у всех товаров раздела он один (`data/classifiers/category_atg.json`). В остальных случаях код выбирает человек.
