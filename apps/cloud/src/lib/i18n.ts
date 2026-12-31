@@ -1181,6 +1181,10 @@ export const CLOUD_I18N = {
     "acc.mailOpen": "Բացել իմ խանութները",
     "acc.mailStart": "Սահմանել գաղտնաբառ և մտնել",
     "acc.mailIgnore": "Եթե այս խանութը ձեզ ծանոթ չէ, նամակն անտեսեք։",
+    "mail.period": "Վճարված ժամկետը",
+    "admin.letterSent": "Նամակն ուղարկված է {date}",
+    "admin.letterWaits": "Նամակը դեռ չի գնացել, նորից փորձում ենք",
+    "admin.letterFailed": "Նամակը չի գնացել",
     "sup.backToList": "Բոլոր մատակարարները",
   },
   ru: {
@@ -2361,6 +2365,10 @@ export const CLOUD_I18N = {
     "acc.mailOpen": "Открыть мои магазины",
     "acc.mailStart": "Задать пароль и войти",
     "acc.mailIgnore": "Если этот магазин вам незнаком, просто не отвечайте на письмо.",
+    "mail.period": "Оплаченный срок",
+    "admin.letterSent": "Письмо ушло {date}",
+    "admin.letterWaits": "Письмо ещё не ушло, пробуем снова",
+    "admin.letterFailed": "Письмо не ушло",
     "sup.backToList": "Все поставщики",
   },
 } as const;

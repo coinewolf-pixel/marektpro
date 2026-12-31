@@ -1,6 +1,6 @@
 import { formatAmdAmount } from "@marketpro/shared";
 import { listTariffPlans } from "./admin";
-import { periodEnd, termLabel } from "./billing";
+import { paidPeriod, periodEnd, termLabel } from "./billing";
 import { companyBank, companyName, type SiteContacts } from "./contacts";
 import { DomainError } from "./domain-error";
 import { getInvoiceByBillNo, getStore } from "./domain";
@@ -42,6 +42,7 @@ export function renderInvoiceMail(stage: MailStage, input: InvoiceMail) {
   const { invoice, store, owner, end, contacts } = input;
   const paid = stage === "paid";
   const locales = mailLocales(owner.locale);
+  const period = paidPeriod(invoice);
   const part = (locale: Locale): MailPart => {
     const t = (key: CloudI18nKey) => ct(locale, key);
     const day = (ms: number) => formatDate(new Date(ms).toISOString());
@@ -61,6 +62,7 @@ export function renderInvoiceMail(stage: MailStage, input: InvoiceMail) {
         [t("invoice.store"), `${store.name} (${store.publicId})`],
         [t("billing.plan"), locale === "hy" ? input.planHy : input.planRu],
         [t("billing.term"), termLabel(invoice.months, t)],
+        ...(period ? [[t("mail.period"), period] as [string, string]] : []),
         ...(invoice.extraTills ? [[t("billing.extraTills"), String(invoice.extraTills)] as [string, string]] : []),
         ...(paid
           ? []

@@ -1,6 +1,6 @@
 import { getSettingsBundle, getStore, getSubscription, listInvoices, orderInvoice, rememberLocale, unlinkTerminal } from "@/lib/domain";
 import { isLocale } from "@/lib/i18n";
-import { mailInvoice } from "@/lib/invoice-mail";
+import { queueLetter } from "@/lib/letters";
 import { handleDomain, ok, readJson } from "@/lib/api";
 import { isPlanId } from "@/lib/billing";
 import { requireOwner } from "@/lib/rbac-http";
@@ -46,8 +46,7 @@ export async function POST(request: Request) {
       const store = await getStore(session.storeId);
       void notifyInvoice(invoice, store?.name ?? "");
       if (isLocale(body.locale)) await rememberLocale(session.userId, body.locale);
-      // счёт виден на странице и без письма: почта может быть выключена
-      void mailInvoice(invoice.billNo, true).catch((error: Error) => console.error("order mail skipped", invoice.billNo, error.message));
+      await queueLetter(invoice.billNo, "order");
     }
     return ok({
       invoice,

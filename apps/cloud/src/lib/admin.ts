@@ -7,6 +7,7 @@ import { mutateDb, readDb } from "./persistence";
 import { getPrismaClient } from "./prisma-client";
 import { evaluateSubscription, isPlanId, shownInvoice } from "./billing";
 import { newId, nowIso } from "./ids";
+import { listLetters, type Letter } from "./letters";
 import { sessionSecret } from "./session";
 import { limitsForStore } from "./normalize";
 import { cancelRaise, changePrice } from "./price-change";
@@ -139,6 +140,8 @@ export interface AdminPayment {
   paidAt: string | null;
   refundAmd: number | null;
   refundedAt: string | null;
+  /** Письмо магазину о заказе или об оплате. */
+  letter: { sentAt: string | null; waits: boolean; error: string | null } | null;
 }
 
 /** Сколько товаров у каждого магазина. Считает база: сами товары для списка не нужны. */
@@ -199,8 +202,11 @@ export async function adminOwnerId(storeId: string): Promise<string> {
   return owner.id;
 }
 
+const letterState = (letter: Letter | undefined): AdminPayment["letter"] =>
+  letter ? { sentAt: letter.sentAt === null ? null : new Date(letter.sentAt).toISOString(), waits: letter.nextAt !== null, error: letter.error } : null;
+
 export async function listAdminPayments(): Promise<AdminPayment[]> {
-  const db = await readDb({ everyone: true });
+  const [db, letters] = await Promise.all([readDb({ everyone: true }), listLetters()]);
   const names = new Map(db.stores.map((s) => [s.id, s.name]));
   // магазин удалён, а его оплаченные счета остались
   const firms = new Map(db.organizations.map((o) => [o.id, o.name]));
@@ -208,7 +214,7 @@ export async function listAdminPayments(): Promise<AdminPayment[]> {
     .map((i) => shownInvoice(i))
     .map(({ billNo, storeId, organizationId, planId, amountAmd, months, method, status, createdAt, paidAt, refundAmd, refundedAt }) => ({
       billNo, storeId, storeName: names.get(storeId) ?? firms.get(organizationId) ?? "—", planId, amountAmd, months, method, status, createdAt, paidAt,
-      refundAmd: refundAmd ?? null, refundedAt: refundedAt ?? null,
+      refundAmd: refundAmd ?? null, refundedAt: refundedAt ?? null, letter: letterState(letters.get(billNo)),
     }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

@@ -7,9 +7,23 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { useLocale } from "@/components/LocaleProvider";
 import type { AdminPayment } from "@/lib/admin";
 import { termLabel } from "@/lib/billing";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatDateTime } from "@/lib/format";
 import type { CloudI18nKey } from "@/lib/i18n";
 import { useAdminApi, type AdminPlan } from "./useAdminData";
+
+/** Дошло ли до магазина письмо о заказе или об оплате. */
+function LetterLine({ letter }: { letter: AdminPayment["letter"] }) {
+  const { t } = useLocale();
+  if (!letter) return null;
+  const why = letter.error ? t(`admin.err.${letter.error}` as CloudI18nKey) : "";
+  if (letter.sentAt) return <div className="muted small">{t("admin.letterSent").replace("{date}", formatDateTime(letter.sentAt))}</div>;
+  return (
+    <div className={letter.waits ? "muted small" : "error small"} title={why}>
+      {t(letter.waits ? "admin.letterWaits" : "admin.letterFailed")}
+      {letter.waits || !why ? "" : `: ${why}`}
+    </div>
+  );
+}
 
 /** Счета магазинов: подтвердить оплату, отправить счёт на почту или отменить. */
 export function PaymentsTable({ payments, plans, hideStore, onChanged }: {
@@ -31,7 +45,7 @@ export function PaymentsTable({ payments, plans, hideStore, onChanged }: {
     try {
       const { sentTo } = await api<{ sentTo?: string }>("/api/admin/payments", { action, billNo });
       if (sentTo) setNotice(t("admin.invoiceSent").replace("{email}", sentTo));
-      else await onChanged();
+      await onChanged();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -85,6 +99,7 @@ export function PaymentsTable({ payments, plans, hideStore, onChanged }: {
                 <span className={row.status === "paid" ? "tag ok" : row.status === "pending" ? "tag warn" : "tag"}>
                   {t(`billing.invoice.${row.status}` as CloudI18nKey)}
                 </span>
+                <LetterLine letter={row.status === "cancelled" ? null : row.letter} />
               </td>
               <td className="actions">
                 {row.status === "pending" ? (
@@ -111,6 +126,10 @@ export function PaymentsTable({ payments, plans, hideStore, onChanged }: {
                       {t("common.cancel")}
                     </ConfirmButton>
                   </>
+                ) : row.status === "paid" && row.method !== "free" ? (
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act("send", row.billNo)}>
+                    {t("admin.sendInvoice")}
+                  </button>
                 ) : null}
               </td>
             </tr>

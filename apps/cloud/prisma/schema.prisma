@@ -613,9 +613,24 @@ model BillingPayment {
   startsAt       DateTime?
   refundAmd      Int?
   refundedAt     DateTime?
+  letter         InvoiceLetter?
 
   @@index([organizationId])
   @@map("Invoice")
+}
+
+/// Письмо о заказе или об оплате: хранится, пока не уйдёт.
+model InvoiceLetter {
+  billNo  String         @id
+  invoice BillingPayment @relation(fields: [billNo], references: [billNo], onDelete: Cascade)
+  /// order | paid
+  kind    String
+  tries   Int            @default(0)
+  nextAt  DateTime?
+  error   String?
+  sentAt  DateTime?
+
+  @@index([nextAt])
 }
 
 model ConsentRecord {
