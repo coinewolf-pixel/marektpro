@@ -5,7 +5,7 @@
  */
 export const storeBuild = (): boolean => Boolean((process as { windowsStore?: boolean }).windowsStore);
 
-/** Папка данных рядом с обычной: «MarketPro POS» и «MarketPro POS (Store)» друг другу не мешают. */
+/** Папка данных рядом с обычной, но с пометкой «(Store)»: друг другу не мешают. */
 export function dataFolder(userData: string): string {
   return storeBuild() ? `${userData} (Store)` : userData;
 }

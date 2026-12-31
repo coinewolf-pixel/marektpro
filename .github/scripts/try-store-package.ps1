@@ -1,9 +1,11 @@
-# Ставит пакеты Store на этот Windows так же, как их поставит магазин, и смотрит, что программы работают.
+﻿# Ставит пакеты Store на этот Windows так же, как их поставит магазин, и смотрит, что программы работают.
 # Подпись временная: в Store пакет подписывает Microsoft.
 $ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $out = Join-Path $PWD "store-check"
 New-Item -ItemType Directory -Force $out | Out-Null
 $kit = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+$check = "C:\Program Files (x86)\Windows Kits\10\App Certification Kit\appcert.exe"
 $publisher = if ($env:STORE_PUBLISHER) { $env:STORE_PUBLISHER } else { "CN=MarketPro Test" }
 $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature -FriendlyName "MarketPro check" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
 Export-Certificate -Cert $cert -FilePath "$env:TEMP\check.cer" | Out-Null
@@ -18,8 +20,8 @@ function Save-Screen([string]$name) {
 }
 
 foreach ($app in @(
-    @{ Name = "pos"; Id = "MarketProPOS"; Exe = "MarketPro POS"; Data = "MarketPro POS (Store)"; File = "marketpro.sqlite" },
-    @{ Name = "accountant"; Id = "MarketProAccountant"; Exe = "MarketPro Accountant"; Data = "MarketPro Accountant (Store)"; File = "Partitions\accountant" })) {
+    @{ Name = "pos"; Id = "MarketProPOS"; Exe = "MarketPro POS"; Data = "@marketpro\desktop (Store)"; File = "marketpro.sqlite" },
+    @{ Name = "accountant"; Id = "MarketProAccountant"; Exe = "MarketPro Accountant"; Data = "marketpro-accountant (Store)"; File = "Partitions\accountant" })) {
   Write-Host "== $($app.Name)"
   $file = Get-ChildItem "apps/desktop/release-store/$($app.Name)/*.appx" | Select-Object -First 1
   $copy = Join-Path $env:TEMP $file.Name
@@ -50,5 +52,20 @@ foreach ($app in @(
   Get-Process | Where-Object { $_.ProcessName -eq $app.Exe } | Stop-Process -Force
   Start-Sleep -Seconds 2
   Remove-AppxPackage -Package $package.PackageFullName
+  # тот же набор проверок, который Microsoft запускает при приёме программы
+  $report = Join-Path $out "$($app.Name)-certification.xml"
+  & $check reset | Out-Null
+  & $check test -appxpackagepath $copy -reportoutputpath $report | Select-Object -Last 3 | Out-Host
+  if (Test-Path $report) {
+    [xml]$result = Get-Content $report -Encoding UTF8
+    Write-Host "Сертификация: $($result.REPORT.OVERALL_RESULT)"
+    foreach ($test in $result.SelectNodes("//TEST")) {
+      $verdict = $test.RESULT.InnerText.Trim()
+      if ($verdict -ne "PASS") {
+        Write-Host "  $verdict$(if ($test.OPTIONAL -eq 'TRUE') { ' (необязательно)' }): $($test.NAME)"
+        foreach ($message in $test.SelectNodes("MESSAGES/MESSAGE")) { Write-Host "      $($message.TEXT)" }
+      }
+    }
+  } else { Write-Host "Отчёта сертификации нет" }
   Write-Host "OK"
 }
