@@ -34,9 +34,20 @@ type Locale = "hy" | "ru";
 const NAME_WORDS = 2;
 const names: Partial<Record<Locale, Map<string, string>>> = {};
 
+/** «Зубная паста, паста зубная» и «Соль, соль поваренная» это одно и то же, второй раз не пишем. */
+function shortWords(words: string): string {
+  const shown: string[] = [];
+  const roots = (text: string) => text.toLowerCase().split(" ").map((word) => word.slice(0, 4));
+  const within = (a: string, b: string) => roots(a).every((root) => roots(b).includes(root));
+  for (const word of words.split(", ")) {
+    if (shown.length < NAME_WORDS && !shown.some((other) => within(other, word) || within(word, other))) shown.push(word);
+  }
+  return shown.join(", ");
+}
+
 /** Что лежит под кодом, обычными словами. У редких кодов таких слов нет, остаётся сам код. */
 export function kindName(code: string, locale: Locale): string {
-  names[locale] ??= new Map(classifierMenu(locale).flatMap(({ items }) => items.map((item): [string, string] => [item.code, item.words.split(", ").slice(0, NAME_WORDS).join(", ")])));
+  names[locale] ??= new Map(classifierMenu(locale).flatMap(({ items }) => items.map((item): [string, string] => [item.code, shortWords(item.words)])));
   return names[locale].get(code) ?? `ԱՏԳ ${code}`;
 }
 
