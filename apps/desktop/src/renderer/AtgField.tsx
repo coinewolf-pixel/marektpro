@@ -20,6 +20,8 @@ export function AtgField({ locale, value, nameHy, nameRu, onChange, onValid }: {
   const [suggested, setSuggested] = useState<ClassifierHit[]>([]);
   const [chosen, setChosen] = useState<ClassifierHit | null>(null);
   const [wrong, setWrong] = useState(false);
+  /** Код, который подходит названию лучше выбранного. */
+  const [better, setBetter] = useState<ClassifierHit | null>(null);
   const [groupId, setGroupId] = useState("");
   const seq = useRef(0);
   const title = (hit: ClassifierHit) => (locale === "hy" ? hit.nameHy : hit.nameRu) || hit.nameHy;
@@ -55,6 +57,18 @@ export function AtgField({ locale, value, nameHy, nameRu, onChange, onValid }: {
     };
   }, [code, full]);
 
+  // выбранный код противоречит названию: так сигареты получали код корма для скота
+  useEffect(() => {
+    setBetter(null);
+    if (!full || (nameHy.trim().length < 3 && nameRu.trim().length < 3)) return;
+    let live = true;
+    const timer = setTimeout(() => void window.marketpro.checkClassifier(code, nameHy, nameRu).then((hit) => live && setBetter(hit)), 200);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [code, full, nameHy, nameRu]);
+
   const type = (text: string) => {
     onChange(text);
     const turn = ++seq.current;
@@ -82,8 +96,14 @@ export function AtgField({ locale, value, nameHy, nameRu, onChange, onValid }: {
       <label>{dt(locale, "products.adg")}
         <input value={value} autoComplete="off" placeholder={dt(locale, "atg.placeholder")} aria-invalid={wrong} onChange={(e) => type(e.target.value)} />
       </label>
-      {chosen && hits.length === 0 && <span className="atg-name">{title(chosen)}</span>}
+      {chosen && hits.length === 0 && <span className={better ? "atg-name off" : "atg-name"}>{title(chosen)}</span>}
       {wrong && <span className="error">{dt(locale, "error.invalidAtg")}</span>}
+      {better && !wrong && hits.length === 0 && (
+        <div className="atg-list doubt" role="alert">
+          <b>{dt(locale, "atg.doubt")}</b>
+          <button type="button" onClick={() => pick(better)}><b>{better.code}</b> {title(better)}</button>
+        </div>
+      )}
       {suggested.length > 0 && hits.length === 0 && list(suggested, "atg-list")}
       {hits.length > 0 && list(hits, "atg-list scroll")}
       {!code && (

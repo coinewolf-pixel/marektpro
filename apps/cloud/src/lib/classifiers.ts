@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
-import { rankClassifiers, suggestClassifiers } from "@marketpro/shared";
+import { classifierDoubt, rankClassifiers, suggestClassifiers } from "@marketpro/shared";
 import { dataPath } from "./data-path";
 
 export interface ClassifierHit {
@@ -51,6 +51,12 @@ export function searchClassifiers(query: string, limit = 20): ClassifierHit[] {
 /** Коды, подходящие товару по названию: магазин выбирает один из них. */
 export function suggestForName(nameHy: string, nameRu = "", limit = 4): ClassifierHit[] {
   return suggestClassifiers(loadClassifiers(), nameHy, nameRu, limit).map(({ code, nameHy: hy, nameRu: ru, kind }) => ({ code, nameHy: hy, nameRu: ru, kind }));
+}
+
+/** Код, который подходит названию, если нынешний ему противоречит. null: всё в порядке или по названию не понять. */
+export function doubtForName(code: string, nameHy: string, nameRu = ""): ClassifierHit | null {
+  const hit = classifierDoubt(loadClassifiers(), code, nameHy, nameRu);
+  return hit && { code: hit.code, nameHy: hit.nameHy, nameRu: hit.nameRu, kind: hit.kind };
 }
 
 export function isOfficialClassifierCode(code: string): boolean {

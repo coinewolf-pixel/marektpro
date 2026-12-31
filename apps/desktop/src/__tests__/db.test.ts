@@ -168,6 +168,8 @@ describe("SQLite offline data layer", () => {
     expect(count()).toBe(1228 + 322);
     expect(db.searchClassifiers("молоко")[0]!.code).toBe("0401");
     expect(db.suggestClassifiers("Կոկա Կոլա 0.5լ", "")[0]!.code).toBe("2202");
+    expect(db.checkClassifier("1214", "Ծխախոտ", "Сигарет")?.code).toBe("2402");
+    expect(db.checkClassifier("2402", "Ծխախոտ", "Сигарет")).toBeNull();
     expect(db.isValidClassifier("0401")).toBe(true);
     expect(db.isValidClassifier("9999")).toBe(false);
     expect((db.sqlite.prepare("SELECT name_ru FROM classifiers WHERE code = '95.23'").get() as { name_ru: string }).name_ru).not.toBe("95.23");

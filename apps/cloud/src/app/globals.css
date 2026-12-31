@@ -111,6 +111,7 @@ fieldset.field { border: 1px solid var(--line); border-radius: var(--radius-s); 
 .banner { padding: 12px 15px; border-radius: var(--radius-s); background: var(--blue-soft); }
 .banner a { color: var(--link); font-weight: 700; text-decoration: underline; }
 .banner.warn { background: var(--warn-bg); }
+.banner.doubts { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; margin-bottom: 16px; }
 .facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 22px; margin: 0; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -458,6 +459,8 @@ a.stat:hover { border-color: var(--blue); }
 .atg-list.scroll { max-height: 280px; overflow-y: auto; }
 .atg-list button { padding: 9px 12px; text-align: left; font-size: 13.5px; font-weight: 400; line-height: 1.4; color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--surface-2); }
 .atg-list button:hover { border-color: var(--blue); }
+.atg-list.doubt { padding: 12px; border-radius: 12px; background: var(--warn-bg); color: var(--warn-text); font-size: 14px; }
+.atg-name.off { color: var(--muted); }
 .import-codes { display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
 .import-rows { display: flex; flex-direction: column; }
 .import-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px 20px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line-soft, var(--line)); }

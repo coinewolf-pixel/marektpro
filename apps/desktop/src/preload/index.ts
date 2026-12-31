@@ -43,6 +43,7 @@ const bridge: MarketProBridge = {
   receiveStock: (input) => ipcRenderer.invoke("stock:receive", input),
   searchClassifiers: (query) => ipcRenderer.invoke("classifiers:search", query),
   suggestClassifiers: (nameHy, nameRu) => ipcRenderer.invoke("classifiers:suggest", nameHy, nameRu),
+  checkClassifier: (code, nameHy, nameRu) => ipcRenderer.invoke("classifiers:check", code, nameHy, nameRu),
   lookupBarcode: (barcode) => ipcRenderer.invoke("catalog:barcode", barcode),
   searchMasterCatalog: (query, searchAll) => ipcRenderer.invoke("catalog:search", query, searchAll),
   listQueues: () => ipcRenderer.invoke("queues:list"),

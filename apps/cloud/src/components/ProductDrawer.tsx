@@ -98,6 +98,7 @@ function BarcodeAnswer({ hit, busy }: { hit: CatalogHit | null | undefined; busy
       <b>{t("products.barcodeFound")}</b>
       <span>
         {hit.atgCode ? t("products.barcodeCheck") : t("products.barcodeCheckAtg")}
+        {hit.brand ? "" : ` ${t("products.barcodeNoBrand")}`}
         {hit.source === "open_food_facts" ? ` ${t("products.sourceOff")}` : ""}
       </span>
     </div>
@@ -170,8 +171,10 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
 
   function applyCatalog(item: CatalogHit, automatic = false) {
     setForm((prev) => {
-      // человек уже вписал своё название: сами его не меняем
-      if (automatic && prev.nameHy.trim() && prev.nameHy !== filledName.current) return prev;
+      // человек уже вписал своё название: его не меняем, дополняем только пустое
+      if (automatic && prev.nameHy.trim() && prev.nameHy !== filledName.current) {
+        return { ...prev, nameRu: prev.nameRu.trim() ? prev.nameRu : item.nameRu, adgCode: prev.adgCode || item.atgCode, brand: prev.brand || item.brand || "" };
+      }
       filledName.current = item.nameHy;
       const barcodes = prev.barcodes || item.barcode;
       return {
@@ -191,7 +194,20 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
 
   // новый товар по отсканированному коду: если он есть в общем каталоге, название и ԱՏԳ подставятся сами
   useEffect(() => {
-    if (!initial.id) void fillByBarcode(splitCodes(initial.barcodes)[0] ?? "");
+    const code = splitCodes(initial.barcodes)[0] ?? "";
+    if (!initial.id) {
+      void fillByBarcode(code);
+      return;
+    }
+    // товар завели раньше, чем стала известна его фирма
+    if (initial.brand || !code) return;
+    let live = true;
+    void findBarcode(code).then((hit) => {
+      if (live && hit?.brand) setForm((prev) => ({ ...prev, brand: prev.brand || hit.brand || "" }));
+    });
+    return () => {
+      live = false;
+    };
   }, [initial]);
 
   /** Без штрихкода или на вес: код на кассе товар получит сам. */

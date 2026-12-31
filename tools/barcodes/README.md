@@ -12,7 +12,7 @@
 | [riechtteuer.com](https://github.com/vincent-vonberg-cloud/riechtteuer-data) | 16,8 тыс. духов | CC BY 4.0 |
 | [Реестр лекарств Франции](https://base-donnees-publique.medicaments.gouv.fr/telechargement) | 20,9 тыс. упаковок | Licence ouverte: указать источник и дату, не искажать |
 | [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets) | 430 тыс. продуктов США | Общественное достояние (CC0) |
-| [`armenia.csv`](armenia.csv) | Армянские товары, которых нет в больших базах | Каждый код найден на открытой странице, адрес рядом |
+| [`armenia.csv`](armenia.csv) | Армянские товары, которых нет в больших базах | Каждый код найден на открытой странице, адрес рядом. Строка может и дополнить товар, у которого в большой базе нет марки |
 
 Издатели, адреса и даты загрузки каждого файла лежат рядом: https://marketpro.am/data/barcodes-sources.json. Contains information licensed under the Open Government Licence – British Columbia.
 
@@ -39,3 +39,7 @@ node tools/barcodes/build.ts <папка с источниками> barcodes.db
 - Сборка кладёт файл на сайт сама (`.github/scripts/publish-to-site.mjs`), сайт (`apps/cloud/src/lib/open-catalog.ts`) сверяет SHA-256 и распаковывает его в `STORAGE_DIR`. Состояние и кнопка: `/admin/catalog`.
 - `GET /api/catalog/lookup?barcode=…` сначала ищет в общей базе магазинов, потом здесь. Касса Windows и приложение спрашивают этот же адрес; без интернета товар заводят вручную.
 - Код ԱՏԳ ԱԱ подставляется, только если у всех товаров раздела он один (`data/classifiers/category_atg.json`). В остальных случаях код выбирает человек.
+
+## Фирма из названия
+
+У каждого пятого товара графа «марка» пустая, хотя марка стоит в самом названии. `brands.ts` заполняет её по статистике: слово считается маркой, если почти у всех товаров с этим словом именно она и указана. Проверено на товарах с известной маркой: верно 98,8 из 100. Та же таблица слов (`brand_word`) лежит в базе, и сайт по ней узнаёт марку в названиях, которые пишут магазины.

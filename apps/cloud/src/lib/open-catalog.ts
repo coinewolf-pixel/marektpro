@@ -5,6 +5,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { createGunzip } from "node:zlib";
+import { brandCandidates } from "@marketpro/shared";
 import { dataPath } from "./data-path";
 import { isOfficialAtgGoodsCode } from "./classifiers";
 import { releaseFile } from "./release-store";
@@ -68,6 +69,8 @@ export interface OpenCatalogStatus {
 interface State {
   db: DatabaseSync | null;
   find: StatementSync | null;
+  /** Слова-марки. В базе старой сборки их нет. */
+  word?: StatementSync | null;
   openedFor: string;
   loading: Promise<boolean> | null;
   error: string | null;
@@ -95,6 +98,8 @@ function connection(): State | null {
       `SELECT p.name AS name, b.name AS brand, c.name AS category, p.source AS source
        FROM product p LEFT JOIN brand b ON b.id = p.brand LEFT JOIN category c ON c.id = p.category WHERE p.gtin = ?`
     );
+    const words = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'brand_word'").get();
+    state.word = words ? db.prepare("SELECT b.name AS name FROM brand_word w JOIN brand b ON b.id = w.brand WHERE w.word = ? AND w.armenian = ?") : null;
     state.db = db;
     state.openedFor = file;
     return state;
@@ -108,6 +113,7 @@ function disconnect(): void {
   state.db?.close();
   state.db = null;
   state.find = null;
+  state.word = null;
   state.openedFor = "";
 }
 
@@ -134,6 +140,18 @@ export function lookupOpenCatalog(barcode: string): OpenProduct | null {
   if (!row) return null;
   const category = row.category ?? "";
   return { barcode: barcode.trim(), name: row.name, brand: row.brand ?? "", category, atgCode: atgForCategory(category), source: SOURCES[row.source as keyof typeof SOURCES] ?? "open_food_facts" };
+}
+
+/** Марка, названная в самом названии: «Սիգարետ Արարատ» → ARARAT. Пусто, если уверенности нет. */
+export function brandInName(name: string, barcode = ""): string {
+  const word = connection()?.word;
+  if (!word) return "";
+  const armenian = /^485(\d{5}|\d{10})$/.test(barcode.trim());
+  for (const candidate of brandCandidates(name)) {
+    const row = ((armenian ? word.get(candidate, 1) : undefined) ?? word.get(candidate, 0)) as { name: string } | undefined;
+    if (row) return row.name;
+  }
+  return "";
 }
 
 export function openCatalogStatus(): OpenCatalogStatus {
@@ -226,7 +244,12 @@ export function refreshOpenCatalog(base = process.env.OPEN_CATALOG_URL || undefi
 export function startOpenCatalogSchedule(): void {
   if (state.scheduled) return;
   state.scheduled = true;
-  const tick = () => void refreshOpenCatalog().catch((error: Error) => console.error("open barcode base not updated:", error.message));
+  const tick = () =>
+    void refreshOpenCatalog()
+      .catch((error: Error) => console.error("open barcode base not updated:", error.message))
+      // с новой базой в записях магазинов находится то, чего раньше не знали
+      .then(() => import("./catalog-check").then(({ repairSharedCatalog }) => repairSharedCatalog()))
+      .catch((error: Error) => console.error("shared catalog not checked:", error.message));
   setTimeout(tick, 20_000).unref();
   setInterval(tick, 6 * HOUR).unref();
 }

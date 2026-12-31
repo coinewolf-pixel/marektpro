@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit, isValidClassifierCode, type ProblemArea } from "@marketpro/hdm-protocol";
-import { MAX_RECEIVE_QTY, cleanDelivery, cleanTillCode, deliveryTotal, findReady, generateIdempotencyKey, isRole, needsTillCode, nextTillCode, rankClassifiers, readyPicks, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess } from "@marketpro/shared";
+import { MAX_RECEIVE_QTY, classifierDoubt, cleanDelivery, cleanTillCode, deliveryTotal, findReady, generateIdempotencyKey, isRole, needsTillCode, nextTillCode, rankClassifiers, readyPicks, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundMoney } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
@@ -1387,6 +1387,11 @@ export class MarketProDb {
   /** Коды, подходящие товару по названию: их предлагает карточка товара. */
   suggestClassifiers(nameHy: string, nameRu: string): ClassifierHit[] {
     return suggestClassifiers(this.allClassifiers(), nameHy, nameRu);
+  }
+
+  /** Подходящий код, если выбранный противоречит названию. */
+  checkClassifier(code: string, nameHy: string, nameRu: string): ClassifierHit | null {
+    return classifierDoubt(this.allClassifiers(), code, nameHy, nameRu);
   }
 
   /** Только коды официального списка: выдуманный код ՀԴՄ отклонит уже на чеке (183). */

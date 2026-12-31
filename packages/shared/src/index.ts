@@ -14,6 +14,7 @@ export * from "./receiving.js";
 export * from "./delivery.js";
 export * from "./icons.js";
 export * from "./classifier-search.js";
+export * from "./brand-words.js";
 export * from "./low-stock.js";
 export * from "./weigh.js";
 export * from "./till-codes.js";

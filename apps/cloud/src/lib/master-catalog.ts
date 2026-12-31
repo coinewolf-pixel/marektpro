@@ -22,7 +22,8 @@ import { DomainError } from "./domain-error";
 import { newId, nowIso } from "./ids";
 import { getPrismaClient } from "./prisma-client";
 import { catalogStamp } from "./prisma-store";
-import { isFreeSource, lookupOpenCatalog, type OpenProduct } from "./open-catalog";
+import { checkedCode, completed } from "./catalog-check";
+import { brandInName, isFreeSource, lookupOpenCatalog, type OpenProduct } from "./open-catalog";
 import { mutateDb, readDb } from "./persistence";
 import type { StoreIndustryProfile } from "@marketpro/shared";
 import type { DatabaseShape, MasterCatalogItem, Product, PublicMasterCatalogItem, Store } from "./types";
@@ -104,16 +105,16 @@ export function openToPublicItem(item: OpenProduct): PublicMasterCatalogItem {
     categoryRu: item.category,
     industry: inferIndustryFromCategory(item.category),
     defaultQuickTile: false,
-    brand: item.brand,
+    brand: item.brand || brandInName(item.name, item.barcode),
     source: item.source,
   };
 }
 
-/** Что известно о штрихкоде: сначала то, что проверили магазины, потом открытая база. */
+/** Что известно о штрихкоде: запись магазинов, дополненная открытой базой, а без неё сама открытая база. */
 export async function lookupBarcode(barcode: string): Promise<PublicMasterCatalogItem | null> {
   const known = await lookupMasterCatalog(barcode);
-  if (known) return toPublicCatalogItem(known);
   const open = lookupOpenCatalog(barcode);
+  if (known) return completed(toPublicCatalogItem(known), barcode, open);
   return open ? openToPublicItem(open) : null;
 }
 
@@ -321,9 +322,17 @@ function contributeIntoDb(
   for (const raw of product.barcodes ?? []) {
     const barcode = String(raw ?? "").trim();
     if (!isCrowdCatalogBarcode(barcode)) continue;
-    if (db.masterCatalog.some((item) => item.barcode === barcode)) continue;
-    // дословное название из источника со своей лицензией в общую базу не переписываем: товар в открытой базе уже есть
     const open = lookupOpenCatalog(barcode);
+    const atgCode = checkedCode(product.adgCode, product.nameHy, product.nameRu, open?.atgCode);
+    const existing = db.masterCatalog.find((item) => item.barcode === barcode);
+    if (existing) {
+      // первый магазин мог не знать фирму или ошибиться с кодом: следующий дополняет, но верное не меняет
+      const brand = existing.brand?.trim() || product.brand?.trim() || "";
+      const wrong = checkedCode(existing.atgCode, existing.nameHy, existing.nameRu, open?.atgCode) !== existing.atgCode;
+      if (brand !== (existing.brand ?? "") || (wrong && atgCode !== existing.atgCode)) Object.assign(existing, { brand, atgCode: wrong ? atgCode : existing.atgCode, updatedAt: stamp });
+      continue;
+    }
+    // дословное название из источника со своей лицензией в общую базу не переписываем: товар в открытой базе уже есть
     if (open && !isFreeSource(open.source) && open.name === product.nameHy.trim()) continue;
     db.masterCatalog.push({
       id: newId(),
@@ -331,7 +340,7 @@ function contributeIntoDb(
       nameHy: product.nameHy.trim(),
       nameRu: (product.nameRu || product.nameHy).trim(),
       unit: product.unit || "հատ",
-      atgCode: product.adgCode,
+      atgCode,
       category: product.category?.trim() || industry,
       categoryHy: product.category?.trim() || industry,
       categoryRu: product.category?.trim() || industry,

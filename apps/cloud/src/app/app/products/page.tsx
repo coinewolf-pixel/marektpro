@@ -19,6 +19,9 @@ export default function ProductsPage() {
   const [form, setForm] = useState<ProductForm | null>(null);
   const [ready, setReady] = useState(false);
   const [q, setQ] = useState("");
+  /** Товары, у которых код ԱՏԳ не подходит к названию. */
+  const [doubts, setDoubts] = useState<ReadonlySet<string>>(new Set());
+  const [onlyDoubts, setOnlyDoubts] = useState(false);
   const canStock = hasPermission(role, "stock");
   const canCost = hasPermission(role, "cost_view");
 
@@ -35,13 +38,17 @@ export default function ProductsPage() {
     const data = (await fetch("/api/products").then((r) => r.json())) as { products: Product[] };
     setProducts(data.products ?? []);
     setLoaded(true);
+    if (!hasPermission(me.user.role, "stock")) return;
+    const checked = (await fetch("/api/products/doubts").then((r) => (r.ok ? r.json() : { ids: [] })).catch(() => ({ ids: [] }))) as { ids: string[] };
+    setDoubts(new Set(checked.ids));
+    if (checked.ids.length === 0) setOnlyDoubts(false);
   }
 
   useEffect(() => {
     void load();
   }, []);
 
-  const filtered = searchGoods(q, products);
+  const filtered = searchGoods(q, onlyDoubts ? products.filter((p) => doubts.has(p.id)) : products);
   const rows = useMoreRows(filtered, q);
 
   const money = (n: number) => `${formatAmdAmount(n)} ${t("common.amd")}`;
@@ -74,6 +81,14 @@ export default function ProductsPage() {
         />
       </label>
 
+      {doubts.size > 0 ? (
+        <div className="banner warn doubts" role="status">
+          <span>{t("products.doubts").replace("{n}", String(doubts.size))}</span>
+          <button className="btn btn-ghost" type="button" aria-pressed={onlyDoubts} onClick={() => setOnlyDoubts(!onlyDoubts)}>
+            {t(onlyDoubts ? "products.doubtsAll" : "products.doubtsShow")}
+          </button>
+        </div>
+      ) : null}
       {loaded ? null : <p className="muted">{t("common.loading")}</p>}
       {loaded && filtered.length === 0 ? <div className="card empty">{q ? t("products.notFound") : t("products.empty")}</div> : null}
       {filtered.length > 0 ? (
@@ -104,7 +119,7 @@ export default function ProductsPage() {
                     </div>
                   </td>
                   <td data-label={t("products.adg")}>
-                    {p.adgCode} / {p.dep}
+                    {doubts.has(p.id) ? <span className="tag warn">{p.adgCode}</span> : p.adgCode} / {p.dep}
                   </td>
                   <td data-label={t("products.price")} className="num strong">
                     {money(p.salePriceAmd)}

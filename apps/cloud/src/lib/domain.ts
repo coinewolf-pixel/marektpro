@@ -29,6 +29,7 @@ import {
   assertTerminalCapacity,
 } from "./chain";
 import { isOfficialClassifierCode } from "./classifiers";
+import { knownBrand } from "./catalog-check";
 import { contributeAnonymousCatalogInDb, ensureMasterCatalogSeeded, masterCatalogVersion } from "./master-catalog";
 import { prismaEnabled } from "./db-mode";
 import type { DbScope } from "./db-scope";
@@ -455,7 +456,7 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
       minStockQty: input.minStockQty ?? 0,
       weightPlu: input.weightPlu ?? null,
       tillCode: tillCode ?? null,
-      brand: cleanBrand(input.brand),
+      brand: cleanBrand(input.brand) || cleanBrand(knownBrand(db.masterCatalog, barcodes ?? [], input.nameRu, input.nameHy)),
       isActive: true,
       isQuickTile: input.isQuickTile ?? suggestQuickTile(barcodes ?? []),
       barcodes: barcodes ?? [],
@@ -2286,7 +2287,7 @@ function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: 
     minStockQty: Number(payload.minStockQty ?? 0),
     weightPlu: payload.weightPlu == null ? null : String(payload.weightPlu),
     tillCode: freeTillCode(db, storeId, productId, payload.tillCode),
-    brand: cleanBrand(payload.brand),
+    brand: cleanBrand(payload.brand) || cleanBrand(knownBrand([], barcodes, nameRu, nameHy)),
     isActive: true,
     isQuickTile: payload.isQuickTile === undefined ? suggestQuickTile(barcodes) : Boolean(payload.isQuickTile),
     barcodes,
