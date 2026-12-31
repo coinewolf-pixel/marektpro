@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS products (
   stock_qty REAL NOT NULL DEFAULT 0,
   min_stock_qty REAL NOT NULL DEFAULT 0, -- ниже этого остатка товар считается заканчивающимся
   weight_plu TEXT,                  -- 5-digit PLU for EAN-13 prefix 20-29 scales
+  till_code TEXT,                   -- короткий код на кассе; NULL: ещё не знаем, пусто: код не нужен
   brand TEXT NOT NULL DEFAULT '',   -- фирма или марка
   is_active INTEGER NOT NULL DEFAULT 1,
   is_quick_tile INTEGER NOT NULL DEFAULT 0, -- POS bottom quick-access tile

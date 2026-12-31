@@ -55,7 +55,6 @@ export interface MarketProBridge {
   /** Кабинет сайта в окне программы. */
   openCabinet(page?: CabinetPage): Promise<void>;
   listProducts(): Promise<ProductRecord[]>;
-  searchProducts(query: string): Promise<ProductRecord[]>;
   scanBarcode(barcode: string): Promise<ScanMatch | null>;
   /** Продажа, в которой продан этот код маркировки. */
   receiptByEmark(scanned: string): Promise<ReceiptRecord | null>;

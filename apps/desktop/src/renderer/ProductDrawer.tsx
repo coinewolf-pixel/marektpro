@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { generateInternalBarcode, parsePrice, plainBarcode, suggestQuickTile, type Locale } from "@marketpro/shared";
+import { UNITS, cleanUnit, generateInternalBarcode, needsTillCode, parsePrice, plainBarcode, suggestQuickTile, type Locale } from "@marketpro/shared";
 import { listenForScans } from "../devices/scanner";
 import type { BarcodeAnswer, MasterCatalogHit, ProductRecord } from "../shared/types";
 import { AtgField } from "./AtgField";
 import { CameraButton, CameraScan } from "./Camera";
-import { dt } from "./i18n";
+import { dt, unitLabel } from "./i18n";
 import { useDeviceAction } from "./useDeviceAction";
 
 export interface ProductForm {
@@ -17,6 +17,7 @@ export interface ProductForm {
   costPriceAmd: number | null;
   barcodes: string;
   weightPlu: string;
+  tillCode: string;
   brand: string;
   unit: string;
   dep: number;
@@ -34,6 +35,7 @@ export const EMPTY_PRODUCT: ProductForm = {
   costPriceAmd: null,
   barcodes: "",
   weightPlu: "",
+  tillCode: "",
   brand: "",
   unit: "հատ",
   dep: 1,
@@ -52,8 +54,9 @@ export function productToForm(p: ProductRecord): ProductForm {
     costPriceAmd: p.costPriceAmd,
     barcodes: p.barcodes.join(", "),
     weightPlu: p.weightPlu ?? "",
+    tillCode: p.tillCode ?? "",
     brand: p.brand ?? "",
-    unit: p.unit,
+    unit: cleanUnit(p.unit),
     dep: p.dep,
     minStockQty: p.minStockQty,
     isQuickTile: p.isQuickTile,
@@ -145,6 +148,9 @@ export function ProductDrawer({ locale, initial, canCost, note, onClose, onSaved
     if (!initial.id) void fillByBarcode(splitCodes(initial.barcodes)[0] ?? "");
   }, [initial]);
 
+  /** Без штрихкода или на вес: код на кассе товар получит сам. */
+  const codeless = needsTillCode({ unit: form.unit, barcodes: splitCodes(form.barcodes) }) && !form.weightPlu.trim();
+
   const save = () =>
     run(async () => {
       const barcodes = splitCodes(form.barcodes);
@@ -157,6 +163,8 @@ export function ProductDrawer({ locale, initial, canCost, note, onClose, onSaved
         adgCode: form.adgCode.trim(),
         sku: form.sku.trim() || barcodes[0] || form.weightPlu.trim() || nameHy,
         weightPlu: form.weightPlu.trim() || null,
+        // код кабинета ещё не пришёл, и его не трогали: стирать нечего
+        tillCode: form.id && form.tillCode === initial.tillCode ? undefined : form.tillCode.trim(),
         barcodes,
       });
       await onSaved(saved);
@@ -223,8 +231,13 @@ export function ProductDrawer({ locale, initial, canCost, note, onClose, onSaved
             {canCost && (
               <label>{dt(locale, "products.cost")}<input type="number" min={0} step="0.01" value={form.costPriceAmd ?? ""} onChange={(e) => setForm({ ...form, costPriceAmd: parsePrice(e.target.value) })} /></label>
             )}
-            <label>{dt(locale, "products.unit")}<input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} /></label>
+            <label>{dt(locale, "products.unit")}
+              <select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>
+                {[...new Set([...UNITS, form.unit])].map((unit) => <option key={unit} value={unit}>{unitLabel(locale, unit)}</option>)}
+              </select>
+            </label>
             <label title={dt(locale, "products.minStockHint")}>{dt(locale, "products.minStock")}<input type="number" min={0} step="any" value={form.minStockQty || ""} placeholder="0" onChange={(e) => setForm({ ...form, minStockQty: Math.max(0, Number(e.target.value) || 0) })} /></label>
+            <label title={dt(locale, "codes.fieldHint")}>{dt(locale, "codes.field")}<input value={form.tillCode} inputMode="numeric" maxLength={5} placeholder={codeless ? dt(locale, "codes.auto") : ""} onChange={(e) => setForm({ ...form, tillCode: e.target.value.replace(/\D/g, "") })} /></label>
             <label>{dt(locale, "products.sku")}<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} /></label>
             <label title={dt(locale, "products.pluHint")}>{dt(locale, "products.plu")}<input value={form.weightPlu} inputMode="numeric" onChange={(e) => setForm({ ...form, weightPlu: e.target.value })} /></label>
             <label className="check">

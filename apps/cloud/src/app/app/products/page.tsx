@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatAmdAmount, hasPermission, type Role } from "@marketpro/shared";
+import { formatAmdAmount, hasPermission, searchGoods, tillCodeOf, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { unitLabel } from "@/lib/units";
@@ -41,7 +41,7 @@ export default function ProductsPage() {
     void load();
   }, []);
 
-  const filtered = products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.brand ?? ""} ${p.barcodes.join(" ")}`.toLowerCase().includes(q.toLowerCase()));
+  const filtered = searchGoods(q, products);
   const rows = useMoreRows(filtered, q);
 
   const money = (n: number) => `${formatAmdAmount(n)} ${t("common.amd")}`;
@@ -91,6 +91,7 @@ export default function ProductsPage() {
                   <td data-label={t("products.name")}>
                     <b>{(locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy}</b>
                     <div className="muted small">
+                      {tillCodeOf(p) ? `${t("codes.short").replace("{code}", tillCodeOf(p)!)} · ` : ""}
                       {p.brand ? `${p.brand} · ` : ""}
                       {p.sku}
                       {p.barcodes[0] ? ` · ${p.barcodes[0]}` : ""}

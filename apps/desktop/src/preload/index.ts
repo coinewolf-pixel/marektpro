@@ -33,7 +33,6 @@ const bridge: MarketProBridge = {
   openCabinet: (page) => ipcRenderer.invoke("app:openCabinet", page),
   openCloudPage: (page, cloudUrl) => ipcRenderer.invoke("app:openCloudPage", page, cloudUrl),
   listProducts: () => ipcRenderer.invoke("products:list"),
-  searchProducts: (query) => ipcRenderer.invoke("products:search", query),
   scanBarcode: (barcode) => ipcRenderer.invoke("products:scan", barcode),
   receiptByEmark: (scanned) => ipcRenderer.invoke("receipts:byEmark", scanned),
   saveProduct: (input) => ipcRenderer.invoke("products:save", input),

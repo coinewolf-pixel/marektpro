@@ -1,5 +1,6 @@
 @import "./fonts.css";
 @import "../../../../packages/shared/theme.css";
+@import "../../../../packages/shared/codes.css";
 @import "../../../../packages/camera/src/camera.css";
 /* MarketPro POS: один вид с кабинетом и кассой в браузере (apps/cloud/src/app/globals.css). */
 :root { font-family: "MarketPro Sans", "Segoe UI", sans-serif; }
@@ -102,8 +103,8 @@ input::placeholder { color: var(--placeholder); }
 /* ---------- Касса: та же разметка и размеры, что у кассы на сайте ---------- */
 .till { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) clamp(372px, 24vw, 440px); gap: 18px; min-height: 0; padding: 20px; }
 .till-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 0; }
-.till-bar { display: flex; gap: 12px; align-items: center; }
-.search-box { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 0 6px 0 15px; border: 1px solid var(--line); border-radius: 14px; background: var(--well); color: var(--muted); }
+.till-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.search-box { flex: 1 1 300px; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 0 6px 0 15px; border: 1px solid var(--line); border-radius: 14px; background: var(--well); color: var(--muted); }
 .search-box:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
 .search-box input, .search-box input:focus { flex: 1; min-width: 0; min-height: 50px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--text); font-size: 16px; }
 .scale-btn { display: flex; align-items: center; gap: 9px; min-height: 46px; background: var(--surface); }

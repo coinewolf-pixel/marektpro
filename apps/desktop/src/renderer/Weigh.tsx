@@ -74,7 +74,6 @@ export function Weigh({ locale, product, name, note, onScale, onAdd, onScan, onC
           setText(cleanDecimal(e.target.value, DECIMALS[id]));
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") return onClose();
           if (e.key !== "Enter") return;
           e.preventDefault();
           e.stopPropagation();

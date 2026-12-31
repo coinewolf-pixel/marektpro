@@ -288,14 +288,6 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     return db.listProducts().map((p) => publicProduct(user.role, p));
   });
 
-  ipcMain.handle("products:search", async (_e, query: string) => {
-    const user = requireUser();
-    if (!hasPermission(user.role, "pos") && !hasPermission(user.role, "stock")) {
-      throw new Error("Forbidden");
-    }
-    return db.searchProducts(query).map((p) => publicProduct(user.role, p));
-  });
-
   ipcMain.handle("products:scan", async (_e, barcode: string): Promise<ScanMatch | null> => {
     const user = requirePerm("pos");
     const match = resolveScan(db, barcode);

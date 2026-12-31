@@ -11,6 +11,7 @@ import {
   cashDueForPayment,
   effectiveTenderedAmd,
   filterQuickTileProducts,
+  findTyped,
   formatAmdAmount,
   isInternalBarcode,
   isMeasured,
@@ -25,7 +26,9 @@ import {
   trimMarks,
   parseTenderInput,
   roundMoney,
+  searchGoods,
   sumMoney,
+  tillCodeOf,
   type ScanTarget,
   type StockAlert,
   tillName,
@@ -33,6 +36,7 @@ import {
 import { useLocale } from "@/components/LocaleProvider";
 import { DownloadTill } from "@/components/DownloadTill";
 import { LowStock, stockLeft } from "@/components/LowStock";
+import { CodeList } from "@/components/CodeList";
 import { SumField, Weigh } from "@/components/Weigh";
 import { unitLabel } from "@/lib/units";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
@@ -50,6 +54,7 @@ interface Product {
   unit: string;
   barcodes: string[];
   weightPlu?: string | null;
+  tillCode?: string | null;
   adgCode: string;
   dep: number;
   stockQty: number;
@@ -122,6 +127,7 @@ export default function PosPage() {
   const [marksAsked, setMarksAsked] = useState(false);
   /** Весовой товар, у которого ещё не вписан вес или сумма. */
   const [weighing, setWeighing] = useState<Product | null>(null);
+  const [codesOpen, setCodesOpen] = useState(false);
   const busy = sale?.step === "sending" || sale?.step === "printing";
 
   const till = tills?.find((row) => row.terminalId === tillId) ?? tills?.[0] ?? null;
@@ -181,7 +187,7 @@ export default function PosPage() {
   const needle = query.trim().toLowerCase();
   const quick = filterQuickTileProducts(products);
   const shown = needle
-    ? products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)).slice(0, 60)
+    ? searchGoods(needle, products).slice(0, 60)
     : quick.length > 0
       ? quick
       : products.slice(0, 60);
@@ -229,14 +235,15 @@ export default function PosPage() {
   function onScan(value = query.trim()) {
     if (!value) return;
     setLastScan("");
+    setCodesOpen(false);
     const match = matchProductByBarcode(value, products);
     const typed = value === query.trim();
-    const product =
-      match?.product ??
-      products.find((p) => p.sku.toLowerCase() === value.toLowerCase()) ??
-      (typed && shown.length === 1 ? shown[0] : undefined);
+    const found = match ? [match.product] : findTyped(plainBarcode(value), products);
+    // подошло несколько: выбирает кассир, они уже показаны под чеком
+    if (found.length > 1) return setQuery(plainBarcode(value));
+    const product = found[0];
     if (!product) {
-      if (!typed || shown.length === 0) setNotice(`${t("pos.notFound")} ${plainBarcode(value)}`);
+      setNotice(/^\d{1,5}$/.test(value) ? t("codes.missing").replace("{code}", value) : `${t("pos.notFound")} ${plainBarcode(value)}`);
       if (!typed) setQuery("");
       return;
     }
@@ -390,6 +397,7 @@ export default function PosPage() {
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keys.current = (event) => {
     if (weighing) return void (event.key === "Escape" && setWeighing(null));
+    if (codesOpen) return void (event.key === "Escape" && setCodesOpen(false));
     if (event.key === "F2") {
       event.preventDefault();
       void pay();
@@ -489,6 +497,9 @@ export default function PosPage() {
             ) : null}
             <CameraButton active={camera} onClick={() => setCamera(!camera)} />
           </label>
+          <button type="button" className="codes-btn" onClick={() => setCodesOpen(true)}>
+            <Icon name="list" /> {t("codes.title")}
+          </button>
           <div className="till-slots" role="group" aria-label={t("pos.queue")}>
             {Array.from({ length: 9 }, (_, i) => i + 1).map((n) => (
               <button
@@ -600,12 +611,13 @@ export default function PosPage() {
 
         <div className="till-goods">
           <div className="goods-head">
-            <h2>{needle ? t("common.search") : quick.length > 0 ? t("pos.quickTiles") : t("pos.allGoods")}</h2>
+            <h2>{needle ? t(shown.length > 1 ? "pos.foundMany" : "common.search") : quick.length > 0 ? t("pos.quickTiles") : t("pos.allGoods")}</h2>
             <LowStock rows={lowRows} />
           </div>
           <div className="goods-grid">
             {shown.map((product) => (
               <button key={product.id} type="button" className="good" onClick={() => choose(product)}>
+                {tillCodeOf(product) ? <i className="good-code">{tillCodeOf(product)}</i> : null}
                 <b>{name(product)}</b>
                 <span>{money(product.salePriceAmd)}</span>
                 {alerts[product.id] ? <em className={`low ${alerts[product.id]!.level}`}>{stockLeft(t, product, alerts[product.id]!)}</em> : null}
@@ -725,6 +737,18 @@ export default function PosPage() {
           {t("pos.pay")}
         </button>
       </div>
+
+      {codesOpen ? (
+        <CodeList
+          products={products}
+          onPick={(product) => {
+            setCodesOpen(false);
+            setQuery("");
+            choose(product);
+          }}
+          onClose={() => setCodesOpen(false)}
+        />
+      ) : null}
 
       {weighing ? (
         <Weigh

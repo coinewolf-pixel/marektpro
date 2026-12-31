@@ -1,0 +1,43 @@
+/* «Список кодов»: категория слева, товары с кодами справа. Касса в программе и касса на сайте. */
+.codes-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 54px; padding: 0 20px; border: 0; border-radius: 14px; background: var(--blue); color: var(--blue-ink); font-size: 16px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.codes-btn:hover:not(:disabled) { background: var(--blue-hover); }
+.codes { display: flex; flex-direction: column; gap: 16px; width: min(1120px, 100%); height: min(720px, 90dvh); padding: 20px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); overflow: hidden; }
+.codes-head { display: flex; align-items: center; gap: 12px 16px; }
+.codes-head h2 { flex: none; margin: 0; font-size: 24px; line-height: 1.2; }
+.codes-head input, .codes-head input:focus { flex: 1; min-width: 0; min-height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--well); color: var(--text); font-size: 16px; }
+.codes-head input:focus { border-color: var(--blue); }
+.codes-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200px, 270px) minmax(0, 1fr); gap: 16px; }
+.codes-groups { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+.codes-groups button { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; padding: 8px 16px; border: 0; border-radius: 12px; background: var(--surface-2); color: var(--text); font-size: 16px; font-weight: 700; line-height: 1.25; text-align: left; cursor: pointer; }
+.codes-groups button span { color: var(--muted); font-size: 14px; font-weight: 600; }
+.codes-groups button[aria-pressed="true"] { background: var(--blue); color: var(--blue-ink); }
+.codes-groups button[aria-pressed="true"] span { color: inherit; }
+.codes-goods { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 10px; align-content: start; overflow-y: auto; }
+.codes-goods button { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-height: 108px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 14px; background: var(--surface-2); color: var(--text); text-align: left; cursor: pointer; }
+@media (hover: hover) { .codes-goods button:hover { border-color: var(--blue); } }
+.codes-goods b { min-height: 28px; font-size: 28px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.codes-goods span { font-size: 16px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.codes-goods em { color: var(--amber); font-size: 14px; font-weight: 700; font-style: normal; font-variant-numeric: tabular-nums; }
+.codes-goods p, .codes-tip { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.5; }
+.codes-goods p { grid-column: 1 / -1; padding: 16px 4px; }
+.good .good-code { align-self: flex-start; font-style: normal; color: var(--muted); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 760px) {
+  .codes-btn { flex: 1 0 auto; min-height: 48px; }
+  .modal.codes-back, .modal-back.codes-back { padding: 0; align-items: end; place-items: end stretch; }
+  .codes { width: 100%; height: 94dvh; gap: 14px; padding: 16px 16px 0; border-radius: 20px 20px 0 0; }
+  .codes-head { flex-wrap: wrap; }
+  .codes-head h2 { flex: 1; font-size: 22px; }
+  .codes-head input, .codes-head input:focus { order: 1; flex: 1 0 100%; }
+  .codes-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+  .codes-groups { flex-flow: row wrap; gap: 8px; max-height: 34dvh; }
+  .codes-groups button { min-height: 44px; padding: 0 14px; font-size: 14px; white-space: nowrap; }
+  .codes-groups button span { display: none; }
+  .codes-goods { grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0 -16px; padding: 0 16px 16px; }
+  .codes-goods button { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; min-height: 60px; padding: 8px 4px; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; background: none; }
+  .codes-goods button:last-of-type { border-bottom: 1px solid var(--line-soft); }
+  .codes-goods b { flex: none; min-width: 62px; font-size: 24px; }
+  .codes-goods span { flex: 1; min-width: 0; }
+  .codes-goods em { flex: none; }
+  .codes-tip { display: none; }
+}
