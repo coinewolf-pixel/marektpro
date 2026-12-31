@@ -1,6 +1,6 @@
 import { formatAmdAmount } from "@marketpro/shared";
 import { listTariffPlans } from "./admin";
-import { termLabel } from "./billing";
+import { paidPeriod, termLabel } from "./billing";
 import { companyAddress, companyBank, companyName } from "./contacts";
 import { getStore } from "./domain";
 import { formatDate } from "./format";
@@ -64,7 +64,7 @@ export async function invoiceDoc(invoice: Invoice, locale: Locale): Promise<Invo
     payer: [[t("invoice.store"), `${store?.name ?? ""} (${store?.publicId ?? ""})`]],
     serviceTitle: t("invoice.service"),
     service: `MarketPro «${plan ? (locale === "hy" ? plan.nameHy : plan.nameRu) : invoice.planId}»`,
-    details: [termLabel(invoice.months, t), invoice.extraTills ? `${t("billing.extraTills")}: ${invoice.extraTills}` : ""].filter(Boolean).join(", "),
+    details: [termLabel(invoice.months, t), paidPeriod(invoice), invoice.extraTills ? `${t("billing.extraTills")}: ${invoice.extraTills}` : ""].filter(Boolean).join(", "),
     amountTitle: t("admin.amount"),
     toPay: t(open ? "invoice.toPay" : "hero.total"),
     total: `${formatAmdAmount(invoice.amountAmd)} ${t("common.amd")}`,

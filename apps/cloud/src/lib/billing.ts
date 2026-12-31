@@ -1,5 +1,7 @@
 import type { CloudI18nKey } from "./i18n";
+import { formatDate } from "./format";
 import { LEGAL, planSeatLimit, type PlanId } from "./legal-config";
+import { periodDays } from "./offer";
 import type { Invoice, Subscription, SubscriptionStatus } from "./types";
 
 export function addDays(iso: string, days: number): string {
@@ -51,6 +53,12 @@ export function termLabel(months: number, t: (key: CloudI18nKey) => string): str
   if (months === 1) return t("billing.term1");
   if (months === 12) return t("billing.term12");
   return `${months} ${t("billing.termN")}`;
+}
+
+/** Оплаченный срок счёта: 31.12.2026 – 30.01.2027. У открытых и старых счетов его нет. */
+export function paidPeriod(invoice: Pick<Invoice, "status" | "startsAt" | "months">): string | null {
+  if (invoice.status !== "paid" || !invoice.startsAt) return null;
+  return `${formatDate(invoice.startsAt)} – ${formatDate(addDays(invoice.startsAt, periodDays(invoice.months)))}`;
 }
 
 /** Конец оплаченного срока или пробного периода. */
