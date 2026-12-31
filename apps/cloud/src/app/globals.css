@@ -266,6 +266,13 @@ a.stat:hover { border-color: var(--blue); }
 .company-switch { max-width: min(100%, 420px); min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--text); font: inherit; font-weight: 700; text-overflow: ellipsis; }
 .company-line { display: none; }
 .company-find { width: 100%; max-width: 420px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--well); color: var(--text); font-size: 15px; }
+.acc-id { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 20px; }
+.acc-id > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.acc-id b { font-size: 30px; font-variant-numeric: tabular-nums; letter-spacing: .02em; white-space: nowrap; user-select: all; }
+.acc-id p { grid-column: 1 / -1; }
+.acc-about { margin-bottom: 14px; }
+.acc-found { display: grid; gap: 3px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; margin: 4px 0 14px; }
+.acc-found b { font-size: 18px; }
 .companies .link-btn { font-size: 15.5px; font-weight: 700; text-align: left; }
 .companies button.tag { min-height: 32px; border: 0; cursor: pointer; }
 .companies .actions { white-space: nowrap; }

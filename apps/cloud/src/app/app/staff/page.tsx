@@ -7,7 +7,8 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
 import { PasswordLink, type PasswordLinkData } from "@/components/PasswordLink";
 import { useLocale } from "@/components/LocaleProvider";
-import type { StoreAccountant } from "@/lib/accountants";
+import { readAccountantId, showAccountantId } from "@/lib/accountant-id";
+import type { FoundAccountant, StoreAccountant } from "@/lib/accountants";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 interface Staff {
@@ -33,6 +34,8 @@ const ERRORS: Record<string, CloudI18nKey> = {
   invalid_pin: "staff.invalidPin",
   terminal_required: "staff.noTill",
   forbidden: "error.forbidden",
+  accountant_id_wrong: "acc.idWrong",
+  accountant_id_unknown: "acc.idUnknown",
 };
 
 const EMPTY = { name: "", phone: "", email: "", password: "", pin: "", role: "cashier" as Role, branchId: "", terminalId: "" };
@@ -52,6 +55,8 @@ export default function StaffPage() {
   const [link, setLink] = useState<{ name: string; data: PasswordLinkData } | null>(null);
   const [notice, setNotice] = useState("");
   const [accountants, setAccountants] = useState<StoreAccountant[]>([]);
+  /** Бухгалтер, найденный по ID: владелец сначала видит, кому открывает магазин. */
+  const [found, setFound] = useState<(FoundAccountant & { id: string }) | null>(null);
 
   async function load() {
     const res = await fetch("/api/staff");
@@ -111,15 +116,38 @@ export default function StaffPage() {
     if (me?.role === "owner") void loadAccountants();
   }, [me?.role]);
 
-  async function giveAccess() {
+  async function askAccountants<T>(query: string, body?: object): Promise<T | null> {
     setBusy(true);
     setError("");
     setNotice("");
-    const res = await fetch("/api/staff/accountants", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: form.email }) }).catch(() => null);
-    const data = (await res?.json().catch(() => null)) as { mailed?: boolean; error?: string; messageHy?: string; messageRu?: string } | null;
+    const res = await fetch(`/api/staff/accountants${query}`, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined).catch(() => null);
+    const data = (await res?.json().catch(() => null)) as (T & { error?: string; messageHy?: string; messageRu?: string }) | null;
     setBusy(false);
-    if (!res?.ok) return setError((locale === "hy" ? data?.messageHy : data?.messageRu) || t(ERRORS[data?.error ?? ""] ?? (res ? "common.error" : "error.network")));
-    setNotice(t(data?.mailed ? "acc.given" : "acc.givenNoMail").replace("{email}", form.email.trim()));
+    if (res?.ok && data) return data;
+    setError((locale === "hy" ? data?.messageHy : data?.messageRu) || t(ERRORS[data?.error ?? ""] ?? (res ? "common.error" : "error.network")));
+    return null;
+  }
+
+  async function giveAccess() {
+    const who = form.email.trim();
+    if (!who.includes("@")) {
+      const id = readAccountantId(who);
+      if (!id) return setError(t("acc.idWrong"));
+      const person = await askAccountants<FoundAccountant>(`?id=${id}`);
+      if (person) setFound({ ...person, id });
+      return;
+    }
+    const given = await askAccountants<{ mailed: boolean }>("", { email: who });
+    if (given) await accessGiven(t(given.mailed ? "acc.given" : "acc.givenNoMail").replace("{email}", who));
+  }
+
+  async function giveFound() {
+    if (found && (await askAccountants("", { id: found.id }))) await accessGiven(t("acc.idGiven").replace("{name}", found.name));
+  }
+
+  async function accessGiven(text: string) {
+    setNotice(text);
+    setFound(null);
     setForm(EMPTY);
     await loadAccountants();
   }
@@ -242,7 +270,7 @@ export default function StaffPage() {
               <tr key={person.email}>
                 <td>
                   <b>{person.name || person.email}</b>
-                  <div className="muted small">{person.name ? person.email : null}</div>
+                  <div className="muted small">{[person.name ? person.email : "", person.shortId ? `ID\u00A0${showAccountantId(person.shortId)}` : ""].filter(Boolean).join(" · ")}</div>
                 </td>
                 <td data-label={t("staff.role")}>
                   <div>
@@ -272,7 +300,7 @@ export default function StaffPage() {
         <fieldset className="plain" disabled={busy}>
           <div className="role-pick" role="group" aria-label={t("staff.role")}>
             {givable.map((role) => (
-              <button key={role} type="button" className={form.role === role ? "active" : ""} aria-pressed={form.role === role} onClick={() => set({ role })}>
+              <button key={role} type="button" className={form.role === role ? "active" : ""} aria-pressed={form.role === role} onClick={() => { setFound(null); set({ role, email: "" }); }}>
                 <b>{t(ROLES[role].label)}</b>
                 <span>{t(ROLES[role].sees)}</span>
               </button>
@@ -280,11 +308,31 @@ export default function StaffPage() {
           </div>
           {form.role === "accountant" ? (
             <>
-              <p className="muted">{t("acc.shopHint")}</p>
+              <p className="muted acc-about">{t("acc.shopHint")}</p>
               <label className="field">
-                {t("auth.email")}
-                <input type="email" autoComplete="off" required {...text("email")} />
+                {t("acc.idField")}
+                <input
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  required
+                  value={form.email}
+                  onChange={(e: any) => {
+                    setFound(null);
+                    set({ email: (e.target as HTMLInputElement).value });
+                  }}
+                />
+                <span className="muted small">{t("acc.idWhere")}</span>
               </label>
+              {found ? (
+                <div className="acc-found" role="status">
+                  <span className="muted">{t(found.already ? "acc.idAlready" : "acc.idSure")}</span>
+                  <b>{found.name}</b>
+                  <span className="muted small">
+                    {found.email}, ID {showAccountantId(found.id)}
+                  </span>
+                </div>
+              ) : null}
             </>
           ) : (
           <div className="grid-2">
@@ -338,9 +386,15 @@ export default function StaffPage() {
             ) : null}
           </div>
           )}
-          <button className="btn btn-primary" type="submit" disabled={busy}>
-            {t(form.role === "accountant" ? "acc.give" : "staff.add")}
-          </button>
+          {form.role === "accountant" && found ? (
+            <button className="btn btn-primary" type="button" disabled={busy || found.already} onClick={() => void giveFound()}>
+              {t("acc.give")}
+            </button>
+          ) : (
+            <button className="btn btn-primary" type="submit" disabled={busy}>
+              {t(form.role !== "accountant" ? "staff.add" : form.email.includes("@") ? "acc.give" : "acc.idFind")}
+            </button>
+          )}
         </fieldset>
       </form>
     </div>

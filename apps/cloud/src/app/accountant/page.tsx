@@ -1,14 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { formatAmdAmount } from "@marketpro/shared";
 import { AuthCard } from "@/components/AuthCard";
 import { ConfirmButton } from "@/components/ConfirmButton";
+import { CopyButton } from "@/components/CopyButton";
 import { Icon } from "@/components/Icon";
 import { useLocale } from "@/components/LocaleProvider";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { ShellFrame } from "@/components/ShellFrame";
 import { enterCompany, loadCompanies, type CompanyList } from "@/components/companies";
+import { showAccountantId } from "@/lib/accountant-id";
 import type { CompanySummary } from "@/lib/accountants";
 import type { CloudI18nKey } from "@/lib/i18n";
 import { periodOf, type Period, type PeriodId } from "@/lib/period";
@@ -19,6 +21,8 @@ const ERRORS: Record<string, CloudI18nKey> = {
 };
 /** Итоги считаем для нескольких магазинов сразу, но не для всех: их может быть полсотни. */
 const AT_ONCE = 3;
+/** Магазин открыл доступ, пока страница на экране: он появится сам. */
+const REFRESH_MS = 15_000;
 
 export default function AccountantPage() {
   const { t } = useLocale();
@@ -35,6 +39,18 @@ export default function AccountantPage() {
   useEffect(() => {
     void load();
   }, [load]);
+  const entered = Boolean(list);
+  useEffect(() => {
+    if (!entered) return;
+    // нет связи: на экране остаётся прежний список
+    const look = () => void (document.visibilityState === "visible" && loadCompanies().then(setList, () => undefined));
+    const timer = setInterval(look, REFRESH_MS);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [entered]);
   if (list === undefined) return <main className="auth-shell"><p className={error ? "error" : "muted"}>{error || t("common.loading")}</p></main>;
   return list ? <Companies list={list} reload={load} /> : <Entry onEntered={load} />;
 }
@@ -130,6 +146,13 @@ function Companies({ list, reload }: { list: CompanyList; reload: () => Promise<
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [inside, setInside] = useState(true);
+  const [notice, setNotice] = useState("");
+  const known = useRef(new Set(companies.map((c) => c.storeId)));
+  useEffect(() => {
+    const fresh = companies.filter((c) => !known.current.has(c.storeId));
+    known.current = new Set(companies.map((c) => c.storeId));
+    if (fresh.length > 0) setNotice(t("acc.newShop").replace("{store}", fresh.map((c) => c.name).join(", ")));
+  }, [companies, t]);
   const valid = Boolean(period.from && period.to && period.from <= period.to);
   const query = `from=${period.from}&to=${period.to}`;
   const ids = companies.filter((c) => !c.suspended).map((c) => c.storeId).join(",");
@@ -197,10 +220,19 @@ function Companies({ list, reload }: { list: CompanyList; reload: () => Promise<
           </div>
         </div>
         {error ? <p className="error">{error}</p> : null}
+        {notice ? <p className="banner" role="status">{notice}</p> : null}
+        <div className="card acc-id">
+          <div>
+            <span className="muted">{t("acc.idTitle")}</span>
+            <b>{showAccountantId(accountant.shortId)}</b>
+          </div>
+          <CopyButton text={accountant.shortId} />
+          <p className="muted small">{t("acc.idHint")}</p>
+        </div>
         {companies.length === 0 ? (
           <div className="card empty">
             <h2>{t("acc.empty")}</h2>
-            <p className="muted">{t("acc.emptyHint").replace("{email}", accountant.email)}</p>
+            <p className="muted">{t("acc.emptyHint")}</p>
           </div>
         ) : (
           <>

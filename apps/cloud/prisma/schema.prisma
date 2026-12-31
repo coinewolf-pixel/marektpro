@@ -196,6 +196,8 @@ model Accountant {
   name         String
   passwordHash String
   locale       String?
+  /// Шесть цифр, которые бухгалтер даёт магазину.
+  shortId      String?  @unique
   createdAt    DateTime @default(now())
 }
 
