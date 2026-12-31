@@ -361,6 +361,11 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     return db.suggestClassifiers(String(nameHy ?? ""), String(nameRu ?? ""));
   });
 
+  ipcMain.handle("classifiers:check", async (_e, code: string, nameHy: string, nameRu: string) => {
+    requirePerm("stock");
+    return db.checkClassifier(String(code ?? ""), String(nameHy ?? ""), String(nameRu ?? ""));
+  });
+
   ipcMain.handle("catalog:search", async (_e, query: string, searchAll?: boolean) => {
     const user = requireUser();
     if (!hasPermission(user.role, "pos") && !hasPermission(user.role, "stock")) {
@@ -373,10 +378,10 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     requirePerm("stock");
     const code = plainBarcode(String(barcode ?? ""));
     const local = db.searchMasterCatalog(code, 20, true).find((hit) => hit.barcode === code);
-    if (local) return { hit: local, asked: true };
-    // незнакомый штрихкод: на сайте база на миллионы товаров, держать её на каждой кассе незачем
+    if (local?.brand) return { hit: local, asked: true };
+    // незнакомый штрихкод или товар без фирмы: на сайте база на миллионы товаров, держать её на каждой кассе незачем
     const found = await lookupBarcodeOnline(db.getSettings(), code);
-    return { hit: found ?? null, asked: found !== undefined };
+    return { hit: found ?? local ?? null, asked: found !== undefined || local !== undefined };
   });
 
   ipcMain.handle("queues:list", async () => {

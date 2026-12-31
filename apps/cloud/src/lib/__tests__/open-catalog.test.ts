@@ -12,8 +12,9 @@ import { isOfficialAtgGoodsCode } from "../classifiers";
 import { dataPath } from "../data-path";
 import { getStore, listProducts, pullCatalog, registerStore, upsertProduct } from "../domain";
 import { resetFileStoreForTestsAsync } from "../file-store";
-import { listMasterCatalog } from "../master-catalog";
-import { atgForCategory, lookupOpenCatalog, openCatalogStatus, refreshOpenCatalog } from "../open-catalog";
+import { listMasterCatalog, upsertMasterCatalogItem } from "../master-catalog";
+import { repairSharedCatalog } from "../catalog-check";
+import { atgForCategory, brandInName, lookupOpenCatalog, openCatalogStatus, refreshOpenCatalog } from "../open-catalog";
 import { mapTable, readDelimited } from "../product-import";
 import { emptyDatabase } from "../types";
 
@@ -23,6 +24,8 @@ type Row = [gtin: number, name: string, brand: string | null, category: string |
 const COGNAC = "4850001001065";
 const JUICE = "4850009740010";
 const FACTS = "4850001117575";
+const CIGARETTES = "48507936";
+const UNKNOWN = "48517867";
 const ROWS: Row[] = [
   [Number(COGNAC), "Коньяк Ararat 5 лет 700 мл", "ARARAT", "Коньяк", 1],
   [Number(JUICE), "Сок Арарат апельсин 1 л", "Арарат соки", "Сок", 1],
@@ -126,6 +129,58 @@ describe("карточка товара по штрихкоду", () => {
     expect((await listMasterCatalog()).some((item) => item.barcode === FACTS)).toBe(false);
     await save("1", "Томатный соус Ян с базиликом", FACTS);
     expect((await listMasterCatalog()).some((item) => item.barcode === FACTS)).toBe(true);
+  });
+
+  it("чужая ошибка до другого магазина не доходит: код исправляется, фирма и название дополняются", async () => {
+    install([...ROWS, [Number(CIGARETTES), "Сигареты Ararat Exclusive 115 мм", "ARARAT", "Сигареты", 4]]);
+    const { store } = await shop();
+    // так запись и лежала в общей базе: сигареты с кодом корма для скота и без фирмы
+    const wrong = { nameHy: "Ծխախոտ", nameRu: "Сигарет", unit: "հատ", atgCode: "1214" };
+    await upsertMasterCatalogItem({ ...wrong, barcode: CIGARETTES });
+    await upsertMasterCatalogItem({ ...wrong, barcode: UNKNOWN });
+    expect((await ask(CIGARETTES, store.syncToken)).body.item).toMatchObject({ atgCode: "2402", brand: "ARARAT", nameHy: "Ծխախոտ ARARAT", nameRu: "Сигареты Ararat Exclusive 115 мм", source: "shops" });
+    // открытая база этого кода не знает: код понятен из названий на двух языках, а фирму никто не выдумывает
+    expect((await ask(UNKNOWN, store.syncToken)).body.item).toMatchObject({ atgCode: "2402", brand: "", nameHy: "Ծխախոտ", nameRu: "Сигарет" });
+
+    expect(await repairSharedCatalog()).toBe(2);
+    expect(await repairSharedCatalog()).toBe(0);
+    const saved = (await listMasterCatalog()).filter((item) => item.barcode);
+    expect(saved.map(({ barcode, atgCode, brand }) => [barcode, atgCode, brand]).sort()).toEqual([[CIGARETTES, "2402", "ARARAT"], [UNKNOWN, "2402", ""]].sort());
+  });
+
+  it("второй магазин дополняет запись первого, но верное не портит", async () => {
+    install();
+    const { store } = await shop();
+    const save = (sku: string, adgCode: string, brand?: string) =>
+      upsertProduct(store.id, { sku, nameHy: "Ծխախոտ", nameRu: "Сигареты", adgCode, salePriceAmd: 700, barcodes: [UNKNOWN], ...(brand ? { brand } : {}) });
+    const shared = async () => (await listMasterCatalog()).find((item) => item.barcode === UNKNOWN);
+    await save("1", "1214");
+    expect(await shared()).toMatchObject({ atgCode: "2402", brand: "" });
+    await save("1", "2402", "Akhtamar");
+    expect(await shared()).toMatchObject({ atgCode: "2402", brand: "Akhtamar" });
+    await save("1", "1214", "Другая");
+    expect(await shared()).toMatchObject({ atgCode: "2402", brand: "Akhtamar" });
+  });
+
+  it("новый товар получает фирму по штрихкоду, даже если её не вписали", async () => {
+    install();
+    const { store } = await shop();
+    await upsertProduct(store.id, { sku: "1", nameHy: "Կոնյակ 5 տարի", nameRu: "Коньяк 5 лет", adgCode: "2208", salePriceAmd: 9000, barcodes: [COGNAC] });
+    await upsertProduct(store.id, { sku: "2", nameHy: "Կոնյակ", nameRu: "Коньяк", adgCode: "2208", salePriceAmd: 900, barcodes: ["4850001001997"] });
+    expect(Object.fromEntries((await listProducts(store.id)).map((p) => [p.sku, p.brand]))).toEqual({ 1: "ARARAT", 2: "" });
+  });
+
+  it("марку, названную в самом названии, узнаёт по таблице слов", () => {
+    install();
+    expect(brandInName("Коньяк Арарат 3 года", COGNAC)).toBe("");
+    build(path.join(dir, "words.db"), ROWS, "2026-12-02T00:00:00.000Z");
+    const words = new DatabaseSync(path.join(dir, "words.db"));
+    words.exec("CREATE TABLE brand_word (word TEXT, armenian INTEGER, brand INTEGER, PRIMARY KEY (word, armenian)) WITHOUT ROWID; INSERT INTO brand_word SELECT 'ararat', 1, id FROM brand WHERE name = 'ARARAT'");
+    words.close();
+    vi.stubEnv("OPEN_CATALOG_FILE", path.join(dir, "words.db"));
+    expect(brandInName("Коньяк Арарат 3 года", COGNAC)).toBe("ARARAT");
+    expect(brandInName("Կոնյակ Արարատ", COGNAC)).toBe("ARARAT");
+    expect(brandInName("Коньяк Арарат 3 года", "4600000000017")).toBe("");
   });
 
   it("файл Excel только со штрихкодами и ценами заполняется из базы", () => {

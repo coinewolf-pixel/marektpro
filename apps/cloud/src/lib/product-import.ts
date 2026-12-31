@@ -229,8 +229,8 @@ export function mapTable(table: Table, codes: LineCodes = {}): ParsedImport {
     const line = r + 1;
     const pick = (i: number) => (i >= 0 ? (cells[i] ?? "").trim() : "");
     const barcode = normalizeBarcode(pick(col.barcode));
-    // в файле только штрихкод: название, фирму и код берём из открытой базы
-    const open = pick(col.name) || pick(col.nameRu) || !barcode ? null : lookupOpenCatalog(barcode);
+    // чего нет в файле (названия, фирмы, кода), берём по штрихкоду из открытой базы
+    const open = barcode ? lookupOpenCatalog(barcode) : null;
     const nameHy = pick(col.name) || pick(col.nameRu) || open?.name || "";
     const nameRu = pick(col.nameRu) || nameHy;
     const given = normalizeAtg(pick(col.adg)) || open?.atgCode || "";

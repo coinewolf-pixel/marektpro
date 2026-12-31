@@ -111,8 +111,10 @@ export function ProductDrawer({ locale, initial, canCost, note, onClose, onSaved
 
   function applyHit(hit: MasterCatalogHit, automatic = false) {
     setForm((prev) => {
-      // человек уже вписал своё название: сами его не меняем
-      if (automatic && prev.nameHy.trim() && prev.nameHy !== filledName.current) return prev;
+      // человек уже вписал своё название: его не меняем, дополняем только пустое
+      if (automatic && prev.nameHy.trim() && prev.nameHy !== filledName.current) {
+        return { ...prev, nameRu: prev.nameRu.trim() ? prev.nameRu : hit.nameRu, adgCode: prev.adgCode || hit.atgCode, brand: prev.brand || hit.brand || "" };
+      }
       filledName.current = hit.nameHy;
       const barcodes = prev.barcodes || hit.barcode;
       return {
@@ -145,7 +147,20 @@ export function ProductDrawer({ locale, initial, canCost, note, onClose, onSaved
 
   // новый товар по отсканированному коду: если он есть в общем каталоге, название и ԱՏԳ подставятся сами
   useEffect(() => {
-    if (!initial.id) void fillByBarcode(splitCodes(initial.barcodes)[0] ?? "");
+    const code = splitCodes(initial.barcodes)[0] ?? "";
+    if (!initial.id) {
+      void fillByBarcode(code);
+      return;
+    }
+    // товар завели раньше, чем стала известна его фирма
+    if (initial.brand || !/^\d{8}$|^\d{12,14}$/.test(code)) return;
+    let live = true;
+    void window.marketpro.lookupBarcode(code).then(({ hit }) => {
+      if (live && hit?.brand) setForm((prev) => ({ ...prev, brand: prev.brand || hit.brand || "" }));
+    }).catch(() => undefined);
+    return () => {
+      live = false;
+    };
   }, [initial]);
 
   /** Без штрихкода или на вес: код на кассе товар получит сам. */
@@ -217,6 +232,7 @@ export function ProductDrawer({ locale, initial, canCost, note, onClose, onSaved
                     <b>{dt(locale, "products.barcodeFound")}</b>
                     <span>
                       {dt(locale, found.hit.atgCode ? "products.barcodeCheck" : "products.barcodeCheckAtg")}
+                      {found.hit.brand ? "" : ` ${dt(locale, "products.barcodeNoBrand")}`}
                       {found.hit.source === "open_food_facts" ? ` ${dt(locale, "products.sourceOff")}` : ""}
                     </span>
                   </>

@@ -156,6 +156,22 @@ export function suggestClassifiers(items: readonly ClassifierItem[], nameHy: str
   return sorted.filter((hit) => hit.score >= top * 0.45).slice(0, limit);
 }
 
+/** С такой оценкой слово из названия узнано целиком («Сигарет», «Ծխախոտ»), а не похоже на что-то. */
+const SURE = 9;
+
+/**
+ * Подходящий код, если нынешний названию противоречит («Сигареты» с кодом корма для скота).
+ * null: код подходит или по названию это не понять. Код услуги не обсуждаем: его выбирают не по товару.
+ */
+export function classifierDoubt(items: readonly ClassifierItem[], code: string, nameHy: string, nameRu = ""): ClassifierMatch | null {
+  const chapter = /^(\d{2})\d{2}$/.exec(code.trim())?.[1];
+  if (!chapter) return null;
+  const hits = suggestClassifiers(items, nameHy, nameRu, 40);
+  const best = hits[0];
+  if (!best || best.score < SURE || best.kind !== "goods") return null;
+  return hits.some((hit) => hit.code.startsWith(chapter)) ? null : best;
+}
+
 export interface ClassifierChoice {
   code: string;
   /** Что сюда относится, обычными словами. */

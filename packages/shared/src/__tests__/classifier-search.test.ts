@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { rankClassifiers, sameWord, searchWords, suggestClassifiers, type ClassifierItem } from "../classifier-search";
+import { classifierDoubt, rankClassifiers, sameWord, searchWords, suggestClassifiers, type ClassifierItem } from "../classifier-search";
 import { RETAIL_BRANDS, RETAIL_WORDS } from "../classifier-words";
 
 const file = (name: string) => JSON.parse(readFileSync(path.resolve(__dirname, "../../../../data/classifiers", name), "utf8")) as { items: Array<{ code: string; name_hy: string; name_ru?: string; kind?: string }> };
@@ -42,6 +42,36 @@ describe("ԱՏԳ code by the name of a product", () => {
     expect(sameWord("կանացի", "կանաչի")).toBe(0);
     expect(sameWord("сигареты", "сигарета")).toBeGreaterThan(0);
     expect(searchWords("Молоко «Ани» 3,2% 1 л")).toEqual(["молоко", "ани"]);
+  });
+});
+
+describe("a code that contradicts the name", () => {
+  const doubt = (code: string, hy: string, ru = "") => classifierDoubt(official, code, hy, ru)?.code ?? null;
+
+  it("notices cigarettes registered as fodder and names the right code", () => {
+    expect(doubt("1214", "Ծխախոտ", "Сигарет")).toBe("2402");
+    expect(doubt("1214", "Ծխախոտ")).toBe("2402");
+    expect(doubt("2402", "Կաթ", "Молоко 3,2%")).toBe("0401");
+  });
+
+  it("keeps silent when the code fits, the name says nothing or it is a service", () => {
+    expect(doubt("2402", "Ծխախոտ", "Сигареты Ararat")).toBeNull();
+    expect(doubt("2404", "Ծխախոտի ստիկ", "Стики")).toBeNull();
+    expect(doubt("1214", "Ապրանք 5", "Товар 5")).toBeNull();
+    expect(doubt("47.11", "Ծխախոտ", "Сигареты")).toBeNull();
+    expect(doubt("", "Ծխախոտ", "Сигареты")).toBeNull();
+  });
+
+  it("does not take cosmetics and stationery for something else", () => {
+    for (const [name, code] of [
+      ["Карандаш для глаз водостойкий", "3304"],
+      ["Тени для век 4 цвета", "3304"],
+      ["Кондиционер для белья 1 л", "3809"],
+      ["Парфюмерная вода 50 мл", "3303"],
+      ["Книга записная A6", "4820"],
+      ["Маркер текстовый жёлтый", "9608"],
+      ["Лакомство для собак с курицей", "2309"],
+    ] as const) expect(doubt(code, name, name), name).toBeNull();
   });
 });
 

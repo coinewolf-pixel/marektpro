@@ -34,6 +34,8 @@ export function AtgField({ value, nameHy, nameRu, onChange, source = "/api/class
   const [suggested, setSuggested] = useState<AtgHit[]>([]);
   const [chosen, setChosen] = useState<AtgHit | null>(null);
   const [checked, setChecked] = useState(true);
+  /** Код, который подходит названию лучше выбранного. */
+  const [better, setBetter] = useState<AtgHit | null>(null);
   const [groupId, setGroupId] = useState("");
   const seq = useRef(0);
   const title = (hit: AtgHit) => (locale === "hy" ? hit.nameHy : hit.nameRu) || hit.nameHy;
@@ -73,6 +75,22 @@ export function AtgField({ value, nameHy, nameRu, onChange, source = "/api/class
     };
   }, [code, full]);
 
+  // выбранный код противоречит названию: так сигареты получали код корма для скота
+  useEffect(() => {
+    setBetter(null);
+    if (!full || (nameHy.trim().length < 3 && nameRu.trim().length < 3)) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      void load(`name=${encodeURIComponent(nameHy)}&nameRu=${encodeURIComponent(nameRu)}&code=${encodeURIComponent(code)}`).then((items) => {
+        if (live) setBetter(items[0] ?? null);
+      });
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [code, full, nameHy, nameRu]);
+
   function type(text: string) {
     onChange(text);
     const turn = ++seq.current;
@@ -103,8 +121,16 @@ export function AtgField({ value, nameHy, nameRu, onChange, source = "/api/class
           onChange={(e: { target: HTMLInputElement }) => type(e.target.value)}
         />
       </label>
-      {chosen && hits.length === 0 ? <span className="atg-name">{title(chosen)}</span> : null}
+      {chosen && hits.length === 0 ? <span className={better ? "atg-name off" : "atg-name"}>{title(chosen)}</span> : null}
       {checked ? null : <span className="error small">{t("products.pickAdg")}</span>}
+      {better && checked && hits.length === 0 ? (
+        <div className="atg-list doubt" role="alert">
+          <b>{t("atg.doubt")}</b>
+          <button type="button" onClick={() => pick(better)}>
+            <b>{better.code}</b> {title(better)}
+          </button>
+        </div>
+      ) : null}
       {suggested.length > 0 && hits.length === 0 ? (
         <div className="atg-list">
           <span className="muted small">{t("atg.suggested")}</span>

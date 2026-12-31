@@ -8,6 +8,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { createGunzip } from "node:zlib";
+import { fillBrands } from "./brands.ts";
 import {
   calmCase,
   categoryFromName,
@@ -350,6 +351,8 @@ for (const [origin, least] of Object.entries({ serbia: 150_000, liquor: 5_000, p
   if ((taken[origin] ?? 0) < least) throw new Error(`${origin}: взято ${taken[origin] ?? 0}, должно быть не меньше ${least}`);
 }
 
+const brands = fillBrands(db);
+
 db.exec(`
   CREATE TABLE product (gtin INTEGER PRIMARY KEY, name TEXT NOT NULL, brand INTEGER, category INTEGER, source INTEGER NOT NULL);
   INSERT INTO product SELECT gtin, name, brand, category, source FROM draft ORDER BY gtin;
@@ -373,4 +376,4 @@ const meta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
 for (const [key, value] of Object.entries(summary)) meta.run(key, String(value));
 db.exec("VACUUM");
 db.close();
-console.log(JSON.stringify({ ...summary, bytes: statSync(target).size, seen, taken, seconds: Math.round((Date.now() - started) / 1000) }, null, 2));
+console.log(JSON.stringify({ ...summary, bytes: statSync(target).size, brands, seen, taken, seconds: Math.round((Date.now() - started) / 1000) }, null, 2));
