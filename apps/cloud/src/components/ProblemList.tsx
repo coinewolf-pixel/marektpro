@@ -6,6 +6,7 @@ import { formatAmdAmount, tillName } from "@marketpro/shared";
 import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { useLocale } from "@/components/LocaleProvider";
 import { formatDateTime } from "@/lib/format";
+import type { SiteError } from "@/lib/site-errors";
 import type { TillProblemRow } from "@/lib/till-problems";
 
 type Row = TillProblemRow & { place: string; phone?: string };
@@ -14,12 +15,16 @@ type Row = TillProblemRow & { place: string; phone?: string };
 export function ProblemList({ source }: { source: string }) {
   const { t, locale } = useLocale();
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [site, setSite] = useState<SiteError[]>([]);
   const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
     const res = await fetch(source).catch(() => null);
     setFailed(!res?.ok);
-    if (res?.ok) setRows(((await res.json()) as { problems: Row[] }).problems);
+    if (!res?.ok) return;
+    const data = (await res.json()) as { problems: Row[]; site?: SiteError[] };
+    setRows(data.problems);
+    setSite(data.site ?? []);
   }, [source]);
 
   useEffect(() => {
@@ -28,9 +33,27 @@ export function ProblemList({ source }: { source: string }) {
   useAutoRefresh(load);
 
   if (!rows) return <p className={failed ? "error" : "muted"}>{t(failed ? "error.network" : "common.loading")}</p>;
-  if (rows.length === 0) return <div className="card empty">{t("problems.empty")}</div>;
+  if (rows.length === 0 && site.length === 0) return <div className="card empty">{t("problems.empty")}</div>;
   return (
     <div className="problems">
+      {site.length > 0 ? (
+        <details className="card problem">
+          <summary>
+            <b>{t("problems.site")}</b> · {site.length}
+          </summary>
+          {site.map((row) => (
+            <p key={`${row.at}${row.path}`}>
+              <span className="muted">
+                {formatDateTime(row.at)} · {row.path}
+                {row.count > 1 ? ` · ×${row.count}` : ""}
+                {row.digest ? ` · № ${row.digest}` : ""}
+              </span>
+              <br />
+              {row.message}
+            </p>
+          ))}
+        </details>
+      ) : null}
       {rows.map((row) => (
         <article key={row.id} className="card problem">
           <header>

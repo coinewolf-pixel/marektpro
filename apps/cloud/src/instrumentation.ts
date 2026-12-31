@@ -1,3 +1,10 @@
+/** Страница или адрес сайта упали: причину видно в админке, «Ошибки». */
+export async function onRequestError(error: unknown, request: { path: string }) {
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  const { noteSiteError } = await import("./lib/site-errors");
+  noteSiteError(error, request.path);
+}
+
 export async function register() {
   const { assertProductionDatabase, prismaEnabled } = await import("./lib/db-mode");
   assertProductionDatabase();

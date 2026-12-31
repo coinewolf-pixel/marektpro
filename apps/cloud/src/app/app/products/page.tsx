@@ -24,10 +24,8 @@ export default function ProductsPage() {
 
   async function load() {
     const meRes = await fetch("/api/auth/me");
-    if (!meRes.ok) {
-      window.location.href = "/login";
-      return;
-    }
+    // вход проверяет общий каркас: он отличает закрытый доступ от сайта, который перезапускается
+    if (!meRes.ok) return;
     const me = (await meRes.json()) as { user?: { role: Role } };
     if (!me.user) {
       window.location.href = "/login";
