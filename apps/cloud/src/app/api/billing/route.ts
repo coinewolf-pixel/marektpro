@@ -1,4 +1,4 @@
-import { getSettingsBundle, getStore, getSubscription, listInvoices, orderInvoice, rememberLocale, unlinkTerminal } from "@/lib/domain";
+import { getSettingsBundle, getStore, getSubscription, listInvoices, orderInvoice, rememberLocale, storeTerms, unlinkTerminal } from "@/lib/domain";
 import { isLocale } from "@/lib/i18n";
 import { queueLetter } from "@/lib/letters";
 import { handleDomain, ok, readJson } from "@/lib/api";
@@ -16,6 +16,7 @@ export async function GET(request: Request) {
   const bundle = await getSettingsBundle(session.storeId);
   return ok({
     subscription: await getSubscription(session.organizationId),
+    terms: await storeTerms(session.storeId),
     invoices: await listInvoices(session.organizationId),
     plans: await listTariffPlans(true),
     offer: publicOffer(await yearOffer()),

@@ -12,8 +12,9 @@ vi.mock("../mailer", async (original) => ({
   }),
 }));
 
-const { cancelPlanRaise, listTariffPlans, upsertTariffPlan } = await import("../admin");
-const { createInvoice, markInvoicePaid, ownerNotices, registerStore } = await import("../domain");
+const { adminUpdateStore, cancelPlanRaise, listTariffPlans, upsertTariffPlan } = await import("../admin");
+const { createInvoice, getSubscription, markInvoicePaid, ownerNotices, refundYear, registerStore, storeTerms, yearInUse } = await import("../domain");
+const { readDb } = await import("../persistence");
 const { resetFileStoreForTestsAsync } = await import("../file-store");
 const { offerCopy } = await import("../legal-copy");
 const { resetPlatformSettingsForTests } = await import("../platform-settings");
@@ -73,6 +74,46 @@ describe("raising a price", () => {
     expect(await createInvoice(organizationId, "start", "bank")).toMatchObject({ amountAmd: 5900 });
   });
 
+  it("leaves a paid year alone: old shops finish it on the old terms, new shops get the new ones", async () => {
+    const pay = async (id: string, planId: string, months: 1 | 12 = 1) => {
+      const invoice = await createInvoice(id, { planId, months }, "bank");
+      await markInvoicePaid(invoice.billNo, null);
+      return invoice.amountAmd;
+    };
+    const year = await shop();
+    const month = await shop();
+    await pay(year.organizationId, "network", 12);
+    await pay(month.organizationId, "network");
+    const before = { ...(await getSubscription(year.organizationId))! };
+    const terms = await storeTerms(year.storeId);
+    expect(terms).toMatchObject({ maxBranches: 3, maxTerminals: 3 });
+
+    // тариф подорожал, стал меньше и ушёл с сайта
+    await edit("network", { priceAmd: 19900, maxBranches: 2, maxTerminals: 1, isActive: false });
+    // оплаченный месяц начинается после двух бесплатных недель
+    vi.setSystemTime(NOW + 50 * DAY);
+    expect(await getSubscription(year.organizationId)).toMatchObject({ status: "active", planId: "network", currentPeriodEnd: before.currentPeriodEnd });
+    expect(await storeTerms(year.storeId)).toEqual(terms);
+    // у кого был месяц, срок вышел: дальше как у всех
+    expect(await storeTerms(month.storeId)).toMatchObject({ maxBranches: 2, maxTerminals: 1 });
+
+    await edit("network", { isActive: true });
+    const fresh = await shop();
+    expect(await pay(fresh.organizationId, "network")).toBe(19900);
+    expect(await storeTerms(fresh.storeId)).toMatchObject({ maxBranches: 2, maxTerminals: 1 });
+
+    // продлил раньше срока: старое остаётся до конца старого срока, потом новое
+    expect(await pay(year.organizationId, "network")).toBe(19900);
+    expect(await storeTerms(year.storeId)).toEqual(terms);
+    vi.setSystemTime(Date.parse(before.currentPeriodEnd) + DAY);
+    expect((await getSubscription(year.organizationId))!.status).toBe("active");
+    expect(await storeTerms(year.storeId)).toMatchObject({ maxBranches: 2, maxTerminals: 1 });
+
+    // стало больше: лучше сразу всем
+    await edit("network", { maxTerminals: 5 });
+    expect((await storeTerms(year.storeId)).maxTerminals).toBe(5);
+  });
+
   it("lowers a price at once and keeps an announced raise when other fields are edited", async () => {
     await edit("pro", { extraTillAmd: 3900 });
     await edit("pro", { nameRu: "До трёх касс" });
@@ -110,6 +151,25 @@ describe("raising a price", () => {
     expect(mails[0]!.text).toContain("25 февраля");
     expect(mails[0]!.text).toContain("փետրվարի 25");
     expect(mails[0]!.text.replace(/\s/g, " ")).toContain("17 700 ֏ в месяц вместо 15 700 ֏");
+  });
+
+  it("stops keeping the old terms once the year is refunded, and carries them through a free extension", async () => {
+    const { organizationId, storeId } = await shop();
+    const invoice = await createInvoice(organizationId, { planId: "network", months: 12 }, "bank");
+    await markInvoicePaid(invoice.billNo, null);
+    await edit("network", { maxTerminals: 1 });
+    await adminUpdateStore(storeId, { extendDays: 30 });
+    vi.setSystemTime(NOW + 370 * DAY);
+    expect((await storeTerms(storeId)).maxTerminals).toBe(3);
+
+    const other = await shop();
+    await edit("network", { maxTerminals: 3 });
+    const paid = await createInvoice(other.organizationId, { planId: "network", months: 12 }, "bank");
+    await markInvoicePaid(paid.billNo, null);
+    await edit("network", { maxTerminals: 1 });
+    vi.setSystemTime(NOW + 400 * DAY);
+    await refundYear(other.storeId, yearInUse(await readDb({ store: other.storeId }), other.organizationId)!.refundAmd);
+    expect((await storeTerms(other.storeId)).maxTerminals).toBe(1);
   });
 
   it("promises the notice in the public offer", () => {

@@ -356,6 +356,10 @@ export interface Subscription {
   maxTerminals: number | null;
   /** Кассы, оплаченные сверх тарифа. */
   extraTills: number;
+  /** Сколько филиалов и касс было в тарифе на день оплаты; действует до `paidUntil`. */
+  paidBranches: number | null;
+  paidTerminals: number | null;
+  paidUntil: string | null;
   trialEndsAt: string;
   currentPeriodEnd: string;
   graceEndsAt: string | null;

@@ -73,15 +73,39 @@ export function tariffFor(db: DatabaseShape, planId: string): TariffPlan | undef
   return db.tariffPlans.find((plan) => plan.code === planId);
 }
 
+type Terms = { maxBranches: number; maxTerminals: number };
+
+/** Условия, за которые магазин уже заплатил и срок которых не вышел. */
+function paidTerms(sub: Subscription | undefined, now = Date.now()): Terms | null {
+  if (!sub?.paidUntil || Date.parse(sub.paidUntil) <= now) return null;
+  return { maxBranches: sub.paidBranches ?? 0, maxTerminals: sub.paidTerminals ?? 0 };
+}
+
+/**
+ * Запоминает условия тарифа при оплате. Тариф потом могут уменьшить, но оплаченный срок магазин работает по старым.
+ * Продлил раньше срока, а тариф уже меньше: до конца старого срока остаётся старое, дальше как у всех.
+ */
+export function rememberPaidTerms(sub: Subscription, plan: Terms | undefined, samePlan: boolean): void {
+  const old = samePlan ? paidTerms(sub) : null;
+  if (!plan || (old && (old.maxBranches > plan.maxBranches || old.maxTerminals > plan.maxTerminals))) return;
+  sub.paidBranches = plan.maxBranches;
+  sub.paidTerminals = plan.maxTerminals;
+  sub.paidUntil = sub.currentPeriodEnd;
+}
+
 export function limitsForStore(db: DatabaseShape, storeId: string): { maxBranches: number; maxTerminals: number; planId: string } {
   seedTariffPlans(db);
   const store = db.stores.find((s) => s.id === storeId);
   const sub = store ? db.subscriptions.find((s) => s.organizationId === store.organizationId) : undefined;
   const plan = tariffFor(db, sub?.planId ?? "start");
+  const paid = paidTerms(sub);
+  // тариф увеличили: лучше стало всем сразу
+  const branches = Math.max(plan?.maxBranches ?? planBranchLimit(sub?.planId ?? "start"), paid?.maxBranches ?? 0);
+  const terminals = Math.max(plan?.maxTerminals ?? sub?.seatLimit ?? planSeatLimit(sub?.planId ?? "start"), paid?.maxTerminals ?? 0);
   return {
     planId: sub?.planId ?? "start",
-    maxBranches: sub?.maxBranches ?? plan?.maxBranches ?? planBranchLimit(sub?.planId ?? "start"),
-    maxTerminals: (sub?.maxTerminals ?? plan?.maxTerminals ?? sub?.seatLimit ?? planSeatLimit(sub?.planId ?? "start")) + (sub?.extraTills ?? 0),
+    maxBranches: sub?.maxBranches ?? branches,
+    maxTerminals: (sub?.maxTerminals ?? terminals) + (sub?.extraTills ?? 0),
   };
 }
 
@@ -142,6 +166,9 @@ function fillSubscription(sub: Subscription, storeId: string): void {
   if (sub.maxBranches === undefined) sub.maxBranches = null;
   if (sub.maxTerminals === undefined) sub.maxTerminals = null;
   sub.extraTills ??= 0;
+  sub.paidBranches ??= null;
+  sub.paidTerminals ??= null;
+  sub.paidUntil ??= null;
 }
 
 export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
