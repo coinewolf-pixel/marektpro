@@ -1,8 +1,8 @@
 "use client";
 
 import { useAutoRefresh } from "@/components/useAutoRefresh";
-import { useEffect, useState, type FormEvent } from "react";
-import { hasPermission, type Role } from "@marketpro/shared";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
+import { hasPermission, searchGoods, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { unitLabel } from "@/lib/units";
 import { Icon } from "@/components/Icon";
@@ -13,6 +13,7 @@ import type { CodelessRow, LineCodes } from "@/lib/product-import";
 import { CountPanel } from "@/components/CountPanel";
 import { DeliveryLog } from "@/components/DeliveryLog";
 import { ReceivePanel } from "@/components/ReceivePanel";
+import { SectionList, SectionRow, useSections } from "@/components/Sections";
 import { BranchFilter, branchQuery, readStoredBranch, type BranchOption } from "@/components/BranchFilter";
 
 export default function StockPage() {
@@ -133,8 +134,9 @@ export default function StockPage() {
     await load();
   }
 
-  const shown = products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(q.trim().toLowerCase()));
-  const rows = useMoreRows(shown, q);
+  const { sections, pick, goods, choose, key } = useSections(products);
+  const shown = searchGoods(q, goods);
+  const rows = useMoreRows(shown, `${key}/${q}`);
 
   if (!loaded && !canStock) return <p className="muted">{t("common.loading")}</p>;
   if (!canStock) return <p className="error">{t("error.forbidden")}</p>;
@@ -225,6 +227,9 @@ export default function StockPage() {
               onChange={(e: { target: HTMLInputElement }) => setQ(e.target.value)}
             />
           </label>
+          <div className="with-sections">
+          <SectionList sections={sections} pick={pick} total={products.length} onPick={choose} />
+          <div>
           <div className="table-wrap">
             <table className="table">
               <thead>
@@ -234,11 +239,13 @@ export default function StockPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.visible.map((p) => (
-                  <tr key={p.id} className={p.id === productId ? "picked" : ""} onClick={() => setProductId(p.id)}>
+                {rows.visible.map((p, index) => (
+                  <Fragment key={p.id}>
+                  {q.trim() ? null : <SectionRow product={p} before={rows.visible[index - 1]} pick={pick} sections={sections} columns={2} />}
+                  <tr className={p.id === productId ? "picked" : ""} onClick={() => setProductId(p.id)}>
                     <td>
                       <b>{label(p)}</b>
-                      <div className="muted small">{p.sku}</div>
+                      <div className="muted small">{[p.brand, p.sku, p.barcodes[0]].filter(Boolean).join(" · ")}</div>
                     </td>
                     <td className="num">
                       <span className={p.stockQty <= 0 ? "tag bad" : p.stockQty <= (p.minStockQty ?? 0) ? "tag warn" : "tag"}>
@@ -246,11 +253,14 @@ export default function StockPage() {
                       </span>
                     </td>
                   </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
           </div>
           <MoreButton left={rows.left} onClick={rows.more} />
+          </div>
+          </div>
         </section>
 
         <aside className="card sticky">

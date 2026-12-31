@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { formatAmdAmount, hasPermission, searchGoods, tillCodeOf, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -9,6 +9,7 @@ import { Icon } from "@/components/Icon";
 import { ReadyGoods } from "@/components/ReadyGoods";
 import { MoreButton, useMoreRows } from "@/components/MoreRows";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type CabinetProduct as Product, type ProductForm } from "@/components/ProductDrawer";
+import { SectionList, SectionRow, useSections } from "@/components/Sections";
 import { printLabels } from "@/lib/print-labels";
 
 export default function ProductsPage() {
@@ -48,8 +49,10 @@ export default function ProductsPage() {
     void load();
   }, []);
 
-  const filtered = searchGoods(q, onlyDoubts ? products.filter((p) => doubts.has(p.id)) : products);
-  const rows = useMoreRows(filtered, q);
+  const pool = useMemo(() => (onlyDoubts ? products.filter((p) => doubts.has(p.id)) : products), [products, onlyDoubts, doubts]);
+  const { sections, pick, goods, choose, key } = useSections(pool);
+  const filtered = searchGoods(q, goods);
+  const rows = useMoreRows(filtered, `${key}/${q}`);
 
   const money = (n: number) => `${formatAmdAmount(n)} ${t("common.amd")}`;
   const stockTag = (p: Product) => (p.stockQty <= 0 ? "tag bad" : p.stockQty <= p.minStockQty ? "tag warn" : "tag");
@@ -89,6 +92,9 @@ export default function ProductsPage() {
           </button>
         </div>
       ) : null}
+      <div className="with-sections">
+      <SectionList sections={sections} pick={pick} total={pool.length} onPick={choose} />
+      <div>
       {loaded ? null : <p className="muted">{t("common.loading")}</p>}
       {loaded && filtered.length === 0 ? <div className="card empty">{q ? t("products.notFound") : t("products.empty")}</div> : null}
       {filtered.length > 0 ? (
@@ -106,8 +112,10 @@ export default function ProductsPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.visible.map((p) => (
-                <tr key={p.id}>
+              {rows.visible.map((p, index) => (
+                <Fragment key={p.id}>
+                {q.trim() ? null : <SectionRow product={p} before={rows.visible[index - 1]} pick={pick} sections={sections} columns={4 + (canCost ? 2 : 0) + (canStock ? 1 : 0)} />}
+                <tr>
                   <td data-label={t("products.name")}>
                     <b>{(locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy}</b>
                     <div className="muted small">
@@ -118,7 +126,7 @@ export default function ProductsPage() {
                       {p.isQuickTile ? ` · ★` : ""}
                     </div>
                   </td>
-                  <td data-label={t("products.adg")}>
+                  <td className="nowrap" data-label={t("products.adg")}>
                     {doubts.has(p.id) ? <span className="tag warn">{p.adgCode}</span> : p.adgCode} / {p.dep}
                   </td>
                   <td data-label={t("products.price")} className="num strong">
@@ -171,12 +179,15 @@ export default function ProductsPage() {
                     </td>
                   ) : null}
                 </tr>
+                </Fragment>
               ))}
             </tbody>
           </table>
         </div>
       ) : null}
       <MoreButton left={rows.left} onClick={rows.more} />
+      </div>
+      </div>
 
       {canStock && form ? (
         <ProductDrawer

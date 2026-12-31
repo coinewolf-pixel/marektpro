@@ -33,7 +33,8 @@ const SOURCES = {
   8: "french_medicines",
   9: "usda",
 } as const;
-export type OpenCatalogSource = (typeof SOURCES)[keyof typeof SOURCES];
+/** Два последних не лежат в файле: их сервер спрашивает по сети (barcode-online.ts). */
+export type OpenCatalogSource = (typeof SOURCES)[keyof typeof SOURCES] | "kazakhstan_catalog" | "open_barcodes";
 /** Источники без условий. У остальных своя лицензия: их названия в общую базу магазинов дословно не переписываются. */
 const FREE: readonly OpenCatalogSource[] = ["uhtt", "catalog_app", "armenia"];
 export const isFreeSource = (source: OpenCatalogSource): boolean => FREE.includes(source);

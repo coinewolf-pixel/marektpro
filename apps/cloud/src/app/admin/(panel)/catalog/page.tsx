@@ -7,6 +7,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
 import { OpenCatalogCard } from "@/components/admin/OpenCatalogCard";
 import { GoodsUpload } from "@/components/admin/GoodsUpload";
+import { MissedBarcodes } from "@/components/admin/MissedBarcodes";
 import { useAdminData } from "@/components/admin/useAdminData";
 import { useLocale } from "@/components/LocaleProvider";
 import { unitLabel } from "@/lib/units";
@@ -52,6 +53,7 @@ export default function AdminCatalogPage() {
   const [busy, setBusy] = useState(false);
   const [listError, setListError] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [stamp, setStamp] = useState(0);
   const seq = useRef(0);
 
   const load = useCallback(
@@ -88,6 +90,7 @@ export default function AdminCatalogPage() {
       const { id, ...rest } = form;
       await api("/api/admin/catalog", { ...rest, ...(id ? { id } : {}), barcode: form.barcode.trim(), category: form.categoryHy });
       setForm(null);
+      setStamp((n) => n + 1);
       await load();
     } catch (err) {
       setSaveError((err as Error).message);
@@ -141,7 +144,16 @@ export default function AdminCatalogPage() {
         stores={stores}
         api={api}
         onDone={async () => {
+          setStamp((n) => n + 1);
           await Promise.all([load(), reload()]);
+        }}
+      />
+      <MissedBarcodes
+        api={api}
+        stamp={stamp}
+        onAdd={(barcode) => {
+          setForm({ ...NEW_ITEM, barcode });
+          setSaveError("");
         }}
       />
 

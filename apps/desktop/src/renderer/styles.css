@@ -189,7 +189,42 @@ table.data tr:last-child td { border-bottom: 0; }
 table.data tbody tr:hover td { background: var(--row-hover); }
 table.data button { min-height: 36px; padding: 4px 12px; font-size: 14px; }
 table.data .actions { text-align: right; white-space: nowrap; }
-table.data .actions button + button { margin-left: 6px; }
+/* Разделы товаров и склада: колонка слева, на узком экране строка кнопок */
+.with-sections { display: grid; gap: 14px; align-items: start; scroll-margin-top: 12px; }
+.with-sections > * { min-width: 0; }
+.sections { display: grid; gap: 10px; min-width: 0; }
+.sections .groups, .sections .kinds { display: flex; gap: 8px; }
+.sections .groups { flex-wrap: wrap; max-height: 138px; overflow-y: auto; }
+.sections .kinds { flex-wrap: wrap; }
+.sections .kinds.inside { display: none; }
+.sections button { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); font-size: 14px; font-weight: 700; text-align: left; }
+.sections button span { flex: none; color: var(--muted); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sections .kinds button { min-height: 36px; padding: 4px 12px; font-weight: 600; }
+.sections button:hover { border-color: var(--blue); }
+.sections button.active { background: var(--blue); border-color: var(--blue); color: var(--blue-ink); }
+.sections button.active span { color: inherit; }
+@media (max-width: 700px) {
+  .sections .groups, .sections .kinds.below { flex-wrap: nowrap; max-height: none; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .sections button { flex: none; min-height: 44px; }
+}
+@media (min-width: 1200px) {
+  .with-sections:has(.sections) { grid-template-columns: 236px minmax(0, 1fr); gap: 16px; }
+  .sections { position: sticky; top: 0; max-height: calc(100vh - 40px); overflow-y: auto; padding: 8px; border: 1px solid var(--line-soft); border-radius: 16px; background: var(--surface); }
+  .sections .groups { display: grid; gap: 2px; max-height: none; overflow: visible; }
+  .sections .kinds.below { display: none; }
+  .sections .kinds.inside { display: grid; gap: 1px; margin: 2px 0 6px 12px; padding-left: 8px; border-left: 2px solid var(--line); }
+  .sections button { width: 100%; min-height: 38px; padding: 6px 10px; border-color: transparent; background: none; }
+  .sections .kinds button { min-height: 34px; padding: 4px 8px; font-size: 13.5px; }
+  .sections button:hover { border-color: transparent; background: var(--surface-2); }
+  .sections button.active { background: var(--blue); }
+  .with-sections table.data th, .with-sections table.data td { padding-left: 10px; padding-right: 10px; }
+  .with-sections table.data th { white-space: normal; }
+  .with-sections table.data .section-row th { padding-left: 10px; }
+}
+table.data .actions .icon-btn { width: 40px; min-height: 40px; padding: 0; border-radius: 10px; }
+table.data .actions .icon-btn:hover:not(:disabled) { background: var(--surface-3); }
+table.data .section-row th { padding: 18px 15px 8px; font-size: 16px; font-weight: 800; color: var(--text); white-space: normal; }
+table.data .actions button + button { margin-left: 2px; }
 .stat-cards { display: flex; gap: 12px; flex-wrap: wrap; }
 .stat-card { min-width: 140px; padding: 11px 17px; border: 1px solid var(--line-soft); border-radius: 14px; background: var(--surface); display: flex; flex-direction: column; gap: 3px; }
 .stat-card span { font-size: 13px; color: var(--muted); }
@@ -397,6 +432,7 @@ button.stat-card.active { outline: 2px solid var(--blue); }
   table.data tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 12px 14px; border-bottom: 1px solid var(--line-soft); }
   table.data tr:last-child { border-bottom: 0; }
   table.data tr.last { background: var(--blue-soft); }
+  table.data .section-row th { padding: 4px 0 0; border: 0; }
   table.data tr.unknown { background: var(--warn-bg); }
   table.data td, table.receive tr td { display: grid; gap: 2px; padding: 0; border: 0; background: none !important; text-align: left !important; }
   table.data td.cart-name { flex: 1 1 100%; }

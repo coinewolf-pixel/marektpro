@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { classifierMenu, tillGroupName, type Locale } from "@marketpro/shared";
+import { classifierMenu, tillGroup, tillGroupName, type Locale } from "@marketpro/shared";
 import type { ClassifierHit } from "../shared/types.js";
 import { dt } from "./i18n";
 
@@ -97,6 +97,7 @@ export function AtgField({ locale, value, nameHy, nameRu, onChange, onValid }: {
         <input value={value} autoComplete="off" placeholder={dt(locale, "atg.placeholder")} aria-invalid={wrong} onChange={(e) => type(e.target.value)} />
       </label>
       {chosen && hits.length === 0 && <span className={better ? "atg-name off" : "atg-name"}>{title(chosen)}</span>}
+      {chosen && hits.length === 0 && <span className="muted">{dt(locale, "sections.one")}: {tillGroupName(tillGroup(chosen.code), locale)}</span>}
       {wrong && <span className="error">{dt(locale, "error.invalidAtg")}</span>}
       {better && !wrong && hits.length === 0 && (
         <div className="atg-list doubt" role="alert">

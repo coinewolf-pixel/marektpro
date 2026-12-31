@@ -11,6 +11,8 @@ export default defineConfig({
     },
   },
   test: {
+    // проверки не ходят в чужие каталоги; у самого поиска по ним своя проверка с подставным ответом
+    env: { BARCODE_ONLINE: "off" },
     fileParallelism: process.env.MARKETPRO_TEST_PRISMA !== "1",
   },
 });

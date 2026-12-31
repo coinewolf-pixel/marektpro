@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { classifierDoubt, rankClassifiers, sameWord, searchWords, suggestClassifiers, type ClassifierItem } from "../classifier-search";
+import { classifierDoubt, rankClassifiers, sameWord, searchWords, suggestClassifiers, sureClassifier, type ClassifierItem } from "../classifier-search";
 import { RETAIL_BRANDS, RETAIL_WORDS } from "../classifier-words";
 
 const file = (name: string) => JSON.parse(readFileSync(path.resolve(__dirname, "../../../../data/classifiers", name), "utf8")) as { items: Array<{ code: string; name_hy: string; name_ru?: string; kind?: string }> };
@@ -30,6 +30,16 @@ describe("ԱՏԳ code by the name of a product", () => {
       "Футболка мужская": "6109", "Джинсы женские": "6204", "Носки": "6115", "Подгузники Pampers 4": "9619", "Кабель USB Type-C": "8544", "Ремонт обуви": "95.23",
     };
     for (const [name, code] of Object.entries(expected)) expect(first(name), name).toBe(code);
+  });
+
+  it("fills the code by itself only when nothing else fits", () => {
+    const sure = (name: string) => sureClassifier(official, name, name);
+    // импорт в открытых базах подписан на своём языке
+    expect(["Grapefruit juice", "Vanilla Ice Cream", "Shampooing doux", "Käse Gouda", "Сок яблочный Yan 1 л"].map(sure)).toEqual(["2009", "2105", "3305", "0406", "2009"]);
+    // марка и вкус латиницей товару не мешают
+    expect(sure("LAYS Чипсы Oven Baked Yoghurt with Herbs 110 г")).toBe("2005");
+    // назван вкус, а не товар; название ни о чём
+    expect(["Oven baked yoghurt with herbs flavour", "Новинка", ""].map(sure)).toEqual(["", "", ""]);
   });
 
   it("does not guess when the name says nothing", () => {
