@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { emarkTail, formatAmdAmount, missingMarks, needsEmark, type Locale } from "@marketpro/shared";
+import { emarkTail, formatAmdAmount, isMeasured, missingMarks, needsEmark, qtyForAmount, type Locale } from "@marketpro/shared";
 import type { CartLine } from "../shared/types";
 import { dt, unitLabel } from "./i18n";
 import { Icon } from "./Icon";
-
-export const WEIGHT_UNIT = "կգ";
+import { SumField } from "./Weigh";
 
 /** Количество можно набрать: 24 бутылки не нужно прощёлкивать плюсом. В корзину уходит, когда кассир закончил ввод. */
 function QtyField({ value, weighed, label, onCommit }: { value: number; weighed: boolean; label: string; onCommit: (qty: number) => void }) {
@@ -62,7 +61,7 @@ export function CartRow({ locale, line, low, onQty, onDiscount, onRemove, onRemo
   onRemove: () => void;
   onRemoveMark: (code: string) => void;
 }) {
-  const weighed = line.unit === WEIGHT_UNIT;
+  const weighed = isMeasured(line.unit);
   const step = weighed ? 0.1 : 1;
   return (
     <div className="cart-row">
@@ -88,7 +87,11 @@ export function CartRow({ locale, line, low, onQty, onDiscount, onRemove, onRemo
           onChange={(e) => onDiscount(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
         />
       </label>
-      <strong className="cart-sum">{formatAmdAmount(line.lineTotalAmd)} ֏</strong>
+      {weighed && line.discountPct < 100 && line.unitPriceAmd > 0 ? (
+        <SumField value={line.lineTotalAmd} label={dt(locale, "weigh.sum")} onCommit={(amount) => onQty(qtyForAmount(amount, line.unitPriceAmd, line.discountPct))} />
+      ) : (
+        <strong className="cart-sum">{formatAmdAmount(line.lineTotalAmd)} ֏</strong>
+      )}
       <button className="icon-btn" title={dt(locale, "cart.remove")} aria-label={dt(locale, "cart.remove")} onClick={onRemove}>
         <Icon name="close" size={18} />
       </button>

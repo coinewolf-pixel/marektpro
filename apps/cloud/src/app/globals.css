@@ -512,6 +512,20 @@ a.stat:hover { border-color: var(--blue); }
 .till-goods .low-card h2 { margin: 0; font-size: 20px; color: var(--text); }
 .low-card ul { margin: 0; padding: 0; list-style: none; }
 .low-card li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 11px 0; border-top: 1px solid var(--line-soft); }
+.sum-edit { display: flex; align-items: center; justify-content: flex-end; gap: 5px; font-weight: 700; }
+.sum-edit input { width: 100%; min-width: 0; max-width: 96px; min-height: 42px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--well); text-align: right; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.weigh { display: grid; gap: 14px; width: min(500px, 100%); max-height: 92dvh; margin: 0; overflow-y: auto; }
+.weigh .low-head { margin: 0; align-items: flex-start; }
+.weigh h2 { margin: 0; font-size: 22px; }
+.weigh .low-head p { margin: 4px 0 0; font-size: 16px; }
+.weigh-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.weigh-fields label { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.weigh-fields input { width: 100%; min-width: 0; min-height: 64px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--well); color: var(--text); font-size: 27px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.weigh-fields label.active { color: var(--text); }
+.weigh-fields label.active input { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+.weigh-line { margin: 0; min-height: 24px; font-size: 16px; font-variant-numeric: tabular-nums; }
+.weigh .numpad { margin: 0; }
+.weigh .btn-pay { width: 100%; }
 .goods-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 10px; }
 .good {
   display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-height: 86px; padding: 13px 14px; text-align: left;
@@ -543,7 +557,7 @@ a.stat:hover { border-color: var(--blue); }
 .numpad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-bottom: 12px; }
 .notes button, .numpad button { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-2); font-weight: 700; font-variant-numeric: tabular-nums; }
 .notes button { min-height: 40px; font-size: 14px; }
-.numpad button { min-height: 50px; font-size: 20px; }
+.numpad button { display: grid; place-items: center; min-height: 50px; font-size: 20px; }
 .notes button:hover, .numpad button:hover { background: var(--surface-3); }
 .till-go { display: flex; gap: 8px; align-items: center; position: sticky; bottom: -18px; margin: auto -18px -18px; padding: 10px 18px 18px; background: var(--surface); }
 .till-go .icon-btn { width: 56px; height: 60px; border: 1px solid var(--line); border-radius: 14px; }
