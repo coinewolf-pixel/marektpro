@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.json --noEmit && node scripts/bundle-electron.mjs && vite build",
     "dist:win": "electron-builder --win nsis --config electron-builder.yml",
     "dist:accountant": "electron-builder --win nsis --config electron-builder.accountant.yml",
+    "dist:store": "electron-builder --win appx --config electron-builder.store.cjs",
     "test": "vitest run --dir src"
   },
   "dependencies": {
