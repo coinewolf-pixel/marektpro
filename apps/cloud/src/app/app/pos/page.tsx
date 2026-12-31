@@ -7,6 +7,7 @@ import {
   attachScanner,
   applyTenderKey,
   calculateCashTender,
+  cartStockNote,
   cashDueForPayment,
   effectiveTenderedAmd,
   filterQuickTileProducts,
@@ -23,10 +24,12 @@ import {
   roundMoney,
   sumMoney,
   type ScanTarget,
+  type StockAlert,
   tillName,
 } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 import { DownloadTill } from "@/components/DownloadTill";
+import { LowStock, stockLeft } from "@/components/LowStock";
 import { unitLabel } from "@/lib/units";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon, type IconName } from "@/components/Icon";
@@ -98,6 +101,7 @@ export default function PosPage() {
   const { t, locale } = useLocale();
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
+  const [alerts, setAlerts] = useState<Record<string, StockAlert>>({});
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState("");
   const [slot, setSlot] = useState(1);
@@ -136,8 +140,9 @@ export default function PosPage() {
   const loadCatalog = useCallback(async () => {
     const res = await fetch(`/api/pos${branchQuery(branchId || readStoredBranch())}`);
     if (!res.ok) return;
-    const data = (await res.json()) as { products: Product[]; queues: Array<{ slot: number; items: Line[] }> };
+    const data = (await res.json()) as { products: Product[]; alerts: Record<string, StockAlert>; queues: Array<{ slot: number; items: Line[] }> };
     setProducts(data.products);
+    setAlerts(data.alerts);
     setQueues(Object.fromEntries(data.queues.map((q) => [q.slot, q.items])));
     setLoaded(true);
   }, [branchId]);
@@ -165,6 +170,11 @@ export default function PosPage() {
   const paid = method === "card" || (method === "mixed" ? mixedReady : tender.status !== "short");
   const name = (p: Product) => (locale === "hy" ? p.nameHy : p.nameRu) || p.nameHy;
   const money = (n: number) => `${formatAmdAmount(n)} ${t("common.amd")}`;
+
+  const lowRows = Object.entries(alerts).flatMap(([id, alert]) => {
+    const product = byId.get(id);
+    return product ? [{ id, name: name(product), note: stockLeft(t, product, alert), out: alert.level === "out" }] : [];
+  });
 
   const needle = query.trim().toLowerCase();
   const quick = filterQuickTileProducts(products);
@@ -504,78 +514,86 @@ export default function PosPage() {
               <p>{t("pos.empty")}</p>
             </div>
           ) : (
-            cart.map(({ line, product, total: sum }) => (
-              <div className="cart-row" key={product.id}>
-                <div className="cart-name">
-                  <b>{name(product)}</b>
-                  <span>
-                    {money(product.salePriceAmd)} / {unitLabel(product.unit, t)}
-                  </span>
-                  {waitsMarks(line, product.adgCode) ? (
-                    <button
-                      type="button"
-                      className={missingMarks(line) > 0 ? "marks-chip warn" : "marks-chip"}
-                      disabled={!line.marks?.length}
-                      title={t("pos.marksClear")}
-                      onClick={() => change(product.id, { marks: line.marks?.slice(0, -1) })}
-                    >
-                      {t("pos.marks")} {line.marks?.length ?? 0}/{Math.ceil(line.qty)}
-                      {line.marks?.length ? <Icon name="close" size={14} /> : null}
+            cart.map(({ line, product, total: sum }) => {
+              const low = cartStockNote({ stockQty: product.stockQty, qty: line.qty, alert: alerts[product.id] });
+              return (
+                <div className="cart-row" key={product.id}>
+                  <div className="cart-name">
+                    <b>{name(product)}</b>
+                    <span>
+                      {money(product.salePriceAmd)} / {unitLabel(product.unit, t)}
+                    </span>
+                    {low ? <em className={`low ${low.level}`}>{stockLeft(t, product, low)}</em> : null}
+                    {waitsMarks(line, product.adgCode) ? (
+                      <button
+                        type="button"
+                        className={missingMarks(line) > 0 ? "marks-chip warn" : "marks-chip"}
+                        disabled={!line.marks?.length}
+                        title={t("pos.marksClear")}
+                        onClick={() => change(product.id, { marks: line.marks?.slice(0, -1) })}
+                      >
+                        {t("pos.marks")} {line.marks?.length ?? 0}/{Math.ceil(line.qty)}
+                        {line.marks?.length ? <Icon name="close" size={14} /> : null}
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="stepper">
+                    <button type="button" aria-label="−" onClick={() => step(line, product.unit, -1)}>
+                      <Icon name="minus" size={18} />
                     </button>
-                  ) : null}
-                </div>
-                <div className="stepper">
-                  <button type="button" aria-label="−" onClick={() => step(line, product.unit, -1)}>
-                    <Icon name="minus" size={18} />
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0.001"
+                      step={isWeight(product.unit) ? "0.001" : "1"}
+                      aria-label={t("pos.qty")}
+                      value={line.qty}
+                      onChange={(e: any) => change(product.id, { qty: Math.max(0, Number((e.target as HTMLInputElement).value) || 0) })}
+                    />
+                    <button type="button" aria-label="+" onClick={() => step(line, product.unit, 1)}>
+                      <Icon name="plus" size={18} />
+                    </button>
+                  </div>
+                  <label className="cart-discount">
+                    <span>{t("pos.discount")}</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      max="99"
+                      value={line.discountPct || ""}
+                      placeholder="0"
+                      onChange={(e: any) =>
+                        change(product.id, { discountPct: Math.min(99, Math.max(0, Number((e.target as HTMLInputElement).value) || 0)) })
+                      }
+                    />
+                  </label>
+                  <strong className="cart-sum">{money(sum)}</strong>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={t("products.delete")}
+                    onClick={() => setLines((prev) => prev.filter((l) => l.productId !== product.id))}
+                  >
+                    <Icon name="close" size={18} />
                   </button>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    min="0.001"
-                    step={isWeight(product.unit) ? "0.001" : "1"}
-                    aria-label={t("pos.qty")}
-                    value={line.qty}
-                    onChange={(e: any) => change(product.id, { qty: Math.max(0, Number((e.target as HTMLInputElement).value) || 0) })}
-                  />
-                  <button type="button" aria-label="+" onClick={() => step(line, product.unit, 1)}>
-                    <Icon name="plus" size={18} />
-                  </button>
                 </div>
-                <label className="cart-discount">
-                  <span>{t("pos.discount")}</span>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
-                    max="99"
-                    value={line.discountPct || ""}
-                    placeholder="0"
-                    onChange={(e: any) =>
-                      change(product.id, { discountPct: Math.min(99, Math.max(0, Number((e.target as HTMLInputElement).value) || 0)) })
-                    }
-                  />
-                </label>
-                <strong className="cart-sum">{money(sum)}</strong>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={t("products.delete")}
-                  onClick={() => setLines((prev) => prev.filter((l) => l.productId !== product.id))}
-                >
-                  <Icon name="close" size={18} />
-                </button>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 
         <div className="till-goods">
-          <h2>{needle ? t("common.search") : quick.length > 0 ? t("pos.quickTiles") : t("pos.allGoods")}</h2>
+          <div className="goods-head">
+            <h2>{needle ? t("common.search") : quick.length > 0 ? t("pos.quickTiles") : t("pos.allGoods")}</h2>
+            <LowStock rows={lowRows} />
+          </div>
           <div className="goods-grid">
             {shown.map((product) => (
               <button key={product.id} type="button" className="good" onClick={() => add(product)}>
                 <b>{name(product)}</b>
                 <span>{money(product.salePriceAmd)}</span>
+                {alerts[product.id] ? <em className={`low ${alerts[product.id]!.level}`}>{stockLeft(t, product, alerts[product.id]!)}</em> : null}
               </button>
             ))}
           </div>

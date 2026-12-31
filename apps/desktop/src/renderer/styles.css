@@ -329,10 +329,12 @@ button.link { background: none; border-color: transparent; color: var(--muted); 
 .problem summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .problem details[open] { display: grid; gap: 10px; justify-items: start; }
 .problem .device-log { width: 100%; }
-.goods-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.goods-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
 .low-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border-color: transparent; background: var(--warn-bg); color: var(--warn-text); font-size: 14px; }
 .good em { font-style: normal; font-size: 12px; color: var(--amber); }
 .good em.out { color: var(--bad-text); }
+.cart-name em.low { display: block; margin-top: 2px; font-style: normal; font-size: 13px; font-weight: 600; color: var(--warn-text); }
+.cart-name em.low.out { color: var(--bad-text); }
 .low-list { display: grid; }
 .low-list > div { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 11px 0; border-top: 1px solid var(--line-soft); }
 button.stat-card { text-align: left; }
