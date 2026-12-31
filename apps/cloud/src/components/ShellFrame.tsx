@@ -17,12 +17,14 @@ export interface ShellLink {
 const MOBILE_TABS = 4;
 
 /** Общий каркас кабинета магазина и панели владельца платформы: меню сбоку, на телефоне снизу. */
-export function ShellFrame({ links, brand, user, back, foot, onLogout, children }: {
+export function ShellFrame({ links, brand, user, back, top, foot, onLogout, children }: {
   links: ShellLink[];
   brand: string;
   user: ReactNode;
   /** Выход к списку, из которого сюда пришли. */
   back?: { href: string; label: string };
+  /** Над разделами: выход в кассу, когда кабинет открыт из программы. */
+  top?: ReactNode;
   foot?: ReactNode;
   onLogout: () => void;
   children: ReactNode;
@@ -64,6 +66,7 @@ export function ShellFrame({ links, brand, user, back, foot, onLogout, children 
             <span>{back.label}</span>
           </Link>
         ) : null}
+        {top}
         <nav>{links.map(item)}</nav>
         {foot ? <div className="sidebar-foot">{foot}</div> : null}
       </aside>

@@ -31,6 +31,34 @@ export function UpdateBanner({ locale }: { locale: Locale }) {
   );
 }
 
+/** Версия всегда на виду, под разделами: нажали, и программа проверила обновление или поставила его. */
+export function VersionLine({ locale }: { locale: Locale }) {
+  const api = window.marketpro;
+  const [state, setState] = useState<UpdateState>({ status: "idle", version: null, percent: 0, current: "", error: null, checked: false });
+
+  useEffect(() => {
+    void api.getUpdateState().then(setState).catch(() => undefined);
+    return api.onUpdateState(setState);
+  }, [api]);
+
+  if (!state.current) return null;
+  const ready = state.status === "ready";
+  const working = state.status === "checking" || state.status === "downloading";
+  let line = dt(locale, "update.check");
+  if (state.store) line = dt(locale, "update.store");
+  else if (ready) line = `${dt(locale, "update.install")}: ${state.version}`;
+  else if (state.status === "checking") line = dt(locale, "update.checking");
+  else if (state.status === "downloading") line = `${dt(locale, "update.downloading")} ${state.version ?? ""} · ${state.percent}%`;
+  else if (state.error) line = dt(locale, "update.failed");
+  else if (state.checked) line = dt(locale, "update.upToDate");
+  return (
+    <button type="button" className={`version-line ${ready ? "ready" : ""}`} disabled={working || state.store} title={line} onClick={() => void (ready ? api.installUpdate() : api.checkUpdate().then(setState))}>
+      <b>{dt(locale, "update.version").replace("{v}", state.current)}</b>
+      <span>{line}</span>
+    </button>
+  );
+}
+
 export function UpdateSettingsCard({ locale }: { locale: Locale }) {
   const api = window.marketpro;
   const [state, setState] = useState<UpdateState>({ status: "idle", version: null, percent: 0, current: "", error: null, checked: false });

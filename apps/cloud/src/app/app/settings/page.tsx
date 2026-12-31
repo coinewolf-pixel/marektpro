@@ -239,10 +239,7 @@ export default function SettingsPage() {
 
       <div className="card">
         <h2>{t("settings.terminals")}</h2>
-        <p className="muted">{t("download.pasteHint")}</p>
-        <div>
-          <DownloadTill />
-        </div>
+        <DownloadTill hint={t("download.pasteHint")} />
         <table className="table">
           <thead>
             <tr>
