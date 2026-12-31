@@ -98,7 +98,7 @@ input::placeholder { color: var(--placeholder); }
 .page-head { display: flex; justify-content: space-between; align-items: center; gap: 14px 20px; flex-wrap: wrap; }
 .searchrow { display: flex; gap: 10px; }
 .searchrow input { flex: 1; min-width: 0; min-height: 54px; padding: 0 18px; border-radius: 14px; font-size: 17px; }
-.searchrow button { min-height: 54px; border-radius: 14px; padding: 0 20px; }
+.searchrow button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 54px; border-radius: 14px; padding: 0 20px; }
 
 /* ---------- Касса: та же разметка и размеры, что у кассы на сайте ---------- */
 .till { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) clamp(372px, 24vw, 440px); gap: 18px; min-height: 0; padding: 20px; }
