@@ -1,8 +1,10 @@
 /** Страница или адрес сайта упали: причину видно в админке, «Ошибки». */
 export async function onRequestError(error: unknown, request: { path: string }) {
-  if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const { noteSiteError } = await import("./lib/site-errors");
-  noteSiteError(error, request.path);
+  // условие вокруг импорта, а не выход до него: иначе сборщик тянет node:fs и в ту часть сайта, где его нет
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { noteSiteError } = await import("./lib/site-errors");
+    noteSiteError(error, request.path);
+  }
 }
 
 export async function register() {
