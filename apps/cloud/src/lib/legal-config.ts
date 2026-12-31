@@ -9,18 +9,19 @@ export const LEGAL = {
   companyNameHy: "«Գոլդ Քարս» ՍՊԸ",
   companyNameRu: "ООО «Голд Карс»",
   tin: "01068488",
-  addressHy: "ՀՀ, ք. Երևան, Աբովյան փող. 1",
-  addressRu: "РА, г. Ереван, ул. Абовяна 1",
+  addressHy: "ՀՀ, 0044, ք. Երևան, Ավան, Դուրյան թաղամաս, շենք 35, բն. 6",
+  addressRu: "РА, 0044, г. Ереван, Аван, квартал Дурян, дом 35, кв. 6",
   email: "legal@marketpro.am",
   supportEmail: "support@marketpro.am",
   telegram: "@marketpro_am",
+  phone: "+374 98 172210",
   /** Почтовый сервер, на котором открыт ящик поддержки. */
   mailHost: "server5.hayhost.am",
   bankNameHy: "«Ամերիաբանկ» ՓԲԸ",
   bankNameRu: "ЗАО «Америабанк»",
   bankAccount: "1570096460664600",
   /** Дата последней правки текста документов. */
-  textUpdated: "2026-12-29",
+  textUpdated: "2026-12-31",
   trialDays: 14,
   graceDays: 3,
   plans: {
