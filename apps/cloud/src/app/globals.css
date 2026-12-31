@@ -146,7 +146,7 @@ fieldset.field { border: 1px solid var(--line); border-radius: var(--radius-s); 
   width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; font-size: 13px; color: var(--blue-ink);
   background: var(--blue);
 }
-.app-shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+.app-shell { display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh; }
 .sidebar {
   position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 22px; padding: 20px 14px;
   background: var(--well); border-right: 1px solid var(--line-soft); overflow-y: auto;
@@ -156,6 +156,7 @@ fieldset.field { border: 1px solid var(--line); border-radius: var(--radius-s); 
 .sidebar a, .sheet-menu a {
   display: flex; align-items: center; gap: 13px; min-height: 46px; padding: 0 13px; border-radius: 12px; color: var(--muted); font-weight: 600;
 }
+.sidebar a span { min-width: 0; overflow-wrap: anywhere; font-size: 15px; line-height: 1.25; }
 .sidebar a:hover { background: var(--surface-2); color: var(--text); }
 .sidebar a.active { background: var(--blue); color: var(--blue-ink); box-shadow: var(--glow); }
 .sidebar-foot { margin-top: auto; }
@@ -268,6 +269,8 @@ a.stat:hover { border-color: var(--blue); }
 .companies .link-btn { font-size: 15.5px; font-weight: 700; text-align: left; }
 .companies button.tag { min-height: 32px; border: 0; cursor: pointer; }
 .companies .actions { white-space: nowrap; }
+.companies td .small { max-width: 200px; margin-left: auto; white-space: normal; text-wrap: balance; }
+.companies td:first-child .small { margin-left: 0; }
 .tax-acts { flex-wrap: wrap; align-items: center; gap: 10px; }
 .card .tax-acts { margin-top: 14px; }
 .tax-safe { margin: 14px 0 0; }

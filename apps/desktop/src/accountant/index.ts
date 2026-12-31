@@ -7,6 +7,7 @@ import { autoUpdater } from "electron-updater";
 import { cabinetSession, guardCabinet } from "../main/cabinet.js";
 import { dt } from "../renderer/i18n.js";
 import { cloudOrigin } from "../shared/cloud-url.js";
+import { dataFolder, storeBuild } from "../shared/store-build.js";
 import { updateFeedUrl } from "../shared/update-feed.js";
 import { AccountantTunnel } from "./tunnel.js";
 
@@ -57,7 +58,7 @@ function openWindow(): BrowserWindow {
 
 /** Новая версия качается в фоне и ставится, когда программу закрыли. */
 function keepUpdated(): void {
-  if (!app.isPackaged) return;
+  if (!app.isPackaged || storeBuild()) return;
   autoUpdater.setFeedURL({ provider: "generic", url: updateFeedUrl(origin), channel: "accountant" });
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on("error", () => undefined);
@@ -66,10 +67,12 @@ function keepUpdated(): void {
   setInterval(check, UPDATE_EVERY_MS);
 }
 
+app.setPath("userData", dataFolder(app.getPath("userData")));
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   let window: BrowserWindow | null = null;
-  app.setAppUserModelId("am.marketpro.accountant");
+  // в Store значок на панели задач задаёт сам пакет
+  if (!storeBuild()) app.setAppUserModelId("am.marketpro.accountant");
   app.on("second-instance", () => {
     if (window?.isMinimized()) window.restore();
     window?.focus();

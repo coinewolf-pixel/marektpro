@@ -41,7 +41,8 @@ export function UpdateSettingsCard({ locale }: { locale: Locale }) {
   }, [api]);
 
   let line = dt(locale, "update.idle");
-  if (state.status === "checking") line = dt(locale, "update.checking");
+  if (state.store) line = dt(locale, "update.store");
+  else if (state.status === "checking") line = dt(locale, "update.checking");
   else if (state.status === "downloading") line = `${dt(locale, "update.downloading")} ${state.version ?? ""} · ${state.percent}%`;
   else if (state.status === "ready") line = `${dt(locale, "update.ready")} ${state.version}`;
   else if (state.error) line = `${dt(locale, "update.failed")}: ${state.error}`;
@@ -56,7 +57,7 @@ export function UpdateSettingsCard({ locale }: { locale: Locale }) {
           <div className={state.error ? "error" : "muted"}>{line}</div>
           {state.status === "ready" && <div className="hint">{dt(locale, "update.safe")}</div>}
         </div>
-        {state.status === "ready" ? (
+        {state.store ? null : state.status === "ready" ? (
           <button type="button" className="accent" onClick={() => void api.installUpdate()}>{dt(locale, "update.install")}</button>
         ) : (
           <button type="button" disabled={state.status === "checking" || state.status === "downloading"} onClick={() => void api.checkUpdate().then(setState)}>

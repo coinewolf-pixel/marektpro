@@ -1,6 +1,7 @@
 /* Цвета MarketPro: одна палитра для сайта и для программы на кассе. Тему задаёт data-theme на <html>. */
 :root {
   color-scheme: dark;
+  scrollbar-color: var(--surface-3) transparent;
   --bg: #081122;
   --well: #0a1530;
   --surface: #0e1b36;

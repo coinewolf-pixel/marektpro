@@ -1,0 +1,67 @@
+name: Store package
+
+# Пакеты для Microsoft Store. Каждый раз ставятся на настоящий Windows и запускаются, иначе файл не отдаём.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/desktop/electron-builder*"
+      - "apps/desktop/store/**"
+      - "apps/desktop/src/main/index.ts"
+      - "apps/desktop/src/accountant/**"
+      - "apps/desktop/src/shared/store-build.ts"
+      - ".github/workflows/store-package.yml"
+      - ".github/scripts/try-store-package.ps1"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      # выдаёт Partner Center, не секрет; пока их нет, собирается пробный пакет
+      STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+      STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
+      STORE_IDENTITY_POS: ${{ vars.STORE_IDENTITY_POS }}
+      STORE_IDENTITY_ACCOUNTANT: ${{ vars.STORE_IDENTITY_ACCOUNTANT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - name: Stamp version
+        shell: bash
+        run: node -e "const fs=require('fs');const p='apps/desktop/package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version='0.2.'+process.env.RUN_NUMBER;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')"
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+      - run: npm run build --workspace=@marketpro/desktop
+      - name: Package till
+        run: npm run dist:store --workspace=@marketpro/desktop
+        env:
+          STORE_APP: pos
+      - name: Package accountant
+        run: npm run dist:store --workspace=@marketpro/desktop
+        env:
+          STORE_APP: accountant
+      - name: Install and start both on Windows
+        shell: powershell
+        run: .github/scripts/try-store-package.ps1
+      - name: Keep packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: MarketPro-Store
+          path: apps/desktop/release-store/*/*.appx
+          if-no-files-found: error
+          retention-days: 14
+      - name: Keep what Windows showed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-check
+          path: store-check/
+          retention-days: 7

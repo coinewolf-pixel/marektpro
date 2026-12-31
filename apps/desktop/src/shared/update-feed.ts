@@ -22,4 +22,6 @@ export interface UpdateState {
   error: string | null;
   /** true после завершённой проверки без ошибок. */
   checked: boolean;
+  /** Программу поставил и обновляет Microsoft Store. */
+  store?: boolean;
 }
