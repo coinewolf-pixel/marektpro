@@ -17,7 +17,8 @@ export function updateUpstreamUrl(file: string, env: Record<string, string | und
 
 export async function handleUpdateFeed(request: Request, file: string): Promise<Response> {
   const upstreamUrl = updateUpstreamUrl(file);
-  const cache = file.startsWith("latest") || file.endsWith(".yml") ? "no-store" : "public, max-age=300";
+  // private: иначе Cloudflare держит установщик у себя и отдаёт его целиком, а не только изменившиеся части
+  const cache = file.startsWith("latest") || file.endsWith(".yml") ? "no-store" : "private, no-cache";
   // версию положила на сервер сама сборка; GitHub остаётся запасным, пока репозиторий открыт
   const here = upstreamUrl ? sendRelease(request, file, { "cache-control": cache }) : null;
   if (here) return here;
