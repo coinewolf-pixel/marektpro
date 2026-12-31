@@ -16,6 +16,8 @@ import {
   formatAmdAmount,
   cartStockNote,
   hasPermission,
+  isInternalBarcode,
+  isMeasured,
   isMixedSplit,
   emarkTail,
   missingMarks,
@@ -56,7 +58,7 @@ import type {
 import { ActivateScreen, PinScreen } from "./AuthScreens";
 import { LanguageToggle } from "./LanguageToggle";
 import { dt, unitLabel, type DesktopI18nKey } from "./i18n";
-import { CartRow, WEIGHT_UNIT } from "./CartRow";
+import { CartRow } from "./CartRow";
 import { Icon, type IconName } from "./Icon";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type ProductForm } from "./ProductDrawer";
 import { CameraButton, CameraScan, onPhone } from "./Camera";
@@ -65,6 +67,7 @@ import { LowStock, stockLeft, type StockAlerts } from "./LowStock";
 import { ReceiveView } from "./ReceiveView";
 import { TaxCard } from "./TaxCard";
 import { ThemeToggle } from "./ThemeToggle";
+import { Weigh } from "./Weigh";
 import { DeviceSalesCard } from "./DeviceSalesCard";
 import { DevicesCard } from "./DevicesCard";
 import { printSlip, printTags } from "./slips";
@@ -183,7 +186,9 @@ export function App() {
     payment === "mixed" ? (mixedReady ? "ok" : "neutral") : tender.status === "short" ? "short" : tender.status === "change" || tender.status === "exact" ? "ok" : "neutral";
 
   const unmarked = cart.filter((line) => needsEmark(line) && missingMarks(line) > 0);
-  const busyScreen = showPinSwitch || asking || newGoods !== null;
+  /** Весовой товар, у которого ещё не вписан вес или сумма. */
+  const [weighing, setWeighing] = useState<{ product: ProductRecord; note?: string } | null>(null);
+  const busyScreen = showPinSwitch || asking || newGoods !== null || weighing !== null;
 
   const canSell = user ? hasPermission(user.role, "pos") : false;
   const cabinetAction = useDeviceAction(locale);
@@ -339,6 +344,8 @@ export function App() {
     [cart, persistCart]
   );
 
+  /** Выбор товара пальцем, по названию или коду: объявлен ниже, вместе с весами. */
+  const pickRef = useRef<(product: ProductRecord) => void>(() => undefined);
   const handleScan = useCallback(
     async (barcode: string) => {
       // пока печатается чек, корзина закрыта: после печати она очистится вместе с новым товаром
@@ -358,7 +365,9 @@ export function App() {
           setError(refused);
           return;
         }
-        await addProduct(match.product, match.qty, match.mark);
+        // свой штрихкод магазина на весовом товаре веса не содержит
+        if (!match.isWeight && !match.mark && isMeasured(match.product.unit) && isInternalBarcode(plainBarcode(barcode))) pickRef.current(match.product);
+        else await addProduct(match.product, match.qty, match.mark);
         setLastScan(`${productName(locale, match.product)} · ${formatAmdAmount(match.product.salePriceAmd)} ֏`);
         return;
       }
@@ -369,7 +378,8 @@ export function App() {
       const again = oddCode.current === code;
       oddCode.current = "";
       const found = isCode ? products.filter((p) => p.sku === code) : await api.searchProducts(code);
-      if (found[0]) await addProduct(found[0], 1, mark);
+      if (found[0] && !mark) pickRef.current(found[0]);
+      else if (found[0]) await addProduct(found[0], 1, mark);
       else if (isCode && !again && !verifyGtin(code)) {
         // контрольная цифра не сошлась: беспроводной сканер после сна теряет начало кода. Тот же код второй раз значит, что он такой и есть
         oddCode.current = code;
@@ -574,22 +584,29 @@ export function App() {
   const heldSlots = new Set(queues.filter((q) => q.items.length > 0).map((q) => q.slot));
   const freeSlot = QUEUE_SLOTS.find((n) => n !== slot && !heldSlots.has(n));
 
-  /** Весовой товар берёт вес с весов. Если они молчат, продажа не встаёт: кассир вводит вес сам. */
+  /** Весовой товар берёт вес с весов. Если они молчат, продажа не встаёт: кассир вписывает вес или сумму. */
   const weigh = async (product: ProductRecord | undefined) => {
     setError(null);
     if (!product) return setError(dt(locale, "scales.choose"));
+    const byHand = (note: string) => setWeighing({ product, note });
     try {
       const { weightKg, stable } = await api.readScaleWeight();
-      if (!stable) return setError(dt(locale, "scales.wait"));
-      if (!(weightKg > 0)) return setError(dt(locale, "scales.empty"));
+      if (!stable) return byHand(dt(locale, "scales.wait"));
+      if (!(weightKg > 0)) return byHand(dt(locale, "scales.empty"));
+      setWeighing(null);
       await addProduct(product, weightKg);
     } catch (err) {
-      setError(deviceErrorText(locale, err instanceof Error ? err.message : String(err)));
+      byHand(deviceErrorText(locale, err instanceof Error ? err.message : String(err)));
     }
   };
   const hasScales = Boolean(settings?.scalesComPort);
-  const byWeight = (product: ProductRecord) => product.unit === WEIGHT_UNIT;
-  const pickGood = (product: ProductRecord) => void (hasScales && byWeight(product) ? weigh(product) : addProduct(product, 1));
+  const byWeight = (product: ProductRecord) => product.unit === "կգ";
+  const pickGood = (product: ProductRecord) => {
+    if (hasScales && byWeight(product)) return void weigh(product);
+    if (isMeasured(product.unit)) return setWeighing({ product });
+    void addProduct(product, 1);
+  };
+  pickRef.current = pickGood;
 
   const setQty = (idx: number, value: number) => {
     const qty = Math.max(0.001, Number(value.toFixed(3)));
@@ -960,6 +977,25 @@ export function App() {
             {printing !== "cash" && <p className="hint">{dt(locale, "pay.cancelOnDevice")}</p>}
           </div>
         </div>
+      )}
+
+      {weighing && !printing && newGoods === null && (
+        <Weigh
+          key={weighing.product.id}
+          locale={locale}
+          product={weighing.product}
+          name={productName(locale, weighing.product)}
+          note={weighing.note}
+          onScale={hasScales && byWeight(weighing.product) ? () => void weigh(weighing.product) : undefined}
+          onAdd={(qty) => {
+            const { product } = weighing;
+            setWeighing(null);
+            setQuery("");
+            void addProduct(product, qty);
+          }}
+          onScan={(code) => void handleScan(code)}
+          onClose={() => setWeighing(null)}
+        />
       )}
 
       {asking && unsure[0] && !printing && (

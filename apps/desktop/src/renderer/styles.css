@@ -339,6 +339,19 @@ button.link { background: none; border-color: transparent; color: var(--muted); 
 .low-list > div { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 11px 0; border-top: 1px solid var(--line-soft); }
 button.stat-card { text-align: left; }
 button.stat-card.active { outline: 2px solid var(--blue); }
+.sum-edit { display: flex; align-items: center; justify-content: flex-end; gap: 5px; font-weight: 700; }
+.sum-edit input, .sum-edit input:focus { width: 100%; min-width: 0; max-width: 104px; min-height: 42px; padding: 0 8px; text-align: right; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.modal .card.weigh { width: min(520px, 100%); }
+.weigh .page-head p { margin: 4px 0 0; font-size: 16px; }
+.weigh-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.weigh-fields label { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.weigh-fields input, .weigh-fields input:focus { width: 100%; min-height: 66px; padding: 0 14px; font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.weigh-fields label.active { color: var(--text); }
+.weigh-fields label.active input { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+.weigh-line { margin: 0; min-height: 24px; font-size: 16px; font-variant-numeric: tabular-nums; }
+.weigh .numpad { margin: 0; }
+.weigh .numpad button { min-height: 58px; }
+.weigh .row.end .primary { flex: 1; min-height: 58px; }
 .low-note { padding: 12px 16px; border-radius: 12px; background: var(--warn-bg); color: var(--warn-text); }
 .invoice-head { display: flex; flex-wrap: wrap; gap: 14px; }
 .invoice-head label { display: grid; gap: 6px; min-width: 170px; font-size: 13px; color: var(--muted); }

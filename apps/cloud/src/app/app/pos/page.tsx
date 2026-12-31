@@ -12,6 +12,8 @@ import {
   effectiveTenderedAmd,
   filterQuickTileProducts,
   formatAmdAmount,
+  isInternalBarcode,
+  isMeasured,
   isMixedSplit,
   lineMoney,
   matchProductByBarcode,
@@ -19,6 +21,7 @@ import {
   needsEmark,
   placeMark,
   plainBarcode,
+  qtyForAmount,
   trimMarks,
   parseTenderInput,
   roundMoney,
@@ -30,6 +33,7 @@ import {
 import { useLocale } from "@/components/LocaleProvider";
 import { DownloadTill } from "@/components/DownloadTill";
 import { LowStock, stockLeft } from "@/components/LowStock";
+import { SumField, Weigh } from "@/components/Weigh";
 import { unitLabel } from "@/lib/units";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon, type IconName } from "@/components/Icon";
@@ -85,10 +89,6 @@ const METHODS: Array<{ id: Method; key: CloudI18nKey; icon: IconName }> = [
 const KNOWN_ERRORS = ["till_offline", "SHIFT_CLOSED", "HDM_NOT_CONFIGURED", "PRODUCT_NOT_SYNCED", "MISSING_ATG", "MIXED_SPLIT", "EMARK_SOLD", "EMARK_REJECTED"] as const;
 const TILL_KEY = "mp_pos_till";
 
-function isWeight(unit: string): boolean {
-  return unit === "կգ" || unit === "լ" || unit === "մ";
-}
-
 function stored(key: string): string {
   try {
     return window.localStorage.getItem(key) ?? "";
@@ -120,6 +120,8 @@ export default function PosPage() {
   const [opening, setOpening] = useState(false);
   /** Нажали «Оплатить», а коды маркировки считаны не у всех упаковок. */
   const [marksAsked, setMarksAsked] = useState(false);
+  /** Весовой товар, у которого ещё не вписан вес или сумма. */
+  const [weighing, setWeighing] = useState<Product | null>(null);
   const busy = sale?.step === "sending" || sale?.step === "printing";
 
   const till = tills?.find((row) => row.terminalId === tillId) ?? tills?.[0] ?? null;
@@ -201,6 +203,12 @@ export default function PosPage() {
     );
   }
 
+  /** Товар выбрали пальцем, по названию или по коду: весовому сначала нужен вес или сумма. */
+  function choose(product: Product) {
+    if (isMeasured(product.unit)) setWeighing(product);
+    else add(product);
+  }
+
   function change(productId: string, patch: Partial<Line>) {
     setLines((prev) =>
       prev.map((l) => {
@@ -213,7 +221,7 @@ export default function PosPage() {
   }
 
   function step(line: Line, unit: string, sign: 1 | -1) {
-    const next = Number((line.qty + sign * (isWeight(unit) ? 0.1 : 1)).toFixed(3));
+    const next = Number((line.qty + sign * (isMeasured(unit) ? 0.1 : 1)).toFixed(3));
     if (next <= 0) setLines((prev) => prev.filter((l) => l.productId !== line.productId));
     else change(line.productId, { qty: next });
   }
@@ -236,9 +244,11 @@ export default function PosPage() {
       setQuery("");
       return setNotice(`${t("pos.markInCart")} ${name(product)}`);
     }
-    add(product, match?.qty ?? 1, match?.mark);
-    setLastScan(`${name(product)} · ${money(product.salePriceAmd)}`);
     setQuery("");
+    setLastScan(`${name(product)} · ${money(product.salePriceAmd)}`);
+    // свой штрихкод магазина на весовом товаре веса не содержит
+    if (!match || (isInternalBarcode(plainBarcode(value)) && !match.isWeight)) return choose(product);
+    add(product, match.qty, match.mark);
   }
 
   async function saveQueue(target: number, items: Line[]) {
@@ -379,6 +389,7 @@ export default function PosPage() {
 
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keys.current = (event) => {
+    if (weighing) return void (event.key === "Escape" && setWeighing(null));
     if (event.key === "F2") {
       event.preventDefault();
       void pay();
@@ -545,7 +556,7 @@ export default function PosPage() {
                       type="number"
                       inputMode="decimal"
                       min="0.001"
-                      step={isWeight(product.unit) ? "0.001" : "1"}
+                      step={isMeasured(product.unit) ? "0.001" : "1"}
                       aria-label={t("pos.qty")}
                       value={line.qty}
                       onChange={(e: any) => change(product.id, { qty: Math.max(0, Number((e.target as HTMLInputElement).value) || 0) })}
@@ -568,7 +579,11 @@ export default function PosPage() {
                       }
                     />
                   </label>
-                  <strong className="cart-sum">{money(sum)}</strong>
+                  {isMeasured(product.unit) && product.salePriceAmd > 0 ? (
+                    <SumField value={sum} onCommit={(amount) => change(product.id, { qty: qtyForAmount(amount, product.salePriceAmd, line.discountPct) })} />
+                  ) : (
+                    <strong className="cart-sum">{money(sum)}</strong>
+                  )}
                   <button
                     type="button"
                     className="icon-btn"
@@ -590,7 +605,7 @@ export default function PosPage() {
           </div>
           <div className="goods-grid">
             {shown.map((product) => (
-              <button key={product.id} type="button" className="good" onClick={() => add(product)}>
+              <button key={product.id} type="button" className="good" onClick={() => choose(product)}>
                 <b>{name(product)}</b>
                 <span>{money(product.salePriceAmd)}</span>
                 {alerts[product.id] ? <em className={`low ${alerts[product.id]!.level}`}>{stockLeft(t, product, alerts[product.id]!)}</em> : null}
@@ -710,6 +725,20 @@ export default function PosPage() {
           {t("pos.pay")}
         </button>
       </div>
+
+      {weighing ? (
+        <Weigh
+          key={weighing.id}
+          product={weighing}
+          name={name(weighing)}
+          onAdd={(qty) => {
+            add(weighing, qty);
+            setWeighing(null);
+            if (!isTouch()) searchRef.current?.focus();
+          }}
+          onClose={() => setWeighing(null)}
+        />
+      ) : null}
 
       {sale ? (
         <div className="modal-back" role="dialog" aria-modal="true" aria-live="assertive">
