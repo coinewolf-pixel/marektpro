@@ -5,7 +5,7 @@ import {
   calculateRefundSplit,
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
-import { CLOUD_FEATURE_STOCK, assignTillCodes, cleanDelivery, cleanTillCode, defaultStoreIndustries, deliveryTotal, fiscalDiscount, lineMoney, plainBarcode, matchProductByBarcode, needsTillCode, normalizeIndustries, roundMoney, roundQty, sumMoney, isRole, suggestQuickTile, tillCodeOf, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, assignTillCodes, cleanDelivery, cleanTillCode, findReady, readyPicks, defaultStoreIndustries, deliveryTotal, fiscalDiscount, lineMoney, plainBarcode, matchProductByBarcode, needsTillCode, normalizeIndustries, roundMoney, roundQty, sumMoney, isRole, suggestQuickTile, tillCodeOf, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
 import { addDays, evaluateSubscription, shownInvoice } from "./billing";
 import { DomainError } from "./domain-error";
 import { assertStoreActive } from "./store-status";
@@ -478,6 +478,15 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
     category: input.category,
   });
   return product;
+}
+
+/** Товары из готового списка: магазин вписал цены, остальное известно. Те, что уже есть, остаются как были. */
+export async function addReadyGoods(storeId: string, raw: unknown, branchId?: string | null): Promise<Product[]> {
+  const known = await listProducts(storeId, branchId);
+  const rows = readyPicks(raw)
+    .filter((good) => !findReady(good, known))
+    .map(({ salePriceAmd, ...good }) => ({ ...good, sku: good.nameHy, price: salePriceAmd }));
+  return rows.length > 0 ? (await importProducts(storeId, rows, branchId)).products : [];
 }
 
 export async function deleteProduct(storeId: string, id: string) {

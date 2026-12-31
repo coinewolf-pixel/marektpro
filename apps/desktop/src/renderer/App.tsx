@@ -71,6 +71,7 @@ import { ReceiveView } from "./ReceiveView";
 import { TaxCard } from "./TaxCard";
 import { ThemeToggle } from "./ThemeToggle";
 import { CodeList } from "./CodeList";
+import { ReadyGoods } from "./ReadyGoods";
 import { Weigh } from "./Weigh";
 import { DeviceSalesCard } from "./DeviceSalesCard";
 import { DevicesCard } from "./DevicesCard";
@@ -415,6 +416,12 @@ export function App() {
     },
     [addProduct, api, cart, locale, payFailed, products, user]
   );
+
+  // добавленный товар всегда на виду, даже когда чек длиннее экрана
+  const cartRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (cartRef.current) cartRef.current.scrollTop = cartRef.current.scrollHeight;
+  }, [cart.length]);
 
   const latestScan = useRef(handleScan);
   latestScan.current = handleScan;
@@ -832,7 +839,7 @@ export function App() {
               </div>
             </div>
 
-            <div className="till-cart">
+            <div className="till-cart" ref={cartRef}>
               {cart.length === 0 ? (
                 <div className="till-empty"><Icon name="pos" size={34} /><p>{dt(locale, "cart.empty")}</p></div>
               ) : (
@@ -1244,6 +1251,7 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
 function ProductsView({ locale, products, alerts, canStock, canCost, onReload }: { locale: Locale; products: ProductRecord[]; alerts: StockAlerts; canStock: boolean; canCost: boolean; onReload: () => Promise<void> }) {
   const [form, setForm] = useState<ProductForm | null>(null);
   const [receiving, setReceiving] = useState<{ startWith: string | null } | null>(null);
+  const [ready, setReady] = useState(false);
   const [armed, setArmed] = useState("");
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(ROWS_FIRST);
@@ -1288,6 +1296,7 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
         <input autoFocus={!onPhone()} value={search} placeholder={dt(locale, "products.search")} aria-label={dt(locale, "products.search")} onChange={(e) => setSearch(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.select(); }} />
         {canStock && <button className="accent" onClick={() => setReceiving({ startWith: null })}>{dt(locale, "receive.open")}</button>}
         {canStock && <button onClick={() => setForm(EMPTY_PRODUCT)}>+ {dt(locale, "products.add")}</button>}
+        {canStock && <button onClick={() => setReady(true)}><Icon name="list" size={18} /> {dt(locale, "ready.title")}</button>}
       </div>
       {error && <div className="error">{error}</div>}
       {shown.length === 0 && <div className="empty">{dt(locale, "products.notFound")}</div>}
@@ -1347,6 +1356,7 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
           }}
         />
       )}
+      {canStock && ready && <ReadyGoods locale={locale} products={products} onAdded={onReload} onClose={() => setReady(false)} />}
     </div>
   );
 }

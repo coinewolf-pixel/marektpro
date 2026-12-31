@@ -1,4 +1,5 @@
 import { RETAIL_BRANDS, RETAIL_WORDS } from "./classifier-words.js";
+import { TILL_GROUPS, tillGroup, type TillGroup } from "./till-codes.js";
 
 export interface ClassifierItem {
   code: string;
@@ -153,4 +154,39 @@ export function suggestClassifiers(items: readonly ClassifierItem[], nameHy: str
   const sorted = [...merged.values()].sort((a, b) => b.score - a.score || a.code.localeCompare(b.code));
   const top = sorted[0]?.score ?? 0;
   return sorted.filter((hit) => hit.score >= top * 0.45).slice(0, limit);
+}
+
+export interface ClassifierChoice {
+  code: string;
+  /** Что сюда относится, обычными словами. */
+  words: string;
+}
+
+const WORDS_SHOWN = 6;
+
+/** Коды ԱՏԳ по категориям кассы, названные обычными словами: выбирают глазами, когда название ничего не подсказало. */
+export function classifierMenu(locale: "hy" | "ru"): ClassifierMenu {
+  menus[locale] ??= buildMenu(locale);
+  return menus[locale];
+}
+
+type ClassifierMenu = ReadonlyArray<{ group: TillGroup; items: readonly ClassifierChoice[] }>;
+const menus: Partial<Record<"hy" | "ru", ClassifierMenu>> = {};
+
+function buildMenu(locale: "hy" | "ru"): ClassifierMenu {
+  const words = new Map<string, string[]>();
+  for (const line of RETAIL_WORDS.trim().split("\n")) {
+    const [head = "", ru = "", hy = ""] = line.split("|");
+    // строка с несколькими кодами названа по самому частому, остальные есть в своих строках
+    const code = head.replace("~", "").split(",")[0]!;
+    words.set(code, [...(words.get(code) ?? []), ...(locale === "hy" ? hy : ru).split(",").filter(Boolean)]);
+  }
+  const items = [...words].sort(([a], [b]) => a.localeCompare(b)).map(([code, list]) => {
+    const text = [...new Set(list)].slice(0, WORDS_SHOWN).join(", ");
+    return { code, words: text.charAt(0).toUpperCase() + text.slice(1) };
+  });
+  return TILL_GROUPS.flatMap((group) => {
+    const own = items.filter(({ code, words: text }) => text && tillGroup(code).id === group.id);
+    return own.length > 0 ? [{ group, items: own }] : [];
+  });
 }

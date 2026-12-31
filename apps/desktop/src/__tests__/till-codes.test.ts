@@ -78,3 +78,15 @@ it("a till that was installed earlier gets the new column and asks the cabinet f
   expect(updated.listProducts().map((p) => [p.sku, p.tillCode])).toEqual([["tomato", null]]);
   expect(updated.getMeta("catalogCursor") ?? "").toBe("");
 });
+
+it("adds the ready list without internet, in the tax department of the shop", () => {
+  const db = open();
+  db.upsertProduct(good("Огурцы", "0707", { nameHy: "Վարունգ", dep: 2 }));
+  const added = db.addReadyGoods([{ name: "Помидоры", priceAmd: 250, unit: "կգ" }, { name: "Огурцы", priceAmd: 1, unit: "կգ" }, { name: "Хлеб", priceAmd: 200, unit: "հատ" }]);
+  expect(added.map((p) => [p.nameRu, p.nameHy, p.adgCode, p.dep, p.unit, p.salePriceAmd, p.tillCode])).toEqual([
+    ["Помидоры", "Լոլիկ", "0702", 2, "կգ", 250, "102"],
+    ["Хлеб", "Հաց", "1905", 2, "հատ", 200, "301"],
+  ]);
+  expect(sent(db)).toEqual(["101", "102", "301"]);
+  expect(db.addReadyGoods([{ name: "Хлеб", priceAmd: 300, unit: "հատ" }])).toEqual([]);
+});

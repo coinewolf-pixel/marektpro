@@ -125,7 +125,7 @@ input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .stepper button { width: 44px; min-height: 42px; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--step); }
 .stepper button:hover:not(:disabled) { color: var(--text); }
 .stepper input, .stepper input:focus { width: 62px; min-height: 42px; padding: 0; border: 0; background: none; text-align: center; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.till-goods { flex: 0 1 auto; max-height: 54%; min-height: 0; overflow-y: auto; }
+.till-goods { flex: 0 1 auto; max-height: 44%; min-height: 0; overflow-y: auto; }
 .till-goods h2 { margin-bottom: 10px; font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
 .goods-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 10px; }
 .good { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-height: 88px; padding: 13px 14px; border-color: var(--line-soft); border-radius: 14px; text-align: left; }

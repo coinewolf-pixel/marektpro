@@ -1,6 +1,6 @@
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { deleteProduct, importProducts, ingestSyncEvents, listProducts, pullCatalog, registerStore, upsertProduct } from "../domain";
+import { addReadyGoods, deleteProduct, importProducts, ingestSyncEvents, listProducts, pullCatalog, registerStore, upsertProduct } from "../domain";
 import { mutateDb, resetFileStoreForTestsAsync } from "../file-store";
 import { emptyDatabase } from "../types";
 
@@ -84,5 +84,27 @@ describe("till codes on the server", () => {
   it("two people saving at once never get the same code", async () => {
     await Promise.all(["a", "b", "c", "d", "e"].map((sku) => save(sku, "0702")));
     expect(Object.values(await codes()).sort()).toEqual(["101", "102", "103", "104", "105"]);
+  });
+
+  it("adds goods from the ready list with the right code, and never touches what is already there", async () => {
+    const own = await save("Огурцы", "0707", { nameHy: "Վարունգ", salePriceAmd: 480 });
+    const added = await addReadyGoods(storeId, [
+      { name: "Помидоры", priceAmd: 250, unit: "կգ" },
+      { name: "Базилик, пучок", priceAmd: 150, unit: "հատ", adgCode: "2402" },
+      { name: "Огурцы", priceAmd: 999, unit: "կգ" },
+      { name: "Выдуманный", priceAmd: 10, unit: "կգ" },
+      { name: "Рис", priceAmd: 0, unit: "կգ" },
+    ]);
+    expect(added.map((p) => [p.nameHy, p.nameRu, p.adgCode, p.unit, p.salePriceAmd, p.tillCode, p.barcodes])).toEqual([
+      ["Լոլիկ", "Помидоры", "0702", "կգ", 250, "102", []],
+      ["Ռեհան, կապ", "Базилик, пучок", "1211", "հատ", 150, "103", []],
+    ]);
+    expect((await listProducts(storeId)).find((p) => p.id === own.id)!.salePriceAmd).toBe(480);
+    // второй раз тот же список ничего не меняет, а на кассу товары уходят при сверке
+    expect(await addReadyGoods(storeId, [{ name: "Помидоры", priceAmd: 300, unit: "կգ" }])).toEqual([]);
+    expect((await pullCatalog(storeId)).products.map((p) => p.nameRu).sort()).toEqual(["Базилик, пучок", "Огурцы", "Помидоры"]);
+    // тот же товар, добавленный на кассе без связи, второй карточкой не становится
+    await fromTill("ready", { id: "till-tomato", sku: "Լոլիկ", nameHy: "Լոլիկ", nameRu: "Помидоры", adgCode: "0702", tillCode: "101", salePriceAmd: 260 });
+    expect((await listProducts(storeId)).filter((p) => p.nameRu === "Помидоры").map((p) => p.salePriceAmd)).toEqual([260]);
   });
 });

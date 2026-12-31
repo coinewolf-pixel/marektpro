@@ -57,7 +57,7 @@ export function CodeList({ locale, products, onPick, onScan, onClose }: {
           <button data-back className="icon-btn" aria-label={dt(locale, "pay.close")} onClick={onClose}><Icon name="close" /></button>
         </div>
         <div className="codes-body">
-          <div className="codes-groups">
+          <div className={groups.length > 6 ? "codes-groups many" : "codes-groups"}>
             {groups.map(({ group, goods: own }) => (
               <button
                 key={group.id}

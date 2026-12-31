@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { classifierMenu, tillGroupName } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
 
 export interface AtgHit {
@@ -33,6 +34,7 @@ export function AtgField({ value, nameHy, nameRu, onChange, source = "/api/class
   const [suggested, setSuggested] = useState<AtgHit[]>([]);
   const [chosen, setChosen] = useState<AtgHit | null>(null);
   const [checked, setChecked] = useState(true);
+  const [groupId, setGroupId] = useState("");
   const seq = useRef(0);
   const title = (hit: AtgHit) => (locale === "hy" ? hit.nameHy : hit.nameRu) || hit.nameHy;
   const code = value.trim();
@@ -122,6 +124,29 @@ export function AtgField({ value, nameHy, nameRu, onChange, source = "/api/class
           ))}
         </div>
       ) : null}
+      {code ? null : (
+        <>
+          <select value={groupId} aria-label={t("atg.byGroup")} onChange={(e: { target: HTMLSelectElement }) => setGroupId(e.target.value)}>
+            <option value="">{t("atg.byGroup")}</option>
+            {classifierMenu(locale).map(({ group }) => (
+              <option key={group.id} value={group.id}>
+                {tillGroupName(group, locale)}
+              </option>
+            ))}
+          </select>
+          {groupId ? (
+            <div className="atg-list scroll">
+              {classifierMenu(locale)
+                .find(({ group }) => group.id === groupId)
+                ?.items.map((item) => (
+                  <button key={item.code} type="button" onClick={() => onChange(item.code)}>
+                    <b>{item.code}</b> {item.words}
+                  </button>
+                ))}
+            </div>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

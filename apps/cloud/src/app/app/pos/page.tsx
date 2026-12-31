@@ -415,6 +415,12 @@ export default function PosPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // добавленный товар всегда на виду, даже когда чек длиннее экрана
+  const cartRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (cartRef.current) cartRef.current.scrollTop = cartRef.current.scrollHeight;
+  }, [lines.length]);
+
   const scanner = useRef({ onScan, busy });
   scanner.current = { onScan, busy };
   useEffect(
@@ -529,7 +535,7 @@ export default function PosPage() {
           </div>
         ) : null}
 
-        <div className="till-cart">
+        <div className="till-cart" ref={cartRef}>
           {cart.length === 0 ? (
             <div className="empty">
               <Icon name="pos" size={34} />

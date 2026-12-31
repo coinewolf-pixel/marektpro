@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Locale } from "@marketpro/shared";
+import { classifierMenu, tillGroupName, type Locale } from "@marketpro/shared";
 import type { ClassifierHit } from "../shared/types.js";
 import { dt } from "./i18n";
 
@@ -20,6 +20,7 @@ export function AtgField({ locale, value, nameHy, nameRu, onChange, onValid }: {
   const [suggested, setSuggested] = useState<ClassifierHit[]>([]);
   const [chosen, setChosen] = useState<ClassifierHit | null>(null);
   const [wrong, setWrong] = useState(false);
+  const [groupId, setGroupId] = useState("");
   const seq = useRef(0);
   const title = (hit: ClassifierHit) => (locale === "hy" ? hit.nameHy : hit.nameRu) || hit.nameHy;
   const code = value.trim();
@@ -85,6 +86,21 @@ export function AtgField({ locale, value, nameHy, nameRu, onChange, onValid }: {
       {wrong && <span className="error">{dt(locale, "error.invalidAtg")}</span>}
       {suggested.length > 0 && hits.length === 0 && list(suggested, "atg-list")}
       {hits.length > 0 && list(hits, "atg-list scroll")}
+      {!code && (
+        <>
+          <select value={groupId} aria-label={dt(locale, "atg.byGroup")} onChange={(e) => setGroupId(e.target.value)}>
+            <option value="">{dt(locale, "atg.byGroup")}</option>
+            {classifierMenu(locale).map(({ group }) => <option key={group.id} value={group.id}>{tillGroupName(group, locale)}</option>)}
+          </select>
+          {groupId && (
+            <div className="atg-list scroll">
+              {classifierMenu(locale).find(({ group }) => group.id === groupId)?.items.map((item) => (
+                <button key={item.code} type="button" onClick={() => onChange(item.code)}><b>{item.code}</b> {item.words}</button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

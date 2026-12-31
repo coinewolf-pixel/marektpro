@@ -481,6 +481,7 @@ a.stat:hover { border-color: var(--blue); }
 /* ---------- Касса в браузере ---------- */
 .till { display: grid; grid-template-columns: minmax(0, 1fr) 392px; gap: 18px; height: calc(100vh - 62px - 52px); min-height: 560px; }
 .till-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 0; }
+.page-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .till-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .till-bar .search-box { flex: 1 1 300px; min-width: 0; }
 .till-slots { display: flex; gap: 4px; }
@@ -501,7 +502,7 @@ a.stat:hover { border-color: var(--blue); }
 .cart-discount { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
 .cart-discount span { white-space: nowrap; }
 .cart-discount input { min-height: 36px; padding: 4px 6px; text-align: center; font-size: 15px; }
-.till-goods { flex: 1 1 54%; min-height: 0; overflow-y: auto; }
+.till-goods { flex: 1 1 44%; min-height: 0; overflow-y: auto; }
 .goods-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 10px; }
 .till-goods h2 { font-size: 14px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
 .low-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--warn-bg); color: var(--warn-text); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }

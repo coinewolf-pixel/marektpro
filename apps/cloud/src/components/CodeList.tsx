@@ -54,7 +54,7 @@ export function CodeList<T extends CodedProduct & { sku: string; nameRu: string;
           <button type="button" className="icon-btn" aria-label={t("common.close")} onClick={onClose}><Icon name="close" /></button>
         </div>
         <div className="codes-body">
-          <div className="codes-groups">
+          <div className={groups.length > 6 ? "codes-groups many" : "codes-groups"}>
             {groups.map(({ group, goods: own }) => (
               <button
                 key={group.id}
