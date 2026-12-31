@@ -31,6 +31,7 @@
   .codes-head input, .codes-head input:focus { order: 1; flex: 1 0 100%; }
   .codes-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
   .codes-groups { flex-flow: row wrap; gap: 8px; max-height: 34dvh; }
+  .codes-groups.many { flex-wrap: nowrap; margin: 0 -16px; padding: 0 16px 2px; overflow: auto hidden; }
   .codes-groups button { min-height: 44px; padding: 0 14px; font-size: 14px; white-space: nowrap; }
   .codes-groups button span { display: none; }
   .codes-goods { grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0 -16px; padding: 0 16px 16px; }
@@ -40,4 +41,31 @@
   .codes-goods span { flex: 1; min-width: 0; }
   .codes-goods em { flex: none; }
   .codes-tip { display: none; }
+}
+
+/* Готовый список товаров без штрихкода: строка на товар, вписывают только цену. */
+.codes-tip.show { display: block; margin-top: -8px; }
+.ready-rows { overflow-y: auto; }
+.ready-rows > p { margin: 0; padding: 16px 4px; color: var(--muted); }
+.ready-row { display: grid; grid-template-columns: minmax(0, 1fr) 52px 250px; align-items: center; gap: 12px; min-height: 58px; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); }
+.ready-row.on { background: var(--blue-soft); }
+.ready-row b { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.ready-row .muted { font-size: 14px; font-variant-numeric: tabular-nums; }
+.ready-row.has b { color: var(--muted); }
+.ready-has { color: var(--ok-text); font-size: 14px; text-align: right; font-variant-numeric: tabular-nums; }
+.ready-edit { display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); white-space: nowrap; }
+.ready-edit input { width: 116px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--well); color: var(--text); font-size: 17px; font-weight: 700; text-align: right; }
+.ready-edit input::placeholder { font-weight: 400; }
+.ready-edit select { width: 78px; min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 11px; background: var(--well); color: var(--text); font-size: 15px; }
+.ready-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ready-foot button { min-height: 52px; padding: 0 26px; font-size: 16px; }
+@media (max-width: 760px) {
+  .ready-rows { margin: 0 -16px; }
+  .ready-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 6px 16px; }
+  .ready-row > .muted { display: none; }
+  .ready-edit input { width: 88px; }
+  .ready-edit select { width: 70px; padding-inline: 8px; }
+  .ready-foot { flex-wrap: wrap; padding: 0 0 16px; }
+  .ready-foot span:empty { display: none; }
+  .ready-foot button { flex: 1 0 100%; }
 }

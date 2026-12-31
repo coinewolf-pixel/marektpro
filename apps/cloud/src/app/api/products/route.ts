@@ -1,5 +1,5 @@
 import { hasPermission } from "@marketpro/shared";
-import { deleteProduct, listProducts, listStoreBranches, setBranchPrice, upsertProduct } from "@/lib/domain";
+import { addReadyGoods, deleteProduct, listProducts, listStoreBranches, setBranchPrice, upsertProduct } from "@/lib/domain";
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
 import { requirePermission, requireSession, stripCost } from "@/lib/rbac-http";
 import { withProductsStamp } from "@/lib/products-stamp";
@@ -32,11 +32,16 @@ export async function POST(request: Request) {
         branchPriceAmd?: number | null;
         action?: string;
         productId?: string;
+        goods?: unknown;
       }
     >(request);
     if (body.action === "branchPrice" && body.productId && body.branchId) {
       const product = await setBranchPrice(session.storeId, body.branchId, body.productId, body.branchPriceAmd ?? null);
       return ok({ product: stripCost(session.role, product) });
+    }
+    if (body.action === "ready") {
+      const products = await addReadyGoods(session.storeId, body.goods, body.branchId);
+      return ok({ products: products.map((p) => stripCost(session.role, p)) });
     }
     if (!hasPermission(session.role, "cost_view")) delete body.costPriceAmd;
     const product = await upsertProduct(session.storeId, body, body.branchId);

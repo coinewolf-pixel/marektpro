@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HDM_OP } from "@marketpro/hdm-protocol";
-import { isMixedSplit, roundMoney } from "@marketpro/shared";
+import { findByTillCode, isMixedSplit, measure, roundMoney } from "@marketpro/shared";
 import { TcpHdmClient, type SaleFormat } from "../devices/hdm-client";
 import { executeFiscalReturn, executeFiscalSale, hdmConfigFromSettings, printTestReceipt, returnTestReceipt } from "../main/checkout";
 import { openDatabase, type MarketProDb } from "../main/db";
@@ -64,6 +64,16 @@ function sell(items: CartLine[], paymentMethod: CheckoutInput["paymentMethod"] =
 }
 
 describe("касса и ՀԴՄ считают одинаково", () => {
+  it("помидоры из готового списка на 812 драмов: в чеке их код ԱՏԳ, вес до грамма и та же сумма", async () => {
+    const [tomato] = db.addReadyGoods([{ name: "Помидоры", priceAmd: 250, unit: "կգ" }]);
+    const picked = findByTillCode(tomato!.tillCode!, db.listProducts());
+    expect(picked.map((p) => p.id)).toEqual([tomato!.id]);
+    const { qty, amountAmd } = measure({ amount: "812" }, tomato!.salePriceAmd)!;
+    const { receipt } = await sell([line(tomato!.id, qty)], "cash", amountAmd);
+    expect(receipt.totalAmd).toBe(812);
+    expect(hdm.requests.filter((r) => r.op === HDM_OP.SALE_RECEIPT).at(-1)!.body).toMatchObject({ mode: 2, items: [{ adgCode: "0702", productName: "Լոլիկ", unit: "կգ", qty: 3.248, price: 250, dep: tomato!.dep }] });
+  });
+
   it("печатает весовой товар и скидку с точностью до сотых", async () => {
     // раньше 0.335 × 3990 = 1336.65 округлялось до 1337: картой ՀԴՄ отказывал кодом 167
     const card = await sell([line("cheese", 0.335)], "card");

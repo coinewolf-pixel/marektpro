@@ -36,6 +36,7 @@ const bridge: MarketProBridge = {
   scanBarcode: (barcode) => ipcRenderer.invoke("products:scan", barcode),
   receiptByEmark: (scanned) => ipcRenderer.invoke("receipts:byEmark", scanned),
   saveProduct: (input) => ipcRenderer.invoke("products:save", input),
+  addReadyGoods: (goods) => ipcRenderer.invoke("products:addReady", goods),
   deleteProduct: (id) => ipcRenderer.invoke("products:delete", id),
   stockAlerts: () => ipcRenderer.invoke("stock:alerts"),
   listDeliveries: () => ipcRenderer.invoke("stock:deliveries"),

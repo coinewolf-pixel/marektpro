@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit, isValidClassifierCode, type ProblemArea } from "@marketpro/hdm-protocol";
-import { MAX_RECEIVE_QTY, cleanDelivery, cleanTillCode, deliveryTotal, generateIdempotencyKey, isRole, needsTillCode, nextTillCode, rankClassifiers, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess } from "@marketpro/shared";
+import { MAX_RECEIVE_QTY, cleanDelivery, cleanTillCode, deliveryTotal, findReady, generateIdempotencyKey, isRole, needsTillCode, nextTillCode, rankClassifiers, readyPicks, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundMoney } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
@@ -362,6 +362,23 @@ export class MarketProDb {
     const rows = this.sqlite.prepare("SELECT * FROM products WHERE is_active = 1 AND weight_plu IS NOT NULL").all() as ProductRow[];
     const match = rows.find((r) => (r.weight_plu ?? "").replace(/^0+/, "") === normalized);
     return match ? this.hydrateProduct(match) : null;
+  }
+
+  /** Отдел ՀԴՄ у большинства товаров магазина: у нового товара он такой же. */
+  usualDep(): number {
+    const row = this.sqlite.prepare("SELECT dep FROM products WHERE is_active = 1 GROUP BY dep ORDER BY COUNT(*) DESC, dep LIMIT 1").get() as { dep: number } | undefined;
+    return row?.dep ?? 1;
+  }
+
+  /** Товары из готового списка: магазин вписал цены, остальное известно. Те, что уже есть, остаются как были. */
+  addReadyGoods(raw: unknown): ProductRecord[] {
+    const known = this.listProducts();
+    const dep = this.usualDep();
+    return this.sqlite.transaction(() =>
+      readyPicks(raw)
+        .filter((good) => !findReady(good, known))
+        .map((good) => this.upsertProduct({ ...good, sku: good.nameHy, dep, barcodes: [] }))
+    )();
   }
 
   /** Код товара, который сохраняют на этой кассе: вписанный, прежний или следующий свободный. */

@@ -6,6 +6,7 @@ import { useLocale } from "@/components/LocaleProvider";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { unitLabel } from "@/lib/units";
 import { Icon } from "@/components/Icon";
+import { ReadyGoods } from "@/components/ReadyGoods";
 import { MoreButton, useMoreRows } from "@/components/MoreRows";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type CabinetProduct as Product, type ProductForm } from "@/components/ProductDrawer";
 import { printLabels } from "@/lib/print-labels";
@@ -16,6 +17,7 @@ export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [form, setForm] = useState<ProductForm | null>(null);
+  const [ready, setReady] = useState(false);
   const [q, setQ] = useState("");
   const canStock = hasPermission(role, "stock");
   const canCost = hasPermission(role, "cost_view");
@@ -54,9 +56,14 @@ export default function ProductsPage() {
           {t("app.products")} {loaded ? <span className="count">{products.length}</span> : null}
         </h1>
         {canStock ? (
-          <button className="btn btn-primary" type="button" onClick={() => setForm(EMPTY_PRODUCT)}>
-            <Icon name="plus" size={18} /> {t("products.add")}
-          </button>
+          <div className="page-actions">
+            <button className="btn btn-ghost" type="button" onClick={() => setReady(true)}>
+              <Icon name="list" size={18} /> {t("ready.title")}
+            </button>
+            <button className="btn btn-primary" type="button" onClick={() => setForm(EMPTY_PRODUCT)}>
+              <Icon name="plus" size={18} /> {t("products.add")}
+            </button>
+          </div>
         ) : null}
       </div>
       <label className="search-box">
@@ -169,6 +176,7 @@ export default function ProductsPage() {
           }}
         />
       ) : null}
+      {canStock && ready ? <ReadyGoods products={products} onAdded={load} onClose={() => setReady(false)} /> : null}
     </div>
   );
 }

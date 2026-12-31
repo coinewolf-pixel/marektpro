@@ -322,7 +322,16 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     if (!db.isValidClassifier(input.adgCode)) {
       throw new Error("Invalid ԱՏԳ ԱԱ");
     }
+    // отдел в карточке не показан: у нового товара он такой же, как у остальных
+    if (!input.id) input.dep = db.usualDep();
     return publicProduct(user.role, db.upsertProduct(input));
+  });
+
+  ipcMain.handle("products:addReady", async (_e, goods: unknown) => {
+    const user = requirePerm("stock");
+    const added = db.addReadyGoods(goods);
+    void runtime.sync.syncNow();
+    return added.map((p) => publicProduct(user.role, p));
   });
 
   ipcMain.handle("products:delete", async (_e, id: string) => {

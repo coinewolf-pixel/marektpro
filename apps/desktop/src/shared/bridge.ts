@@ -59,6 +59,7 @@ export interface MarketProBridge {
   /** Продажа, в которой продан этот код маркировки. */
   receiptByEmark(scanned: string): Promise<ReceiptRecord | null>;
   saveProduct(input: unknown): Promise<ProductRecord>;
+  addReadyGoods(goods: import("@marketpro/shared").ReadyPick[]): Promise<ProductRecord[]>;
   deleteProduct(id: string): Promise<void>;
   /** Товары, которые заканчиваются, самые срочные сверху. */
   stockAlerts(): Promise<Array<import("@marketpro/shared").StockAlert & { productId: string }>>;
