@@ -297,12 +297,22 @@ export async function tillsForDevice(storeId: string, deviceId: string | undefin
 
 async function pickProducts(storeId: string, branchId: string | null | undefined, products: DbScope["products"]): Promise<Product[]> {
   const db = await readDb({ store: storeId, products });
-  const filter = branchId === undefined ? (defaultBranch(db, storeId)?.id ?? "all") : resolveBranchFilter(db, storeId, branchId ?? "all");
-  return activeProducts(db, storeId, filter);
+  return activeProducts(db, storeId, stockBranch(db, storeId, branchId));
 }
+
+/** Чей остаток показываем: филиал или `all`, весь магазин. */
+const stockBranch = (db: DatabaseShape, storeId: string, branchId: string | null | undefined): string =>
+  branchId === undefined ? (defaultBranch(db, storeId)?.id ?? "all") : resolveBranchFilter(db, storeId, branchId ?? "all");
 
 export async function listProducts(storeId: string, branchId?: string | null): Promise<Product[]> {
   return pickProducts(storeId, branchId, "all");
+}
+
+/** Товары кассы и филиал, чьи это остатки (`null`: весь магазин). */
+export async function listTillProducts(storeId: string, branchId?: string | null): Promise<{ products: Product[]; branchId: string | null }> {
+  const db = await readDb({ store: storeId, products: "all" });
+  const branch = stockBranch(db, storeId, branchId);
+  return { products: activeProducts(db, storeId, branch), branchId: branch === "all" ? null : branch };
 }
 
 export async function getProduct(storeId: string, id: string, branchId?: string | null): Promise<Product | undefined> {

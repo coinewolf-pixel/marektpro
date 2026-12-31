@@ -14,6 +14,7 @@ import {
   effectiveTenderedAmd,
   filterQuickTileProducts,
   formatAmdAmount,
+  cartStockNote,
   hasPermission,
   isMixedSplit,
   emarkTail,
@@ -600,6 +601,12 @@ export function App() {
   const setDiscount = (idx: number, discountPct: number) =>
     void persistCart(cart.map((l, i) => (i === idx ? { ...l, discountPct, lineTotalAmd: lineTotalAmd(l.qty, l.unitPriceAmd, discountPct) } : l)));
 
+  const lowNote = (line: CartLine) => {
+    const product = products.find((p) => p.id === line.productId);
+    const alert = product && cartStockNote({ stockQty: product.stockQty, qty: line.qty, alert: alerts.get(product.id) });
+    return alert ? { text: stockLeft(locale, product, alert), out: alert.level === "out" } : null;
+  };
+
   const canReturn = user ? hasPermission(user.role, "pos_return") : false;
   const canStock = user ? hasPermission(user.role, "stock") : false;
   const canCost = user ? hasPermission(user.role, "cost_view") : false;
@@ -802,6 +809,7 @@ export function App() {
                     key={`${line.productId}-${idx}`}
                     locale={locale}
                     line={line}
+                    low={lowNote(line)}
                     onQty={(qty) => setQty(idx, qty)}
                     onDiscount={(percent) => setDiscount(idx, percent)}
                     onRemove={() => void persistCart(cart.filter((_, i) => i !== idx))}

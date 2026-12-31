@@ -52,9 +52,11 @@ function Marks({ locale, line, onRemoveMark }: { locale: Locale; line: CartLine;
   );
 }
 
-export function CartRow({ locale, line, onQty, onDiscount, onRemove, onRemoveMark }: {
+export function CartRow({ locale, line, low, onQty, onDiscount, onRemove, onRemoveMark }: {
   locale: Locale;
   line: CartLine;
+  /** «Осталось 2 шт», если товар заканчивается или его на складе меньше, чем в чеке. */
+  low?: { text: string; out: boolean } | null;
   onQty: (qty: number) => void;
   onDiscount: (percent: number) => void;
   onRemove: () => void;
@@ -67,6 +69,7 @@ export function CartRow({ locale, line, onQty, onDiscount, onRemove, onRemoveMar
       <div className="cart-name">
         <b>{locale === "hy" ? line.nameHy : line.nameRu}</b>
         <span>{formatAmdAmount(line.unitPriceAmd)} ֏ / {unitLabel(locale, line.unit)}</span>
+        {low ? <em className={low.out ? "low out" : "low"}>{low.text}</em> : null}
         <Marks locale={locale} line={line} onRemoveMark={onRemoveMark} />
       </div>
       <div className="stepper">

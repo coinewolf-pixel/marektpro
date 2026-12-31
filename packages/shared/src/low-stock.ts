@@ -25,3 +25,12 @@ export function stockAlert(input: { stockQty: number; minStockQty: number; soldQ
   }
   return null;
 }
+
+/**
+ * Что показать кассиру у товара, который уже в чеке: заканчивается ли он и хватает ли его на складе.
+ * Остаток меньше нуля бывает там, где склад не ведут: такой магазин не тревожим.
+ */
+export function cartStockNote(input: { stockQty: number; qty: number; alert?: StockAlert | null }): StockAlert | null {
+  if (input.stockQty < 0) return null;
+  return input.alert ?? (input.stockQty > 0 && input.qty > input.stockQty ? { level: "low", daysLeft: null } : null);
+}

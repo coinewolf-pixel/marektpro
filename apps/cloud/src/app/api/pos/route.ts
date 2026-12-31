@@ -1,8 +1,8 @@
 import { hasPermission, isMixedSplit, parseEmark } from "@marketpro/shared";
 import {
   getQueues,
-  listProducts,
   listStoreBranches,
+  listTillProducts,
   lookupBarcode,
   previewSale,
   saveQueue,
@@ -10,6 +10,7 @@ import {
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
 import { requirePermission, requireSession, scopedBranchId, scopedTerminalId, stripCost } from "@/lib/rbac-http";
 import { enqueueJob, onlineTills } from "@/lib/print-bridge";
+import { tillStockAlerts } from "@/lib/till-stock";
 import type { SessionPayload } from "@/lib/session";
 import type { QueueLine } from "@/lib/types";
 
@@ -30,8 +31,10 @@ export async function GET(request: Request) {
   if (barcode) {
     return ok({ match: await lookupBarcode(session.storeId, barcode, branchId) });
   }
+  const goods = await listTillProducts(session.storeId, branchId);
   return ok({
-    products: (await listProducts(session.storeId, branchId)).map((p) => stripCost(session.role, p)),
+    products: goods.products.map((p) => stripCost(session.role, p)),
+    alerts: await tillStockAlerts(session.storeId, goods.branchId, goods.products),
     queues: await getQueues(session.storeId, branchId),
     tills: availableTills(session, branchId),
     branches: await listStoreBranches(session.storeId),
