@@ -20,10 +20,12 @@ class FakeWindow extends EventEmitter {
     if (offline) throw Object.assign(new Error("net"), { code: "ERR_INTERNET_DISCONNECTED" });
     this.urls.push(url);
   }
+  visible = false;
   isDestroyed() { return this.dead; }
+  isVisible() { return this.visible; }
   destroy() { this.dead = true; this.emit("closed"); }
   maximize() {}
-  show() {}
+  show() { this.visible = true; }
   focus() {}
 }
 
@@ -44,7 +46,7 @@ vi.mock("electron", () => ({
   },
 }));
 
-const { closeCabinet, openCabinet } = await import("../main/cabinet");
+const { closeCabinet, offlinePage, openCabinet } = await import("../main/cabinet");
 const token = (userId: string, exp: number) => `${Buffer.from(JSON.stringify({ userId, exp })).toString("base64url")}.sign`;
 const input = (values: object = {}) => ({ parent: null, cloudUrl: "https://marketpro.am", page: "home" as const, userId: "u1", token: token("u1", Date.now() + 1e9), locale: "hy" as const, ...values });
 const sessions = () => cookies.filter((c) => c.name === "mp_session");
@@ -106,5 +108,22 @@ describe("the site's cabinet inside the till program", () => {
     offline = false;
     await openCabinet(input());
     expect(windows).toHaveLength(2);
+  });
+
+  it("offers the way back to the till when the connection is lost later", async () => {
+    await openCabinet(input({ locale: "ru" }));
+    const { urls, webContents } = windows[0]!;
+    const fail = (code: number, url: string, main = true) => webContents.emit("did-fail-load", {}, code, "", url, main);
+    // страница сама отменила переход, не загрузилась картинка внутри: это не обрыв
+    fail(-3, "https://marketpro.am/app/money");
+    fail(-106, "https://marketpro.am/logo.svg", false);
+    expect(urls).toHaveLength(1);
+    fail(-106, "https://marketpro.am/app/money?from=1&to=2");
+    expect(urls).toHaveLength(2);
+    const page = decodeURIComponent(urls[1]!.slice(urls[1]!.indexOf(",") + 1));
+    expect(page).toContain("Вернуться в кассу");
+    expect(page).toContain("window.close()");
+    expect(page).toContain("https://marketpro.am/app/money?from=1&amp;to=2");
+    expect(decodeURIComponent(offlinePage("https://marketpro.am/app", "hy"))).toContain("Վերադառնալ դրամարկղ");
   });
 });

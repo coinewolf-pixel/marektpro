@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ct, type CloudI18nKey, type Locale } from "@/lib/i18n";
 import { nextRetry } from "@/lib/page-retry";
+import { programOf } from "@/lib/program";
 
 /**
  * Страница не открылась. При обновлении сайта это длится секунды, поэтому она пробует ещё раз сама,
@@ -11,8 +12,11 @@ import { nextRetry } from "@/lib/page-retry";
 export function SiteRestart({ digest, server = Boolean(digest) }: { digest?: string; /** Не ответил сервер, а не ошиблась сама страница. */ server?: boolean }) {
   const [waiting, setWaiting] = useState(true);
   const [locale, setLocale] = useState<Locale>("hy");
+  /** Открыто из программы кассы: ждать сайт не обязательно, продавать можно и без него. */
+  const [till, setTill] = useState(false);
   const t = (key: CloudI18nKey) => ct(locale, key);
 
+  useEffect(() => setTill(programOf(navigator.userAgent)?.kind === "till"), []);
   useEffect(() => {
     setLocale(/(?:^|; )mp_locale=ru/.test(document.cookie) ? "ru" : "hy");
     const delay = nextRetry(window.sessionStorage, window.location.pathname, server, Date.now());
@@ -31,6 +35,11 @@ export function SiteRestart({ digest, server = Boolean(digest) }: { digest?: str
       <button type="button" style={{ minHeight: 48, padding: "0 26px", border: 0, borderRadius: 12, background: "#2f7bff", color: "#fff", font: "inherit", fontWeight: 700, cursor: "pointer" }} onClick={() => window.location.reload()}>
         {t("restart.again")}
       </button>
+      {till ? (
+        <button type="button" style={{ minHeight: 48, padding: "0 26px", border: 0, borderRadius: 12, background: "#2fd98a", color: "#03210f", font: "inherit", fontWeight: 800, cursor: "pointer" }} onClick={() => window.close()}>
+          {t("program.back")}
+        </button>
+      ) : null}
       {digest && !waiting ? <small style={{ color: "#7486a5" }}>№ {digest}</small> : null}
     </main>
   );

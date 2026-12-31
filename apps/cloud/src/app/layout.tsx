@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { LocaleProvider } from "@/components/LocaleProvider";
+import { BackToTillCorner } from "@/components/ProgramWindow";
 import { UiProvider } from "@/components/UiProvider";
 import { idramConfig } from "@/lib/idram";
 import { getLocale } from "@/lib/locale";
@@ -36,6 +37,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <LocaleProvider initial={locale}>
           <UiProvider theme={theme} menuMini={menuMini} contacts={contacts} payOnline={payOnline}>
             {children}
+            <BackToTillCorner />
           </UiProvider>
         </LocaleProvider>
       </body>

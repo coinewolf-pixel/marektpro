@@ -87,6 +87,7 @@ export function ShellFrame({ links, brand, user, back, top, foot, onLogout, chil
           <div className={solo ? "brand" : "brand only-mobile"}>
             <span className="brand-mark">MP</span>
           </div>
+          {top ? <div className="only-mobile">{top}</div> : null}
           <div className="app-user">{user}</div>
           {solo && foot ? <div className="top-foot">{foot}</div> : null}
           <ThemeToggle />

@@ -1,5 +1,6 @@
 import { BrowserWindow, session, shell, type Session, type WebContents } from "electron";
 import type { Locale } from "@marketpro/shared";
+import { dt } from "../renderer/i18n.js";
 import { cabinetUrl, cloudOrigin, type CabinetPage } from "../shared/cloud-url.js";
 
 /**
@@ -45,6 +46,20 @@ export function cabinetSession(partition: string, origin: string): Session {
   // камера нужна сканеру на странице, остального сайт не просит
   ses.setPermissionRequestHandler((_contents, permission, answer, details) => answer(ALLOWED.has(permission) && originOf(details.requestingUrl) === origin));
   return ses;
+}
+
+/**
+ * Интернет пропал, пока кабинет открыт: вместо пустого окна своя страница с выходом в кассу.
+ * Она внутри программы, потому что с сайта её уже не взять.
+ */
+export function offlinePage(url: string, locale: Locale): string {
+  const page = `<!doctype html><html lang="${locale}"><meta charset="utf-8"><title>MarketPro</title><style>
+body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;box-sizing:border-box;background:#081122;color:#eef4ff;font:16px/1.5 'Segoe UI','Noto Sans Armenian',sans-serif;text-align:center}
+p{margin:0 0 6px;max-width:460px;font-size:18px}button{min-width:260px;min-height:50px;padding:0 26px;border:0;border-radius:12px;font:inherit;font-weight:700;cursor:pointer}
+</style><p>${dt(locale, "cabinet.lost")}</p>
+<button autofocus style="background:#2fd98a;color:#03210f" onclick="window.close()">${dt(locale, "cabinet.back")}</button>
+<button style="background:#2f7bff;color:#fff" onclick="location.href=${JSON.stringify(url).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">${dt(locale, "cabinet.again")}</button></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(page)}`;
 }
 
 /** Чья это сессия и действует ли она ещё. Подпись проверит сайт. */
@@ -96,6 +111,10 @@ export async function openCabinet({ parent, cloudUrl, page, userId, token, local
   const mine = { window, userId };
   open = mine;
   guardCabinet(window.webContents, origin);
+  // -3: переход отменила сама страница, это не обрыв. Пока окно не показано, об ошибке говорит касса
+  window.webContents.on("did-fail-load", (_event, code, _reason, failed, mainFrame) => {
+    if (mainFrame && code !== -3 && !window.isDestroyed() && window.isVisible()) void window.loadURL(offlinePage(originOf(failed) === origin ? failed : url, locale));
+  });
   window.on("closed", () => {
     if (open === mine) open = null;
     // сканер снова пишет в кассу
