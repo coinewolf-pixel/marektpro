@@ -5,7 +5,8 @@ import { open, stat } from "node:fs/promises";
 import path from "node:path";
 
 const SITE = process.env.SITE_RELEASES_URL || "https://marketpro.am/api/releases";
-const PART = 40_000_000;
+/** Сервер принимает за один запрос не больше 30 МБ (nexorum, edge/Caddyfile.tpl). */
+const PART = 20_000_000;
 
 async function pass() {
   const answer = await fetch(`${process.env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${encodeURIComponent("https://marketpro.am/api/releases")}`, {
