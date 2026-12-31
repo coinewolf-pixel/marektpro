@@ -36,7 +36,7 @@ import type { DbScope } from "./db-scope";
 import { mutateDb, readDb } from "./persistence";
 import { findBoundTill, findStoreByToken } from "./prisma-store";
 import { shiftSums } from "./shift-sums";
-import { limitsForStore } from "./normalize";
+import { limitsForStore, rememberPaidTerms, tariffFor } from "./normalize";
 import { pushPayment, returnedFrom, type PaymentInput } from "./suppliers";
 import { newId, newPublicId, newSyncToken, nowIso, startOfTodayIso } from "./ids";
 import { LEGAL, type PlanId } from "./legal-config";
@@ -193,6 +193,9 @@ export async function registerStore(input: {
       maxBranches: null,
       maxTerminals: null,
       extraTills: 0,
+      paidBranches: null,
+      paidTerminals: null,
+      paidUntil: null,
       trialEndsAt,
       currentPeriodEnd: trialEndsAt,
       graceEndsAt: null,
@@ -1581,6 +1584,14 @@ export async function ownerNotices(organizationId: string) {
   };
 }
 
+/** Тариф магазина с его условиями сейчас. Тариф могли убрать с сайта, но у тех, кто заплатил, он ещё идёт. */
+export async function storeTerms(storeId: string) {
+  const db = await readDb({ store: storeId });
+  const { planId, maxBranches, maxTerminals } = limitsForStore(db, storeId);
+  const plan = tariffFor(db, planId);
+  return { planId, maxBranches, maxTerminals, nameHy: plan?.nameHy ?? planId, nameRu: plan?.nameRu ?? planId };
+}
+
 export async function getSubscription(organizationId: string): Promise<Subscription | null> {
   const sub = (await readDb({ organization: organizationId })).subscriptions.find((s) => s.organizationId === organizationId);
   return sub ? evaluateSubscription(sub) : null;
@@ -1731,9 +1742,11 @@ function activateSubscription(db: DatabaseShape, organizationId: string, invoice
   const { planId, months, extraTills } = invoice;
   const sub = db.subscriptions.find((s) => s.organizationId === organizationId);
   if (!sub) return;
-  if (sub.planId !== planId) {
+  const plan = db.tariffPlans.find((p) => p.code === planId);
+  const samePlan = sub.planId === planId;
+  if (!samePlan) {
     sub.planId = planId;
-    sub.seatLimit = db.tariffPlans.find((p) => p.code === planId)?.maxTerminals ?? sub.seatLimit;
+    sub.seatLimit = plan?.maxTerminals ?? sub.seatLimit;
     sub.maxBranches = null;
     sub.maxTerminals = null;
   }
@@ -1741,6 +1754,7 @@ function activateSubscription(db: DatabaseShape, organizationId: string, invoice
   const end = Date.parse(sub.currentPeriodEnd);
   invoice.startsAt = new Date(Math.max(Date.now(), Number.isFinite(end) ? end : 0)).toISOString();
   sub.currentPeriodEnd = addDays(invoice.startsAt, periodDays(months));
+  rememberPaidTerms(sub, plan, samePlan);
   sub.status = "active";
   sub.graceEndsAt = null;
   // остальные открытые счета за тот же срок больше не нужны
@@ -1824,6 +1838,7 @@ export async function refundYear(storeId: string, expectedAmd: number, now = Dat
     const start = Date.parse(year.startsAt);
     const unused = start + periodDays(12) * 86_400_000 - Math.max(now, start);
     sub.currentPeriodEnd = new Date(Math.max(Math.min(now, start), Date.parse(sub.currentPeriodEnd) - unused)).toISOString();
+    if (sub.paidUntil && sub.paidUntil > sub.currentPeriodEnd) sub.paidUntil = sub.currentPeriodEnd;
     year.invoice.refundAmd = year.refundAmd;
     year.invoice.refundedAt = new Date(now).toISOString();
     return year.invoice;

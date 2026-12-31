@@ -16,7 +16,9 @@ import { companyBank, companyName } from "@/lib/contacts";
 import type { CloudI18nKey } from "@/lib/i18n";
 
 interface BillingState {
-  subscription: { planId: string; status: string; currentPeriodEnd: string; maxTerminals: number | null; extraTills: number } | null;
+  subscription: { planId: string; status: string; currentPeriodEnd: string; extraTills: number } | null;
+  /** Тариф и условия, по которым магазин работает сейчас, даже если на сайте этот тариф уже другой. */
+  terms: { planId: string; nameHy: string; nameRu: string; maxTerminals: number };
   invoices: Array<{ billNo: string; amountAmd: number; months: number; extraTills: number; validUntil: string | null; status: string; planId: string; createdAt: string; paidAt: string | null }>;
   plans: PublicPlan[];
   offer: YearOffer;
@@ -120,15 +122,14 @@ export default function BillingPage() {
   if (!data) return <p className={error ? "error" : "muted"}>{error || t("common.loading")}</p>;
 
   const status = data.subscription?.status ?? "expired";
-  const plan = data.plans.find((p) => p.code === data.subscription?.planId);
   const planName = (code: string) => {
-    const found = data.plans.find((p) => p.code === code);
+    const found = data.plans.find((p) => p.code === code) ?? (data.terms.planId === code ? data.terms : null);
     return found ? (locale === "hy" ? found.nameHy : found.nameRu) : code;
   };
   const pending = data.invoices.filter((i) => i.status === "pending");
   // открытый счёт виден сразу: выбранный только что или последний выписанный
   const invoice = pending.find((i) => i.billNo === chosen) ?? pending[pending.length - 1];
-  const seats = (data.subscription?.maxTerminals ?? plan?.maxTerminals ?? 1) + (data.subscription?.extraTills ?? 0);
+  const seats = data.terms.maxTerminals;
   const bound = (data.terminals ?? []).filter((row) => row.deviceId);
 
   return (

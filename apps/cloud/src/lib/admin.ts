@@ -9,7 +9,7 @@ import { evaluateSubscription, isPlanId, shownInvoice } from "./billing";
 import { newId, nowIso } from "./ids";
 import { listLetters, type Letter } from "./letters";
 import { sessionSecret } from "./session";
-import { limitsForStore } from "./normalize";
+import { limitsForStore, rememberPaidTerms } from "./normalize";
 import { cancelRaise, changePrice } from "./price-change";
 import type { InvoiceStatus, SubscriptionStatus, TariffPlan } from "./types";
 
@@ -236,7 +236,11 @@ export async function adminUpdateStore(
     if (input.status) store.status = input.status;
     const sub = db.subscriptions.find((s) => s.organizationId === store.organizationId);
     if (sub) {
-      if (input.planId) sub.planId = input.planId;
+      const plan = db.tariffPlans.find((p) => p.code === (input.planId ?? sub.planId));
+      if (input.planId && input.planId !== sub.planId) {
+        sub.planId = input.planId;
+        if (sub.status !== "trial") rememberPaidTerms(sub, plan, false);
+      }
       if (input.seatLimit != null) sub.seatLimit = input.seatLimit;
       if (input.maxBranches !== undefined) sub.maxBranches = input.maxBranches;
       if (input.maxTerminals !== undefined) {
@@ -247,7 +251,10 @@ export async function adminUpdateStore(
       if (input.extendDays) {
         const base = new Date(Math.max(Date.now(), new Date(sub.currentPeriodEnd).getTime()));
         base.setUTCDate(base.getUTCDate() + input.extendDays);
+        // продление от владельца платформы продолжает срок на тех же условиях
+        if (sub.paidUntil && Date.parse(sub.paidUntil) > Date.now()) sub.paidUntil = base.toISOString();
         sub.currentPeriodEnd = base.toISOString();
+        rememberPaidTerms(sub, plan, true);
         sub.status = "active";
       }
     }

@@ -589,6 +589,10 @@ model Subscription {
   maxTerminals     Int?
   /// Кассы, оплаченные сверх тарифа.
   extraTills       Int                @default(0)
+  /// Сколько филиалов и касс было в тарифе, когда магазин заплатил: до конца срока меньше не станет.
+  paidBranches     Int?
+  paidTerminals    Int?
+  paidUntil        DateTime?
   trialEndsAt      DateTime
   currentPeriodEnd DateTime
   graceEndsAt      DateTime?
