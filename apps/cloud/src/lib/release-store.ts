@@ -111,7 +111,8 @@ export function sendRelease(request: Request, name: string, extra: Record<string
   const file = releaseFile(name);
   if (!file) return null;
   const etag = `"${file.size.toString(36)}-${file.at.getTime().toString(36)}"`;
-  const headers: Record<string, string> = { "content-type": TYPES[path.extname(name)] ?? "application/octet-stream", "accept-ranges": "bytes", etag, "last-modified": file.at.toUTCString(), ...extra };
+  // Cloudflare хранит .exe и .gz у себя часами: касса получила бы вчерашний файл к сегодняшнему описанию, и целиком вместо недостающих частей
+  const headers: Record<string, string> = { "content-type": TYPES[path.extname(name)] ?? "application/octet-stream", "accept-ranges": "bytes", "cache-control": "private, no-cache", etag, "last-modified": file.at.toUTCString(), ...extra };
   if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
   const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") ?? "");
   let start = 0;

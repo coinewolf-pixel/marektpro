@@ -118,6 +118,7 @@ describe("a new version", () => {
     expect(Buffer.from(await whole.arrayBuffer()).equals(exe)).toBe(true);
     const part = await feed("MarketPro-POS-Setup.exe", { range: "bytes=4990-" });
     expect([part.status, part.headers.get("content-range"), (await part.arrayBuffer()).byteLength]).toEqual([206, "bytes 4990-4999/5000", 10]);
+    expect(part.headers.get("cache-control")).toBe("private, no-cache");
     expect((await feed("MarketPro-POS-Setup.exe", { range: "bytes=6000-" })).status).toBe(416);
     expect((await feed("latest.yml")).headers.get("cache-control")).toBe("no-store");
     expect(fs.readdirSync(path.join(dir, "releases")).sort()).toEqual(["MarketPro-POS-Setup.exe", "latest.yml"]);
