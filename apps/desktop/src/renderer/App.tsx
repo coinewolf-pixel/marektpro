@@ -1,5 +1,5 @@
 import { AccessBanner, AccessClosed } from "./AccessPanel";
-import { UpdateBanner, UpdateSettingsCard } from "./UpdateBanner";
+import { UpdateBanner, UpdateSettingsCard, VersionLine } from "./UpdateBanner";
 import { HdmTestCard } from "./HdmTestCard";
 import { PendingReceipt } from "./PendingReceipt";
 import { ProblemsView } from "./ProblemsView";
@@ -751,6 +751,7 @@ export function App() {
               </button>
             ) : null}
           </nav>
+          <VersionLine locale={locale} />
         </aside>
       )}
       <div className="frame">

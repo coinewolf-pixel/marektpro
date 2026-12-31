@@ -1,3 +1,4 @@
+import { VersionLine } from "./UpdateBanner";
 import { tillName } from "@marketpro/shared";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "@marketpro/shared";
@@ -358,6 +359,7 @@ export function PinScreen({
         >
           {dt(locale, unbinding ? "user.unbindSure" : "user.unbind")}
         </button>
+        <VersionLine locale={locale} />
       </div>
     </div>
   );

@@ -265,6 +265,12 @@ a.stat:hover { border-color: var(--blue); }
 .einvoice-open.busy { opacity: 0.6; }
 .back-link { display: flex; align-items: center; gap: 13px; min-height: 44px; padding: 0 13px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); font-weight: 700; text-decoration: none; }
 .back-link:hover { border-color: var(--blue); }
+.back-till { display: inline-flex; align-items: center; gap: 13px; min-height: 48px; padding: 0 16px 0 13px; border: 0; border-radius: 12px; background: var(--green); color: var(--green-ink); font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; }
+.back-till:hover { background: var(--green-hover); }
+.mini .sidebar .back-till { justify-content: center; padding: 0; }
+.mini .sidebar .back-till span, .mini .sidebar .program-version { display: none; }
+.program-version { display: flex; flex-direction: column; gap: 2px; padding: 8px 13px; font-size: 13px; line-height: 1.35; color: var(--muted); }
+.program-version b { color: var(--text); font-size: 14px; }
 .mini .back-link { justify-content: center; padding: 0; }
 .mini .back-link span { display: none; }
 .company-switch { max-width: min(100%, 420px); min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--text); font: inherit; font-weight: 700; text-overflow: ellipsis; }
@@ -941,6 +947,10 @@ a.stat:hover { border-color: var(--blue); }
 .with-camera input { flex: 1; min-width: 0; }
 .till-main > .camera-scan, .receive > .camera-scan { position: sticky; top: 8px; z-index: 7; }
 .download-till { display: flex; flex-wrap: wrap; gap: 10px; }
+.download-till p { flex: 1 0 100%; margin: 0; }
+.card > .program-version { padding: 0; margin-bottom: 14px; }
+.card > .download-till + .table { margin-top: 16px; }
+.card > .table + form { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line-soft); }
 
 /* Коды маркировки E-Mark в строке чека */
 .marks-chip { display: inline-flex; align-items: center; gap: 6px; width: fit-content; min-height: 30px; margin-top: 6px; padding: 3px 10px; border: 0; border-radius: 8px; background: var(--ok-bg); color: var(--ok-text); font-size: 13px; font-weight: 600; cursor: pointer; }

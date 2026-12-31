@@ -7,6 +7,7 @@ import { formatAmdAmount, hasPermission, type Permission, type Role } from "@mar
 import { Icon, type IconName } from "./Icon";
 import { useLocale } from "./LocaleProvider";
 import { CompanySwitch } from "./CompanySwitch";
+import { BackToTill, ProgramVersion, useProgram } from "@/components/ProgramWindow";
 import { SiteRestart } from "./SiteRestart";
 import { ShellFrame } from "./ShellFrame";
 import { useUi } from "./UiProvider";
@@ -97,27 +98,35 @@ export function AppShell({ initialRole, initialName, storeId, children }: {
     router.push(entry);
   }
 
-  const allowed = LINKS.filter((link) => hasPermission(role, link.perm));
+  const program = useProgram();
+  // касса уже открыта рядом, в самой программе: вторая, из браузера, только путает
+  const beside = program?.kind === "till";
+  const allowed = LINKS.filter((link) => hasPermission(role, link.perm) && !(beside && link.href === "/app/pos"));
   const links = allowed.map(({ href, key, icon }) => ({ href, icon, label: t(key) }));
   // чужой раздел (и общий адрес /app после входа) ведёт на первый свой: кассира на кассу, кладовщика к товарам
   const home = !allowed.some((link) => link.href === pathname) ? allowed[0]?.href : undefined;
   useEffect(() => {
-    if (home) router.replace(home);
-  }, [home, router]);
+    if (beside && pathname === "/app/pos") window.close();
+    else if (home) router.replace(home);
+  }, [beside, home, pathname, router]);
 
   if (down) return <SiteRestart server />;
   return (
     <ShellFrame
       links={links}
       brand="MarketPro"
+      top={beside ? <BackToTill /> : undefined}
       user={storeId ? <span className="company-top"><CompanySwitch storeId={storeId} /></span> : name}
       back={storeId ? { href: "/accountant", label: t("acc.all") } : undefined}
       onLogout={() => void logout()}
       foot={
-        <a href={supportUrl(contacts)} title={t("app.support")} target="_blank" rel="noopener noreferrer">
-          <Icon name="support" />
-          <span>{t("app.support")}</span>
-        </a>
+        <>
+          {program ? <ProgramVersion program={program} /> : null}
+          <a href={supportUrl(contacts)} title={t("app.support")} target="_blank" rel="noopener noreferrer">
+            <Icon name="support" />
+            <span>{t("app.support")}</span>
+          </a>
+        </>
       }
     >
       {storeId ? <div className="company-line"><CompanySwitch storeId={storeId} /></div> : null}
