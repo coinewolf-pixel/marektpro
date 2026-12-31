@@ -13,6 +13,7 @@ import {
   cashDueForPayment,
   effectiveTenderedAmd,
   filterQuickTileProducts,
+  findTyped,
   formatAmdAmount,
   cartStockNote,
   hasPermission,
@@ -31,6 +32,8 @@ import {
   type Locale,
   type Role,
   salesAllowed,
+  searchGoods,
+  tillCodeOf,
   trimMarks,
   verifyGtin,
 } from "@marketpro/shared";
@@ -67,6 +70,7 @@ import { LowStock, stockLeft, type StockAlerts } from "./LowStock";
 import { ReceiveView } from "./ReceiveView";
 import { TaxCard } from "./TaxCard";
 import { ThemeToggle } from "./ThemeToggle";
+import { CodeList } from "./CodeList";
 import { Weigh } from "./Weigh";
 import { DeviceSalesCard } from "./DeviceSalesCard";
 import { DevicesCard } from "./DevicesCard";
@@ -188,7 +192,9 @@ export function App() {
   const unmarked = cart.filter((line) => needsEmark(line) && missingMarks(line) > 0);
   /** Весовой товар, у которого ещё не вписан вес или сумма. */
   const [weighing, setWeighing] = useState<{ product: ProductRecord; note?: string } | null>(null);
-  const busyScreen = showPinSwitch || asking || newGoods !== null || weighing !== null;
+  /** Открыт «Список кодов». */
+  const [codesOpen, setCodesOpen] = useState(false);
+  const busyScreen = showPinSwitch || asking || newGoods !== null || weighing !== null || codesOpen;
 
   const canSell = user ? hasPermission(user.role, "pos") : false;
   const cabinetAction = useDeviceAction(locale);
@@ -350,6 +356,7 @@ export function App() {
     async (barcode: string) => {
       // пока печатается чек, корзина закрыта: после печати она очистится вместе с новым товаром
       if (printingRef.current) return setQuery("");
+      setCodesOpen(false);
       const match = await api.scanBarcode(barcode);
       if (!payFailed) setError(null);
       if (match) {
@@ -377,9 +384,13 @@ export function App() {
       const isCode = /^\d{8,}$/.test(code);
       const again = oddCode.current === code;
       oddCode.current = "";
-      const found = isCode ? products.filter((p) => p.sku === code) : await api.searchProducts(code);
-      if (found[0] && !mark) pickRef.current(found[0]);
-      else if (found[0]) await addProduct(found[0], 1, mark);
+      const found = isCode ? products.filter((p) => p.sku === code) : findTyped(code, products);
+      // подошло несколько: выбирает кассир, они уже показаны под чеком
+      if (found.length > 1) setQuery(code);
+      else if (found[0] && !mark) {
+        setQuery("");
+        pickRef.current(found[0]);
+      } else if (found[0]) await addProduct(found[0], 1, mark);
       else if (isCode && !again && !verifyGtin(code)) {
         // контрольная цифра не сошлась: беспроводной сканер после сна теряет начало кода. Тот же код второй раз значит, что он такой и есть
         oddCode.current = code;
@@ -394,9 +405,10 @@ export function App() {
         setLastScan("");
         setNewGoods({ form: { ...EMPTY_PRODUCT, barcodes: code }, mark });
       } else {
+        const missing = /^\d{1,5}$/.test(code) ? dt(locale, "codes.missing").replace("{code}", code) : `${dt(locale, "products.notFound")} ${code}`;
         setPayFailed(false);
-        setLastScan(`${dt(locale, "products.notFound")} ${code}`);
-        setError(`${dt(locale, "products.notFound")} ${code}`);
+        setLastScan(missing);
+        setError(missing);
         // код в поле поиска спрятал бы все товары; набранное вручную название остаётся для правки
         if (isCode) setQuery("");
       }
@@ -554,6 +566,8 @@ export function App() {
         void switchQueue(next);
       } else if (e.key === "Escape") {
         if (showPinSwitch) setShowPinSwitch(false);
+        else if (weighing) setWeighing(null);
+        else if (codesOpen) setCodesOpen(false);
         else if (!yielded) void persistCart([]);
       } else if (e.key === "Enter" && tab === "pos" && !busyScreen) {
         const target = e.target as HTMLElement;
@@ -575,7 +589,7 @@ export function App() {
   const goods = useMemo(
     () =>
       needle
-        ? products.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)).slice(0, GOODS_SHOWN)
+        ? searchGoods(needle, products).slice(0, GOODS_SHOWN)
         : quickGoods.length > 0
       ? quickGoods
       : products.slice(0, GOODS_SHOWN),
@@ -807,6 +821,7 @@ export function App() {
                 ) : null}
                 <CameraButton locale={locale} active={camera} onClick={() => setCamera(!camera)} />
               </label>
+              <button className="codes-btn" onClick={() => setCodesOpen(true)}><Icon name="list" />{dt(locale, "codes.title")}</button>
               {hasScales ? (
                 <button className="scale-btn" onClick={() => void weigh(needle ? goods.find(byWeight) : undefined)}><Icon name="scales" />{dt(locale, "status.scales")}</button>
               ) : null}
@@ -838,7 +853,7 @@ export function App() {
 
             <div className="till-goods">
               <div className="goods-head">
-                <h2>{dt(locale, needle ? "pos.found" : quickGoods.length > 0 ? "pos.quickTiles" : "pos.allGoods")}</h2>
+                <h2>{dt(locale, needle ? (goods.length > 1 ? "pos.foundMany" : "pos.found") : quickGoods.length > 0 ? "pos.quickTiles" : "pos.allGoods")}</h2>
                 <LowStock locale={locale} products={products} alerts={alerts} name={(p) => productName(locale, p)} />
               </div>
               {goods.length === 0 ? <p className="hint">{dt(locale, needle ? "products.notFound" : products.length === 0 ? "pos.noGoods" : "pos.quickTilesEmpty")}</p> : null}
@@ -848,6 +863,7 @@ export function App() {
               <div className="goods-grid">
                 {goods.map((p) => (
                   <button key={p.id} className="good" onClick={() => pickGood(p)}>
+                    {tillCodeOf(p) ? <i className="good-code">{tillCodeOf(p)}</i> : null}
                     <b>{productName(locale, p)}</b>
                     <span>{formatAmdAmount(p.salePriceAmd)} ֏</span>
                     {alerts.has(p.id) ? <em className={alerts.get(p.id)!.level}>{stockLeft(locale, p, alerts.get(p.id)!)}</em> : null}
@@ -977,6 +993,20 @@ export function App() {
             {printing !== "cash" && <p className="hint">{dt(locale, "pay.cancelOnDevice")}</p>}
           </div>
         </div>
+      )}
+
+      {codesOpen && !printing && (
+        <CodeList
+          locale={locale}
+          products={products}
+          onPick={(product) => {
+            setCodesOpen(false);
+            setQuery("");
+            pickGood(product);
+          }}
+          onScan={(code) => void handleScan(code)}
+          onClose={() => setCodesOpen(false)}
+        />
       )}
 
       {weighing && !printing && newGoods === null && (
@@ -1223,7 +1253,7 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
   useEffect(() => setLimit(ROWS_FIRST), [search]);
   const needle = search.trim().toLowerCase();
   const pool = onlyLow ? products.filter((p) => alerts.has(p.id)) : products;
-  const shown = needle ? pool.filter((p) => `${p.sku} ${p.nameHy} ${p.nameRu} ${p.brand} ${p.barcodes.join(" ")}`.toLowerCase().includes(needle)) : pool;
+  const shown = needle ? searchGoods(needle, pool) : pool;
   const totalUnits = products.reduce((sum, p) => sum + (p.stockQty > 0 ? p.stockQty : 0), 0);
   const outOfStock = products.filter((p) => p.stockQty <= 0).length;
 
@@ -1276,7 +1306,7 @@ function ProductsView({ locale, products, alerts, canStock, canCost, onReload }:
           <tbody>
             {shown.slice(0, limit).map((p) => (
               <tr key={p.id}>
-                <td className="cart-name"><b>{productName(locale, p)}</b><span>{p.brand ? `${p.brand} · ` : ""}{p.sku}{p.barcodes[0] ? ` · ${p.barcodes[0]}` : ""}{p.isQuickTile ? " · ★" : ""}</span></td>
+                <td className="cart-name"><b>{productName(locale, p)}</b><span>{tillCodeOf(p) ? `${dt(locale, "codes.short").replace("{code}", tillCodeOf(p)!)} · ` : ""}{p.brand ? `${p.brand} · ` : ""}{p.sku}{p.barcodes[0] ? ` · ${p.barcodes[0]}` : ""}{p.isQuickTile ? " · ★" : ""}</span></td>
                 <td data-label={dt(locale, "products.adg")}><span className="badge">{p.adgCode}</span></td>
                 <td className="num" data-label={dt(locale, "products.price")}><b>{formatAmdAmount(p.salePriceAmd)} ֏</b></td>
                 {canCost && <td className="num muted" data-label={dt(locale, "products.cost")}>{p.costPriceAmd == null ? "—" : `${formatAmdAmount(p.costPriceAmd)} ֏`}</td>}

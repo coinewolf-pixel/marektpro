@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit, isValidClassifierCode, type ProblemArea } from "@marketpro/hdm-protocol";
-import { MAX_RECEIVE_QTY, cleanDelivery, deliveryTotal, generateIdempotencyKey, isRole, rankClassifiers, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess } from "@marketpro/shared";
+import { MAX_RECEIVE_QTY, cleanDelivery, cleanTillCode, deliveryTotal, generateIdempotencyKey, isRole, needsTillCode, nextTillCode, rankClassifiers, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundMoney } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
@@ -106,6 +106,7 @@ interface ProductRow {
   cost_price_amd: number | null;
   stock_qty: number;
   weight_plu: string | null;
+  till_code: string | null;
   brand: string;
   is_active: number;
   is_quick_tile: number;
@@ -363,19 +364,26 @@ export class MarketProDb {
     return match ? this.hydrateProduct(match) : null;
   }
 
-  searchProducts(query: string): ProductRecord[] {
-    const q = `%${query.trim()}%`;
-    const rows = this.sqlite
-      .prepare(
-        `SELECT DISTINCT p.* FROM products p
-         LEFT JOIN product_barcodes b ON b.product_id = p.id
-         WHERE p.is_active = 1 AND (
-           p.sku LIKE ? OR p.name_hy LIKE ? OR p.name_ru LIKE ? OR p.adg_code LIKE ? OR b.barcode LIKE ? OR p.weight_plu LIKE ?
-         )
-         ORDER BY p.name_hy LIMIT 50`
-      )
-      .all(q, q, q, q, q, q) as ProductRow[];
-    return rows.map((row) => this.hydrateProduct(row));
+  /** Код товара, который сохраняют на этой кассе: вписанный, прежний или следующий свободный. */
+  private ownTillCode(
+    id: string,
+    input: { tillCode?: string | null; weightPlu?: string | null; adgCode: string; unit: string; barcodes: string[]; isActive?: boolean },
+    known: ProductRecord | null
+  ): string | null {
+    const others = this.sqlite.prepare("SELECT name_hy, name_ru, till_code, weight_plu FROM products WHERE is_active = 1 AND id <> ?").all(id) as Array<
+      Pick<ProductRow, "name_hy" | "name_ru" | "till_code" | "weight_plu">
+    >;
+    const codesOf = (row: (typeof others)[number]) => [cleanTillCode(row.till_code), cleanTillCode(row.weight_plu)];
+    if (input.tillCode?.trim()) {
+      const code = cleanTillCode(input.tillCode);
+      if (!code) throw new Error("invalid_till_code");
+      const holder = others.find((row) => codesOf(row).includes(code));
+      if (holder) throw new Error(`till_code_taken:${JSON.stringify({ code, hy: holder.name_hy, ru: holder.name_ru || holder.name_hy })}`);
+      return code;
+    }
+    const kept = input.tillCode === undefined ? (known?.tillCode ?? null) : "";
+    if (kept || input.isActive === false || cleanTillCode(input.weightPlu) || !needsTillCode(input)) return kept;
+    return nextTillCode(input.adgCode, new Set(others.flatMap(codesOf).filter((code): code is string => code !== null)));
   }
 
   upsertProduct(input: {
@@ -392,6 +400,8 @@ export class MarketProDb {
     /** Не указан: остаётся прежним. */
     minStockQty?: number;
     weightPlu?: string | null;
+    /** Не указан: остаётся прежним. */
+    tillCode?: string | null;
     /** Не указана: остаётся прежней. */
     brand?: string;
     barcodes: string[];
@@ -408,15 +418,16 @@ export class MarketProDb {
       const taken = barcodes.find((code) => (this.findProductByBarcode(code)?.id ?? id) !== id);
       if (taken) throw new Error(`barcode_taken:${taken}`);
     }
+    const tillCode = input.enqueueSync === false ? (input.tillCode === undefined ? (known?.tillCode ?? null) : input.tillCode) : this.ownTillCode(id, { ...input, barcodes }, known);
     const tx = this.sqlite.transaction(() => {
       this.sqlite
         .prepare(
-          `INSERT INTO products (id, sku, name_hy, name_ru, adg_code, dep, unit, sale_price_amd, cost_price_amd, stock_qty, min_stock_qty, weight_plu, brand, is_active, is_quick_tile, updated_at)
-           VALUES (@id, @sku, @name_hy, @name_ru, @adg_code, @dep, @unit, @sale_price_amd, @cost_price_amd, @stock_qty, @min_stock_qty, @weight_plu, @brand, @is_active, @is_quick_tile, @updated_at)
+          `INSERT INTO products (id, sku, name_hy, name_ru, adg_code, dep, unit, sale_price_amd, cost_price_amd, stock_qty, min_stock_qty, weight_plu, till_code, brand, is_active, is_quick_tile, updated_at)
+           VALUES (@id, @sku, @name_hy, @name_ru, @adg_code, @dep, @unit, @sale_price_amd, @cost_price_amd, @stock_qty, @min_stock_qty, @weight_plu, @till_code, @brand, @is_active, @is_quick_tile, @updated_at)
            ON CONFLICT(id) DO UPDATE SET
              sku=excluded.sku, name_hy=excluded.name_hy, name_ru=excluded.name_ru, adg_code=excluded.adg_code,
              dep=excluded.dep, unit=excluded.unit, sale_price_amd=excluded.sale_price_amd, cost_price_amd=excluded.cost_price_amd,
-             min_stock_qty=excluded.min_stock_qty, weight_plu=excluded.weight_plu, brand=excluded.brand, is_active=excluded.is_active,
+             min_stock_qty=excluded.min_stock_qty, weight_plu=excluded.weight_plu, till_code=excluded.till_code, brand=excluded.brand, is_active=excluded.is_active,
              is_quick_tile=excluded.is_quick_tile, updated_at=excluded.updated_at`
         )
         .run({
@@ -432,6 +443,7 @@ export class MarketProDb {
           stock_qty: input.stockQty ?? 0,
           min_stock_qty: Math.max(0, roundQty(Number(input.minStockQty ?? known?.minStockQty ?? 0) || 0)),
           weight_plu: input.weightPlu ?? null,
+          till_code: tillCode,
           brand: (input.brand ?? known?.brand ?? "").trim().slice(0, 80),
           is_active: input.isActive === false ? 0 : 1,
           is_quick_tile: isQuickTile ? 1 : 0,
@@ -587,6 +599,7 @@ export class MarketProDb {
           stockQty: remote.stockQty ?? 0,
           minStockQty: remote.minStockQty ?? existing?.minStockQty ?? 0,
           weightPlu: remote.weightPlu ?? existing?.weightPlu ?? null,
+          tillCode: remote.tillCode === undefined ? undefined : (remote.tillCode ?? ""),
           brand: remote.brand ?? existing?.brand ?? "",
           barcodes: remote.barcodes ?? existing?.barcodes ?? [],
           isQuickTile: remote.isQuickTile ?? existing?.isQuickTile ?? false,
@@ -1455,6 +1468,7 @@ export class MarketProDb {
       costPriceAmd: row.cost_price_amd,
       stockQty: row.stock_qty,
       weightPlu: row.weight_plu,
+      tillCode: row.till_code,
       brand: row.brand,
       isActive: row.is_active === 1,
       isQuickTile: row.is_quick_tile === 1,
@@ -1490,6 +1504,11 @@ export class MarketProDb {
     if (!productColumns.some((c) => c.name === "min_stock_qty")) {
       this.sqlite.exec("ALTER TABLE products ADD COLUMN min_stock_qty REAL NOT NULL DEFAULT 0");
       // минимумы, заданные в кабинете раньше, приедут при следующей сверке
+      this.setMeta("catalogCursor", "");
+    }
+    if (!productColumns.some((c) => c.name === "till_code")) {
+      this.sqlite.exec("ALTER TABLE products ADD COLUMN till_code TEXT");
+      // коды товаров без штрихкода ставит кабинет, они приедут при следующей сверке
       this.setMeta("catalogCursor", "");
     }
     const catalogColumns = this.sqlite.prepare("PRAGMA table_info(master_catalog)").all() as Array<{ name: string }>;

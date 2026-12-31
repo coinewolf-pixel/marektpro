@@ -1,4 +1,5 @@
 @import "../../../../packages/shared/theme.css";
+@import "../../../../packages/shared/codes.css";
 /* MarketPro: один вид для сайта, кабинета и кассы в браузере, такой же, как у MarketPro POS для Windows. */
 :root {
   --radius: 16px;
@@ -480,8 +481,8 @@ a.stat:hover { border-color: var(--blue); }
 /* ---------- Касса в браузере ---------- */
 .till { display: grid; grid-template-columns: minmax(0, 1fr) 392px; gap: 18px; height: calc(100vh - 62px - 52px); min-height: 560px; }
 .till-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 0; }
-.till-bar { display: flex; gap: 12px; align-items: center; }
-.till-bar .search-box { flex: 1; min-width: 0; }
+.till-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.till-bar .search-box { flex: 1 1 300px; min-width: 0; }
 .till-slots { display: flex; gap: 4px; }
 .till-slots button { width: 38px; height: 44px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--surface); color: var(--muted); font-weight: 700; padding: 0; }
 .till-slots button.held { color: var(--amber); border-color: var(--warn-line); }
@@ -765,8 +766,9 @@ a.stat:hover { border-color: var(--blue); }
   .till { grid-template-columns: minmax(0, 1fr) 350px; gap: 14px; }
   .cart-row { grid-template-columns: minmax(0, 1fr) auto 104px 38px; gap: 10px; }
   .cart-discount { display: none; }
-  .till-bar { flex-direction: column; align-items: stretch; }
-  .till-slots button { flex: 1; }
+  .till-bar .search-box { flex-basis: 100%; }
+  .till-slots { flex: 1 1 300px; min-width: 0; }
+  .till-slots button { flex: 1; min-width: 0; }
   .split { grid-template-columns: minmax(0, 1fr) 340px; }
 }
 

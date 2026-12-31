@@ -21,6 +21,11 @@ const CLOUD_ERRORS: Record<string, DesktopI18nKey> = {
 export function deviceErrorText(locale: Locale, raw: string): string {
   const text = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, "");
   if (text.startsWith("barcode_taken:")) return `${dt(locale, "error.barcodeTaken")} ${text.slice("barcode_taken:".length)}`;
+  if (text.startsWith("invalid_till_code")) return dt(locale, "codes.invalid");
+  if (text.startsWith("till_code_taken:")) {
+    const taken = JSON.parse(text.slice("till_code_taken:".length)) as { code: string; hy: string; ru: string };
+    return dt(locale, "codes.taken").replace("{code}", taken.code).replace("{name}", taken[locale]);
+  }
   if (text.startsWith("cloud_error:")) {
     const body = JSON.parse(text.slice("cloud_error:".length)) as { code: string; hy?: string; ru?: string };
     const known = CLOUD_ERRORS[body.code];

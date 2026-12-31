@@ -42,6 +42,8 @@ export interface ProductPick {
   barcodes?: string[];
   /** Весовые товары: их узнают по PLU внутри штрихкода весов. */
   weighed?: boolean;
+  /** Товары с этими кодами на кассе. */
+  tillCodes?: string[];
   /** Изменённые не раньше этого времени. */
   updatedFrom?: string;
   /** Где-то закончились или ниже минимума. */
@@ -185,6 +187,7 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
             has(pick.skus, p.sku) ||
             p.barcodes.some((code) => has(pick.barcodes, code)) ||
             (pick.weighed && Boolean(p.weightPlu)) ||
+            (Boolean(p.tillCode) && has(pick.tillCodes, p.tillCode!)) ||
             (pick.updatedFrom !== undefined && p.updatedAt >= pick.updatedFrom) ||
             Boolean(low?.has(p.id)))
       );

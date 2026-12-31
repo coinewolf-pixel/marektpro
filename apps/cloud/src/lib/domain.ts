@@ -5,7 +5,7 @@ import {
   calculateRefundSplit,
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
-import { CLOUD_FEATURE_STOCK, cleanDelivery, defaultStoreIndustries, deliveryTotal, fiscalDiscount, lineMoney, plainBarcode, matchProductByBarcode, normalizeIndustries, roundMoney, roundQty, sumMoney, isRole, suggestQuickTile, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, assignTillCodes, cleanDelivery, cleanTillCode, defaultStoreIndustries, deliveryTotal, fiscalDiscount, lineMoney, plainBarcode, matchProductByBarcode, needsTillCode, normalizeIndustries, roundMoney, roundQty, sumMoney, isRole, suggestQuickTile, tillCodeOf, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
 import { addDays, evaluateSubscription, shownInvoice } from "./billing";
 import { DomainError } from "./domain-error";
 import { assertStoreActive } from "./store-status";
@@ -297,7 +297,7 @@ export async function tillsForDevice(storeId: string, deviceId: string | undefin
 
 async function pickProducts(storeId: string, branchId: string | null | undefined, products: DbScope["products"]): Promise<Product[]> {
   const db = await readDb({ store: storeId, products });
-  return activeProducts(db, storeId, stockBranch(db, storeId, branchId));
+  return withTillCodes(storeId, activeProducts(db, storeId, stockBranch(db, storeId, branchId)));
 }
 
 /** Чей остаток показываем: филиал или `all`, весь магазин. */
@@ -312,7 +312,7 @@ export async function listProducts(storeId: string, branchId?: string | null): P
 export async function listTillProducts(storeId: string, branchId?: string | null): Promise<{ products: Product[]; branchId: string | null }> {
   const db = await readDb({ store: storeId, products: "all" });
   const branch = stockBranch(db, storeId, branchId);
-  return { products: activeProducts(db, storeId, branch), branchId: branch === "all" ? null : branch };
+  return { products: await withTillCodes(storeId, activeProducts(db, storeId, branch)), branchId: branch === "all" ? null : branch };
 }
 
 export async function getProduct(storeId: string, id: string, branchId?: string | null): Promise<Product | undefined> {
@@ -355,17 +355,50 @@ type ProductInput = Partial<Product> & {
 };
 
 /** Что нужно прочитать, чтобы сохранить товары: они сами и те, у кого заняты их артикул или штрихкод. */
-function productScope(rows: Array<{ id?: string; sku?: string; barcodes?: string[] }>): Pick<DbScope, "products" | "catalog"> {
+function productScope(rows: Array<{ id?: string; sku?: string; barcodes?: string[]; tillCode?: string | null }>): Pick<DbScope, "products" | "catalog"> {
+  const tillCodes = rows.flatMap((row) => cleanTillCode(row.tillCode) ?? []);
   const barcodes = [...new Set(rows.flatMap((row) => row.barcodes ?? []).map((code) => String(code).trim()).filter(Boolean))];
   return {
-    products: { ids: rows.flatMap((row) => (row.id ? [row.id] : [])), skus: rows.flatMap((row) => (row.sku ? [row.sku] : [])), barcodes },
+    products: { ids: rows.flatMap((row) => (row.id ? [row.id] : [])), skus: rows.flatMap((row) => (row.sku ? [row.sku] : [])), barcodes, tillCodes, weighed: tillCodes.length > 0 },
     catalog: { barcodes },
   };
 }
 
+/** Код на кассе из карточки: пусто, если его стёрли. Занятый другим товаром код назовёт этот товар. */
+function claimTillCode(db: DatabaseShape, storeId: string, ownerId: string | null, raw: string | null): string | null {
+  if (!raw?.trim()) return null;
+  const code = cleanTillCode(raw);
+  if (!code) throw new DomainError("invalid_till_code", 400, "Դրամարկղի կոդը 1-ից 5 թվանշան է", "Код на кассе: от 1 до 5 цифр");
+  const holder = db.products.find((p) => p.storeId === storeId && p.id !== ownerId && p.isActive && (p.tillCode === code || cleanTillCode(p.weightPlu) === code));
+  if (holder) {
+    throw new DomainError("till_code_taken", 409, `${code} կոդն արդեն ունի «${holder.nameHy}» ապրանքը`, `Код ${code} уже у товара «${holder.nameRu || holder.nameHy}»`);
+  }
+  return code;
+}
+
+/** Коды всем товарам магазина, которым они нужны и у которых их ещё нет. Прочитаны должны быть все товары. */
+function giveTillCodes(db: DatabaseShape, storeId: string): Map<string, string> {
+  const given = assignTillCodes(db.products.filter((p) => p.storeId === storeId && p.isActive));
+  for (const product of db.products) {
+    const code = given.get(product.id);
+    if (code) Object.assign(product, { tillCode: code, updatedAt: nowIso() });
+  }
+  return given;
+}
+
+const lacksTillCode = (p: Product) => p.isActive && !tillCodeOf(p) && needsTillCode(p);
+
+/** Дописывает коды, если среди этих товаров есть такие без кода. */
+async function withTillCodes(storeId: string, products: Product[]): Promise<Product[]> {
+  if (!products.some(lacksTillCode)) return products;
+  const given = await mutateDb({ store: storeId, products: "all" }, (db) => giveTillCodes(db, storeId));
+  return products.map((p) => (given.has(p.id) ? { ...p, tillCode: given.get(p.id)! } : p));
+}
+
 export async function upsertProduct(storeId: string, input: ProductInput, branchId?: string | null) {
   await ensureMasterCatalogSeeded();
-  return mutateDb({ store: storeId, ...productScope([input]) }, (db) => upsertProductInDb(db, storeId, input, branchId));
+  const saved = await mutateDb({ store: storeId, ...productScope([input]) }, (db) => upsertProductInDb(db, storeId, input, branchId));
+  return (await withTillCodes(storeId, [saved]))[0]!;
 }
 
 function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInput, branchId?: string | null): Product {
@@ -377,7 +410,10 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
       : db.products.find((p) => p.storeId === storeId && p.sku === input.sku);
     const targetBranch = operationalBranchId(db, storeId, branchId);
     const barcodes = input.barcodes ? claimBarcodes(db, storeId, existing?.id ?? null, input.barcodes, false) : undefined;
+    const tillCode = input.tillCode === undefined ? undefined : claimTillCode(db, storeId, existing?.id ?? null, input.tillCode);
     if (existing) {
+      // пока товар был удалён, его код мог достаться другому
+      if (!existing.isActive && tillCode === undefined) existing.tillCode = null;
       // удалённый товар завели заново
       existing.isActive = true;
       existing.sku = input.sku;
@@ -390,6 +426,7 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
       if (input.costPriceAmd !== undefined) existing.costPriceAmd = input.costPriceAmd;
       existing.minStockQty = input.minStockQty ?? existing.minStockQty;
       existing.weightPlu = input.weightPlu ?? existing.weightPlu;
+      if (tillCode !== undefined) existing.tillCode = tillCode;
       if (input.brand !== undefined) existing.brand = cleanBrand(input.brand);
       if (barcodes) existing.barcodes = barcodes;
       if (input.isQuickTile !== undefined) existing.isQuickTile = Boolean(input.isQuickTile);
@@ -417,6 +454,7 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
       stockQty: input.stockQty ?? 0,
       minStockQty: input.minStockQty ?? 0,
       weightPlu: input.weightPlu ?? null,
+      tillCode: tillCode ?? null,
       brand: cleanBrand(input.brand),
       isActive: true,
       isQuickTile: input.isQuickTile ?? suggestQuickTile(barcodes ?? []),
@@ -1873,6 +1911,7 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
   const ids = new Set<string>();
   const skus = new Set<string>();
   const barcodes = new Set<string>();
+  const tillCodes = new Set<string>();
   const receipts = new Set<string>();
   const shifts = new Set<string>();
   const closing = new Set<string>();
@@ -1906,11 +1945,12 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
       add(ids, p.productId);
       add(skus, String(p.sku ?? p.id ?? p.productId ?? ""));
       if (Array.isArray(p.barcodes)) for (const code of p.barcodes) add(barcodes, String(code).trim());
+      add(tillCodes, cleanTillCode(p.tillCode));
     }
   }
   return {
     store: storeId,
-    products: { ids: [...ids], skus: [...skus], barcodes: [...barcodes] },
+    products: { ids: [...ids], skus: [...skus], barcodes: [...barcodes], tillCodes: [...tillCodes] },
     sales: { receipts: [...receipts], shifts: [...shifts], closing: [...closing], closingOpen: opens, cashOps: [...cashOps], fiscal },
     moves: snapshot ? { all: true } : { batches: events.flatMap((e) => (e?.eventType === "STOCK_MOVED" ? [`${storeId}:${e.idempotencyKey}`] : [])) },
     deliveries: {},
@@ -1925,7 +1965,7 @@ export async function ingestSyncEvents(
   meta?: { deviceId?: string; branchId?: string }
 ) {
   await ensureMasterCatalogSeeded();
-  return mutateDb(eventScope(storeId, events), (db) => {
+  const { saved, ...answer } = await mutateDb(eventScope(storeId, events), (db) => {
     const owner = db.stores.find((s) => s.id === storeId);
     if (owner) assertStoreActive(owner);
     let terminal: Terminal | undefined;
@@ -1976,8 +2016,11 @@ export async function ingestSyncEvents(
       }
       acceptedKeys.push(event.idempotencyKey);
     }
-    return { acceptedKeys, duplicateKeys };
+    const named = new Set(events.flatMap((e) => (e?.eventType === "PRODUCT_UPSERTED" ? [String((e.payload as { id?: unknown } | null)?.id ?? "")] : [])));
+    return { acceptedKeys, duplicateKeys, saved: db.products.filter((p) => named.has(p.id)) };
   });
+  await withTillCodes(storeId, saved);
+  return answer;
 }
 
 /**
@@ -2169,6 +2212,12 @@ function applyOperationalSyncEvent(
   }
 }
 
+/** Код из кассы, если он свободен. Занятый не берём: товар получит следующий, и касса узнает его при сверке. */
+function freeTillCode(db: DatabaseShape, storeId: string, ownerId: string, raw: unknown): string | null {
+  const code = cleanTillCode(raw);
+  return code && !db.products.some((p) => p.storeId === storeId && p.id !== ownerId && p.isActive && p.tillCode === code) ? code : null;
+}
+
 function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: string, event: OutboxEvent, branchId: string): void {
   if (event.eventType !== "PRODUCT_UPSERTED" && event.eventType !== "PRODUCT_DELETED") return;
   const payload = (event.payload ?? {}) as Record<string, unknown>;
@@ -2201,6 +2250,8 @@ function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: 
     if (payload.costPriceAmd !== undefined) existing.costPriceAmd = payload.costPriceAmd == null ? null : Number(payload.costPriceAmd);
     if (payload.weightPlu !== undefined) existing.weightPlu = payload.weightPlu == null ? null : String(payload.weightPlu);
     if (payload.brand !== undefined) existing.brand = cleanBrand(payload.brand);
+    // пустая строка значит, что код стёрли; старая касса его не присылает, а новая до первой сверки ещё не знает
+    if (typeof payload.tillCode === "string" || !existing.isActive) existing.tillCode = freeTillCode(db, storeId, existing.id, payload.tillCode);
     existing.barcodes = barcodes.length ? barcodes : existing.barcodes;
     existing.isQuickTile = payload.isQuickTile === undefined ? existing.isQuickTile : Boolean(payload.isQuickTile);
     existing.isActive = payload.isActive === undefined ? true : Boolean(payload.isActive);
@@ -2225,6 +2276,7 @@ function applyProductSyncEvent(db: Awaited<ReturnType<typeof readDb>>, storeId: 
     stockQty: Number(payload.stockQty ?? 0),
     minStockQty: Number(payload.minStockQty ?? 0),
     weightPlu: payload.weightPlu == null ? null : String(payload.weightPlu),
+    tillCode: freeTillCode(db, storeId, productId, payload.tillCode),
     brand: cleanBrand(payload.brand),
     isActive: true,
     isQuickTile: payload.isQuickTile === undefined ? suggestQuickTile(barcodes) : Boolean(payload.isQuickTile),
@@ -2286,9 +2338,10 @@ export async function pullCatalog(
     }
   }
   const branchId = terminal?.branchId ?? (meta?.branchId ? operationalBranchId(db, storeId, meta.branchId) : defaultBranch(db, storeId)?.id);
-  const products = db.products
-    .filter((p) => p.storeId === storeId && p.updatedAt >= from)
-    .map((p) => overlayProduct(db, p, branchId ?? "all"));
+  const products = await withTillCodes(
+    storeId,
+    db.products.filter((p) => p.storeId === storeId && p.updatedAt >= from).map((p) => overlayProduct(db, p, branchId ?? "all"))
+  );
   const store = owner;
   const catalogVersion = await masterCatalogVersion();
   // общая база отдаётся только когда изменилась: это тысячи строк, а касса спрашивает каждые 15 секунд
@@ -2394,6 +2447,7 @@ export async function importProducts(
       remember(db.products.find((p) => p.id === saved.id)!);
       return saved;
     });
-    return { created, updated: products.length - created, products };
+    const codes = giveTillCodes(db, storeId);
+    return { created, updated: products.length - created, products: products.map((p) => (codes.has(p.id) ? { ...p, tillCode: codes.get(p.id)! } : p)) };
   });
 }

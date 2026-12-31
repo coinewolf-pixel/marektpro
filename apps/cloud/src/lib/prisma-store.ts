@@ -208,6 +208,7 @@ async function loadProducts(client: Tx, scope: DbScope, soldIds: string[]) {
   const or: Prisma.ProductWhereInput[] = [];
   if (pick.skus?.length) or.push({ sku: { in: pick.skus } });
   if (pick.weighed) or.push({ weightPlu: { not: null } });
+  if (pick.tillCodes?.length) or.push({ tillCode: { in: pick.tillCodes } });
   if (pick.updatedFrom !== undefined) or.push(pick.updatedFrom ? { updatedAt: { gte: new Date(pick.updatedFrom) } } : {});
   if (or.length) {
     const known = new Set(products.map((p) => p.id));
@@ -439,6 +440,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     stockQty: num(row.stockQty),
     minStockQty: num(row.minStockQty),
     weightPlu: row.weightPlu,
+    tillCode: row.tillCode ?? null,
     brand: row.brand,
     isActive: row.isActive,
     isQuickTile: Boolean(row.isQuickTile),
@@ -932,6 +934,7 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
     stockQty: row.stockQty,
     minStockQty: row.minStockQty,
     weightPlu: row.weightPlu,
+    tillCode: row.tillCode ?? null,
     brand: row.brand,
     isActive: row.isActive,
     isQuickTile: Boolean(row.isQuickTile),

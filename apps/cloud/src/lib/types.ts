@@ -117,6 +117,8 @@ export interface Product {
   stockQty: number;
   minStockQty: number;
   weightPlu: string | null;
+  /** Короткий код на кассе. Товарам без штрихкода ставится сам. */
+  tillCode?: string | null;
   /** Фирма или марка. */
   brand: string;
   isActive: boolean;

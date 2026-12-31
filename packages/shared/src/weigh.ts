@@ -2,6 +2,12 @@ import { lineMoney, roundQuantity } from "./money.js";
 
 /** Товар, который отмеряют: у него дробное количество. Единицу на кассе могли вписать и по-русски. */
 const MEASURED = new Set(["կգ", "գ", "լ", "մ", "кг", "г", "гр", "л", "м", "kg", "g", "l", "m"]);
+/** Единицы, из которых выбирают в карточке товара. В чек уходит армянское значение. */
+export const UNITS = ["հատ", "կգ", "գ", "լ", "մ"] as const;
+const UNIT_WORDS: Record<string, string> = { "шт": "հատ", "шт.": "հատ", "кг": "կգ", "г": "գ", "гр": "գ", "л": "լ", "м": "մ" };
+/** Единица, вписанная когда-то по-русски, становится такой же, как у остальных товаров. */
+export const cleanUnit = (unit: string): string => UNIT_WORDS[unit.trim().toLowerCase()] ?? unit;
+
 export const isMeasured = (unit: string): boolean => MEASURED.has(unit.trim().toLowerCase());
 
 /** Больше одного чека не бывает; заодно штрихкод, попавший в поле веса, не станет тоннами. */

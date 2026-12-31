@@ -1,11 +1,12 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { generateInternalBarcode, plainBarcode, suggestQuickTile } from "@marketpro/shared";
+import { UNITS, cleanUnit, generateInternalBarcode, needsTillCode, plainBarcode, suggestQuickTile } from "@marketpro/shared";
 import { AtgField } from "@/components/AtgField";
 import { useLocale } from "@/components/LocaleProvider";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon } from "@/components/Icon";
+import { unitLabel } from "@/lib/units";
 
 export interface CabinetProduct {
   id: string;
@@ -21,6 +22,7 @@ export interface CabinetProduct {
   minStockQty: number;
   barcodes: string[];
   weightPlu?: string | null;
+  tillCode?: string | null;
   brand?: string;
   isQuickTile?: boolean;
 }
@@ -57,6 +59,7 @@ export const EMPTY_PRODUCT = {
   minStockQty: 0,
   barcodes: "",
   weightPlu: "",
+  tillCode: "",
   brand: "",
   isQuickTile: false,
 };
@@ -71,12 +74,13 @@ export function productToForm(product: CabinetProduct): ProductForm {
     nameRu: product.nameRu,
     adgCode: product.adgCode,
     dep: product.dep,
-    unit: product.unit,
+    unit: cleanUnit(product.unit),
     salePriceAmd: product.salePriceAmd,
     costPriceAmd: product.costPriceAmd ?? null,
     minStockQty: product.minStockQty,
     barcodes: product.barcodes.join(", "),
     weightPlu: product.weightPlu ?? "",
+    tillCode: product.tillCode ?? "",
     brand: product.brand ?? "",
     isQuickTile: Boolean(product.isQuickTile),
   };
@@ -189,6 +193,9 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
   useEffect(() => {
     if (!initial.id) void fillByBarcode(splitCodes(initial.barcodes)[0] ?? "");
   }, [initial]);
+
+  /** Без штрихкода или на вес: код на кассе товар получит сам. */
+  const codeless = needsTillCode({ unit: form.unit, barcodes: splitCodes(form.barcodes) }) && !form.weightPlu.trim();
 
   async function onSave(event: FormEvent) {
     event.preventDefault();
@@ -312,6 +319,16 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                 />
               </label>
             ) : null}
+            <label className="field" title={t("codes.fieldHint")}>
+              {t("codes.field")}
+              <input
+                value={form.tillCode}
+                inputMode="numeric"
+                maxLength={5}
+                placeholder={codeless ? t("codes.auto") : ""}
+                onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, tillCode: e.target.value.replace(/\D/g, "") })}
+              />
+            </label>
             <label className="field">
               {t("products.sku")}
               <input value={form.sku} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, sku: e.target.value })} />
@@ -332,11 +349,11 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
             <label className="field">
               {t("products.unit")}
               <select value={form.unit} onChange={(e: { target: HTMLSelectElement }) => setForm({ ...form, unit: e.target.value })}>
-                <option value="հատ">{t("unit.pcs")}</option>
-                <option value="կգ">{t("unit.kg")}</option>
-                <option value="գ">{t("unit.g")}</option>
-                <option value="լ">{t("unit.l")}</option>
-                <option value="մ">{t("unit.m")}</option>
+                {[...new Set([...UNITS, form.unit])].map((unit) => (
+                  <option key={unit} value={unit}>
+                    {unitLabel(unit, t)}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="check">
