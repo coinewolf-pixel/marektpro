@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as openStatus } from "../../app/api/admin/catalog/open/route";
 import { GET as lookup } from "../../app/api/catalog/lookup/route";
-import { missedBarcodes, recall, remember } from "../barcode-journal";
+import { missedBarcodes, nextLater, recall, remember } from "../barcode-journal";
 import { isWorldBarcode, lookupOnline } from "../barcode-online";
 import { sureForShelf } from "../classifiers";
 import { getStore, listProducts, registerStore, upsertProduct } from "../domain";
@@ -17,7 +17,7 @@ const JUICE = "4860008432199";
 const WATER = "4850013000094";
 const UNKNOWN = "48517867";
 
-type Answers = Record<string, { kz?: unknown; world?: unknown; shelf?: { hy: unknown[]; ru: unknown[] }; status?: number }>;
+type Answers = Record<string, { kz?: unknown; world?: unknown; shelf?: { hy: unknown[]; ru: unknown[] }; register?: { a: string; r: string }; people?: string; status?: number }>;
 /** Каталоги отвечают так, как настоящие: казахстанский списком, мировой карточкой или 404, магазины найденными товарами. */
 function catalogs(answers: Answers) {
   const calls: string[] = [];
@@ -25,6 +25,8 @@ function catalogs(answers: Answers) {
     calls.push(input);
     const code = /(\d{8,14})(&|$)/.exec(input)![1]!;
     const answer = answers[code] ?? {};
+    if (input.includes("brand.am")) return new Response(answer.register?.[new URL(input).searchParams.get("l") as "a" | "r"] ?? "<html>нет</html>", { status: answer.status ?? 200 });
+    if (input.includes("barcode-list.ru")) return new Response(answer.people ?? "<html></html>", { status: answer.status ?? 200 });
     if (answer.status) return new Response("", { status: answer.status });
     if (input.includes("nct.gov.kz")) return Response.json(answer.kz ?? []);
     if (input.includes("api.buy.am")) return Response.json({ code: 200, data: { products: { items: answer.shelf?.[new Headers(init?.headers).get("content-language") as "hy" | "ru"] ?? [] } } });
@@ -40,6 +42,9 @@ beforeEach(async () => {
   vi.stubEnv("STORAGE_DIR", mkdtempSync(path.join(os.tmpdir(), "mp-online-")));
   vi.stubEnv("BARCODE_ONLINE", "on");
   shared("barcode-online", () => new Map()).clear();
+  const turn = shared("barcode-list-turn", () => ({ next: 0, timer: null as ReturnType<typeof setTimeout> | null }));
+  if (turn.timer) clearTimeout(turn.timer);
+  Object.assign(turn, { next: 0, timer: null });
   await resetFileStoreForTestsAsync(emptyDatabase());
 });
 afterEach(() => {
@@ -60,9 +65,9 @@ describe("поиск во внешних каталогах", () => {
     });
     const first = await lookupOnline(WATER, fetchImpl);
     expect(first).toMatchObject({ name: "Минеральная вода Джермук 1 л", brand: "Jermuk", source: "kazakhstan_catalog" });
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(7);
     expect(await lookupOnline(WATER, fetchImpl)).toEqual(first);
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(7);
   });
 
   it("у магазинов Армении берёт готовые названия на двух языках, марку без формы компании и код ԱՏԳ по первому слову", async () => {
@@ -81,10 +86,49 @@ describe("поиск во внешних каталогах", () => {
     expect(openToPublicItem(found!)).toMatchObject({ nameHy: found!.nameHy, nameRu: found!.name, brand: "Pink Berry", atgCode: "2105" });
   });
 
+  it("товар маленького армянского производителя берёт в Регистре: марка из названия, а имя предпринимателя не марка", async () => {
+    const card = (name: string, maker: string, label: string, sections: string[]) =>
+      `<a class="linkpath">${sections[0]}</a> <a class="linkpath">${sections[1]}</a><TABLE><TR><TD><H1 class="GN1">${name}</H1><H2 class="EAN">BarCode: 5853431600128</H2><Table><TR><TD><span class="GParN">${label}</span></TD><TD><span class="GParVal">${maker} </span></TD></TR></Table>`;
+    const answer = (name: string) => ({
+      a: card(name, "ՆՈՐԱ ԳՐԻԳՈՐՅԱՆ ԱՁ", "Արտադրող՝", ["Քաղցրավենիք", "Ընկուզեղեն, չրեր"]),
+      r: card("Миндаль соленый, жареный БАКА 90 г", "ИП НОРА ГРИГОРЯН", "Производитель:", ["Сладости", "Орехи, сухофрукты"]),
+    });
+    const one = catalogs({ "5853431600128": { register: answer("Նուշ աղի, բոված ԲԱԿԱ 90 գր") } });
+    expect(await lookupOnline("5853431600128", one.fetchImpl)).toMatchObject({ nameHy: "Նուշ աղի, բոված ԲԱԿԱ 90 գ", name: "Миндаль соленый, жареный БАКА 90 г", brand: "ԲԱԿԱ", section: ["Ընկուզեղեն, չրեր", "Орехи, сухофрукты"], source: "brand_am" });
+  });
+
+  it("barcode-list.ru спрашивает не чаще раза в десять секунд, остальное доспрашивает сам", async () => {
+    const row = (code: string, name: string, votes: number) => `<tr><td>1</td><td>${code}</td><td><a>${name}</a></td><td>ШТ.</td><td>${votes}</td></tr>`;
+    const [olives, coffee] = ["4813515006018", "4607001773030"];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { fetchImpl, calls } = catalogs({
+        [olives]: { people: row(olives, "МАСЛИНЫ", 1) + row(olives, "МАСЛИНЫ VITLY БЕЗ КОСТОЧКИ 280 ГР", 3) + row("4813515006001", "ОЛИВКИ", 9) },
+        [coffee]: { people: row(coffee, "КОФЕ &quot;МОНАРХ&quot; 190ГР МРЦ 290", 1) },
+      });
+      expect(await lookupOnline(olives, fetchImpl)).toMatchObject({ name: "Маслины Vitly без косточки 280 г", source: "barcode_list" });
+      expect(await lookupOnline(coffee, fetchImpl)).toBeNull();
+      // остальные каталоги уже ответили: второй раз их не спрашиваем, а этот код ждёт очереди
+      expect(recall(coffee)).toBeNull();
+      expect(nextLater()).toBe(coffee);
+      await vi.advanceTimersByTimeAsync(11_000);
+      await vi.waitFor(() => expect(recall(coffee)).toMatchObject({ name: "Кофе Монарх 190 г", brand: "Монарх" }));
+      expect(nextLater()).toBeNull();
+      expect(calls.filter((url) => url.includes("barcode-list.ru"))).toHaveLength(2);
+      expect(missedBarcodes()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("названия на двух языках спорят: код ԱՏԳ выбирает человек", () => {
     expect(sureForShelf("Հյութ Sandora 1 լ խնձոր", "Сок Sandora 1 л яблоко")).toBe("2009");
     expect(sureForShelf("Կպչուն ժապավեն Careplast 20 հատ", "Полоски первой помощи Careplast 20 шт")).not.toBe("3919");
     expect(sureForShelf("Նեկտար Sandora մանգո", "Нектар Sandora манго")).toBe("");
+    // «мел.» это «мелочи», а не мел
+    expect(sureForShelf("Զամբյուղ Haixin 34x24x18 սմ", "Корзина д/мел. Haixin 34x24x18 см")).not.toBe("9609");
+    expect(sureForShelf("Բերանի խոռոչի ողողիչ Գամ 300 մլ", "Опол.д/рта Gum 300 мл", ["Բերանի խոռոչի ողողիչ", "Ополаскиватель для полости рта"])).toBe("3306");
+    expect(sureForShelf("Միցելյար ջուր Լ Օրեալ 200 մլ", "Мицелярная вода Loreal 200 мл")).toBe("3304");
   });
 
   it("когда появился новый каталог, ненайденное спрашивает заново, не дожидаясь трёх дней", () => {
@@ -121,10 +165,12 @@ describe("поиск во внешних каталогах", () => {
     expect(missedBarcodes()).toMatchObject([{ barcode: UNKNOWN, asks: 1 }]);
     await lookupOnline(UNKNOWN, down.fetchImpl);
     await lookupOnline(UNKNOWN, down.fetchImpl);
-    expect(quiet).toHaveBeenCalledTimes(3);
+    expect(quiet).toHaveBeenCalledTimes(4);
     // после трёх отказов подряд каталог какое-то время не трогаем
     await lookupOnline(UNKNOWN, down.fetchImpl);
-    expect(down.calls).toHaveLength(12);
+    // barcode-list.ru не чаще раза в десять секунд
+    expect(down.calls.filter((url) => url.includes("barcode-list.ru"))).toHaveLength(1);
+    expect(down.calls).toHaveLength(19);
     quiet.mockRestore();
   });
 
@@ -132,7 +178,7 @@ describe("поиск во внешних каталогах", () => {
     const { fetchImpl, calls } = catalogs({});
     expect(await lookupOnline(UNKNOWN, fetchImpl)).toBeNull();
     expect(await lookupOnline(UNKNOWN, fetchImpl)).toBeNull();
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(7);
     expect(missedBarcodes()).toMatchObject([{ barcode: UNKNOWN, asks: 2 }]);
     expect(recall(UNKNOWN, Date.now() + 4 * 24 * 3_600_000)).toBeUndefined();
   });

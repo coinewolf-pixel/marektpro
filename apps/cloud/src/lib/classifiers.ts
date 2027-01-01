@@ -64,15 +64,25 @@ export function sureForName(nameHy: string, nameRu = ""): string {
   return sureClassifier(loadClassifiers(), nameHy, nameRu);
 }
 
+const firstWord = (name: string) => name.split(/[\s,]/)[0]!;
+/** «Корзина д/мел.»: обрывок слова похож на «мел», а это мелочи. */
+const withoutCuts = (name: string) => name.replace(/(^|[\s/])[а-яё]+\.(?=\s|\S|$)/giu, "$1").replace(/(^|\s)[дсбв]\/\S*/giu, " ");
+/** Еда и не еда: группы 01–24 и остальные. */
+const isFood = (code: string) => Number(code.slice(0, 2)) <= 24;
+
 /**
  * То же для названия, которое на обоих языках написал магазин: «Պաղպաղակ … վանիլ, շոկոլադ» это мороженое, а не шоколад.
  * Первое слово называет сам товар; если оно на двух языках даёт один код, остальные слова это вкус и начинка.
+ * section: отдел, в котором товар лежит у магазина. Ополаскиватель Gum из отдела «Гигиена рта» не может быть жвачкой.
  */
-export function sureForShelf(nameHy: string, nameRu: string): string {
-  const [hy, ru] = [nameHy, nameRu].map((name) => sureForName(name.split(/[\s,]/)[0]!, name.split(/[\s,]/)[0]!));
+export function sureForShelf(nameHy: string, nameRu: string, section: readonly string[] = []): string {
+  const ruName = withoutCuts(nameRu);
+  const [hy, ru] = [nameHy, ruName].map((name) => sureForName(firstWord(name), firstWord(name)));
   const head = hy && hy === ru ? hy : "";
-  const whole = sureForName(nameHy, nameRu);
-  return head && whole && head !== whole ? "" : whole || head;
+  const whole = sureForName(nameHy, ruName);
+  const code = head && whole && head !== whole ? "" : whole || head;
+  const shelf = code && section[0] ? sureForName(section[0], section[1] ?? "") : "";
+  return shelf && isFood(shelf) !== isFood(code) ? "" : code;
 }
 
 export function isOfficialClassifierCode(code: string): boolean {

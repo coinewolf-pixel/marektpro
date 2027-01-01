@@ -19,7 +19,7 @@ export interface MissedBarcode {
 /** Товар появляется в каталогах позже, чем на полке, поэтому ненайденное спрашиваем снова. */
 const ASK_AGAIN_MS = 3 * 24 * 3_600_000;
 /** Увеличить, когда добавлен новый каталог: всё ненайденное спросим заново сразу. */
-const CATALOGS_VERSION = 2;
+const CATALOGS_VERSION = 3;
 const memory = shared("barcode-journal", () => ({ db: null as DatabaseSync | null, openedFor: "" }));
 
 function journal(): DatabaseSync {
@@ -32,7 +32,11 @@ function journal(): DatabaseSync {
     CREATE TABLE IF NOT EXISTS asked (barcode TEXT PRIMARY KEY, product TEXT, asks INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL, checked_at TEXT);
     CREATE INDEX IF NOT EXISTS asked_missing ON asked (asks DESC) WHERE product IS NULL`);
   const { user_version: seen } = db.prepare("PRAGMA user_version").get() as { user_version: number };
-  if (seen < CATALOGS_VERSION) db.exec(`UPDATE asked SET checked_at = NULL WHERE product IS NULL; PRAGMA user_version = ${CATALOGS_VERSION}`);
+  if (seen < CATALOGS_VERSION) {
+    const columns = db.prepare("SELECT name FROM pragma_table_info('asked')").all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "later")) db.exec("ALTER TABLE asked ADD COLUMN later INTEGER NOT NULL DEFAULT 0");
+    db.exec(`UPDATE asked SET checked_at = NULL, later = 1 WHERE product IS NULL; PRAGMA user_version = ${CATALOGS_VERSION}`);
+  }
   memory.db?.close();
   memory.db = db;
   memory.openedFor = file;
@@ -52,13 +56,28 @@ export function remember(barcode: string, product: OpenProduct | null, checked =
   journal()
     .prepare(
       `INSERT INTO asked (barcode, product, asks, last_at, checked_at) VALUES (?, ?, 1, ?, ?)
-       ON CONFLICT (barcode) DO UPDATE SET product = excluded.product, asks = asks + 1, last_at = excluded.last_at, checked_at = coalesce(excluded.checked_at, checked_at)`
+       ON CONFLICT (barcode) DO UPDATE SET product = excluded.product, asks = asks + 1, last_at = excluded.last_at, checked_at = coalesce(excluded.checked_at, checked_at), later = 0`
     )
     .run(barcode, product ? JSON.stringify(product) : null, at, checked ? at : null);
 }
 
 export function noteAsk(barcode: string, now = new Date()): void {
   journal().prepare("UPDATE asked SET asks = asks + 1, last_at = ? WHERE barcode = ?").run(now.toISOString(), barcode);
+}
+
+/** Каталог, который просит спрашивать редко, до этого кода ещё не дошёл. Очередь переживает перезапуск сайта. */
+export function askLater(barcode: string): void {
+  journal().prepare("UPDATE asked SET later = 1 WHERE barcode = ? AND product IS NULL").run(barcode);
+}
+
+export function nextLater(): string | null {
+  const row = journal().prepare("SELECT barcode FROM asked WHERE later = 1 AND product IS NULL ORDER BY last_at DESC LIMIT 1").get() as { barcode: string } | undefined;
+  return row?.barcode ?? null;
+}
+
+/** Ответ на отложенный вопрос. Числа запросов магазинов он не меняет. */
+export function settleLater(barcode: string, product: OpenProduct | null): void {
+  journal().prepare("UPDATE asked SET later = 0, product = coalesce(?, product) WHERE barcode = ?").run(product ? JSON.stringify(product) : null, barcode);
 }
 
 export function missedBarcodes(limit = 500): MissedBarcode[] {

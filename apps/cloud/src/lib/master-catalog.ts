@@ -112,7 +112,7 @@ export function openToPublicItem(item: OpenProduct): PublicMasterCatalogItem {
     ...names,
     unit: "հատ",
     // код выбираем по названию источника: армянский перевод ради кода не проверяли
-    atgCode: item.atgCode || (item.nameHy ? sureForShelf(item.nameHy, name) : translated ? sureForName(names.nameHy, `${names.nameRu} ${name}`) : sureForName(name, name)),
+    atgCode: item.atgCode || (item.nameHy ? sureForShelf(item.nameHy, name, item.section) : translated ? sureForName(names.nameHy, `${names.nameRu} ${name}`) : sureForName(name, name)),
     category: item.category,
     categoryHy: item.category,
     categoryRu: item.category,
