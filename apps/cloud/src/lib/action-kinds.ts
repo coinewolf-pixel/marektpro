@@ -1,7 +1,7 @@
 /** Что попадает в журнал действий. Первые записывает сам сайт, остальные уже есть в чеках, сменах и на складе. */
 export const ACTION_KINDS = [
   "price", "product_new", "product_edit", "product_delete",
-  "return", "discount",
+  "return", "discount", "rule_new", "rule_edit", "rule_delete", "card_new", "card_edit", "card_delete",
   "writeoff", "receive", "count", "supplier_return", "doc_cancel",
   "shift_open", "shift_close", "cash_in", "cash_out",
   "staff_new", "staff_role", "staff_secret", "staff_remove", "settings",
@@ -11,7 +11,7 @@ export type ActionKind = (typeof ACTION_KINDS)[number];
 export const ACTION_GROUPS = {
   prices: ["price"],
   goods: ["product_new", "product_edit", "product_delete"],
-  returns: ["return", "discount"],
+  returns: ["return", "discount", "rule_new", "rule_edit", "rule_delete", "card_new", "card_edit", "card_delete"],
   stock: ["writeoff", "receive", "count", "supplier_return", "doc_cancel"],
   till: ["shift_open", "shift_close", "cash_in", "cash_out"],
   people: ["staff_new", "staff_role", "staff_secret", "staff_remove", "settings"],
@@ -22,6 +22,7 @@ export type ActionGroup = keyof typeof ACTION_GROUPS;
 export const ACTION_FIELDS = [
   "salePriceAmd", "costPriceAmd", "nameHy", "nameRu", "adgCode", "dep", "unit", "brand", "barcodes", "weightPlu",
   "role", "pin", "password", "name", "address", "phone", "taxRegime", "defaultDep", "hdmHost", "hdmPort", "hdmCrn", "useExtPOS",
+  "pct", "code", "isActive", "cashierDiscountMax", "newCardPct",
 ] as const;
 export type ActionField = (typeof ACTION_FIELDS)[number];
 

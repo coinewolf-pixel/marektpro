@@ -44,6 +44,8 @@ async function deleteFromPrisma(storeId: string, organizationId: string): Promis
     await tx.moneyLine.deleteMany(where);
     await tx.taxQuarter.deleteMany(where);
     await tx.actionLog.deleteMany(where);
+    await tx.discountRule.deleteMany(where);
+    await tx.customer.deleteMany(where);
     await tx.taxInvoice.deleteMany(where);
     await tx.taxAccount.deleteMany(where);
     await tx.accountantAccess.deleteMany(where);
@@ -83,6 +85,8 @@ function deleteFromMemory(db: DatabaseShape, storeId: string, organizationId: st
   db.moneyLines = db.moneyLines.filter(other);
   db.taxQuarters = db.taxQuarters.filter(other);
   db.actions = db.actions.filter(other);
+  db.discountRules = db.discountRules.filter(other);
+  db.customers = db.customers.filter(other);
   db.syncEvents = db.syncEvents.filter(other);
   db.shifts = db.shifts.filter(other);
   db.branchStock = db.branchStock.filter((row) => !branches.has(row.branchId));

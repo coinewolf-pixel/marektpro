@@ -36,6 +36,13 @@ import {
   tillCodeOf,
   trimMarks,
   verifyGtin,
+  applyDiscounts,
+  cardByCode,
+  discountName,
+  NO_DISCOUNTS,
+  sumMoney,
+  type CustomerCard,
+  type Discounts,
 } from "@marketpro/shared";
 import { HidKeyboardWedgeScanner, listenForScans } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
@@ -72,6 +79,7 @@ import { SectionList, SectionRow, useSections } from "./Sections";
 import { TaxCard } from "./TaxCard";
 import { ThemeToggle } from "./ThemeToggle";
 import { CodeList } from "./CodeList";
+import { CustomerPicker } from "./CustomerPicker";
 import { ReadyGoods } from "./ReadyGoods";
 import { Weigh } from "./Weigh";
 import { DeviceSalesCard } from "./DeviceSalesCard";
@@ -126,6 +134,9 @@ function roleLabel(locale: Locale, role: Role): string {
   if (role === "manager") return dt(locale, "role.manager");
   return dt(locale, "role.owner");
 }
+
+/** Чья карта стоит в отложенном чеке. */
+const cardOf = (discounts: Discounts, lines: CartLine[]): CustomerCard | null => discounts.customers.find((c) => c.id === lines.find((l) => l.cardId)?.cardId) ?? null;
 
 export function App() {
   const api = window.marketpro;
@@ -196,7 +207,11 @@ export function App() {
   const [weighing, setWeighing] = useState<{ product: ProductRecord; note?: string } | null>(null);
   /** Открыт «Список кодов». */
   const [codesOpen, setCodesOpen] = useState(false);
-  const busyScreen = showPinSwitch || asking || newGoods !== null || weighing !== null || codesOpen;
+  const [discounts, setDiscounts] = useState<Discounts>(NO_DISCOUNTS);
+  /** Покупатель с картой в открытом чеке. */
+  const [customer, setCustomer] = useState<CustomerCard | null>(null);
+  const [pickingCard, setPickingCard] = useState(false);
+  const busyScreen = showPinSwitch || asking || newGoods !== null || weighing !== null || codesOpen || pickingCard;
 
   const canSell = user ? hasPermission(user.role, "pos") : false;
   const cabinetAction = useDeviceAction(locale);
@@ -209,7 +224,12 @@ export function App() {
   const refreshCatalog = useCallback(async () => {
     setProducts(await api.listProducts());
     void loadAlerts();
-    if (canSell) setQueues(await api.listQueues());
+    if (canSell) {
+      setQueues(await api.listQueues());
+      // прежний объект, если ничего не изменилось: открытый чек зря не пересчитывается
+      const next = await api.discounts();
+      setDiscounts((now) => (now.version === next.version && now.customers.length === next.customers.length ? now : next));
+    }
   }, [api, canSell, loadAlerts]);
 
   const refreshStatus = useCallback(async () => {
@@ -244,7 +264,12 @@ export function App() {
         const list = await api.listQueues();
         setQueues(list);
         const q1 = list.find((q) => q.slot === 1);
-        if (q1) setCart(q1.items);
+        const known = await api.discounts();
+        setDiscounts(known);
+        if (q1) {
+          setCart(q1.items);
+          setCustomer(cardOf(known, q1.items));
+        }
       }
     }
     await refreshStatus();
@@ -300,14 +325,37 @@ export function App() {
   }, [canSell, gate, loadUnsure]);
 
   const persistCart = useCallback(
-    async (next: CartLine[], nextSlot = slot) => {
+    async (lines: CartLine[], card: CustomerCard | null = customer) => {
+      const byId = new Map(products.map((p) => [p.id, p]));
+      // скидки по правилам и карте ставятся здесь: это единственное место, через которое меняется чек
+      const next = applyDiscounts(lines, { discounts, card, goods: (id) => byId.get(id) ?? lines.find((l) => l.productId === id), now: Date.now() }).map(({ cardId: _old, ...line }) => ({
+        ...line,
+        lineTotalAmd: lineTotalAmd(line.qty, line.unitPriceAmd, line.discountPct),
+        ...(card ? { cardId: card.id } : {}),
+      }));
       setCart(next);
       setSuccessNote((banner) => successBannerAfterCartChange(banner, next));
-      await api.saveQueue(nextSlot, next);
+      await api.saveQueue(slot, next);
       setQueues(await api.listQueues());
     },
-    [api, slot]
+    [api, customer, discounts, products, slot]
   );
+
+  const pickCustomer = (card: CustomerCard | null) => {
+    setPickingCard(false);
+    setCustomer(card);
+    setError(null);
+    if (card) {
+      setLastScan(`${card.name} · ${card.pct} %`);
+      setDiscounts((now) => (now.customers.some((c) => c.id === card.id) ? now : { ...now, customers: [...now.customers, card] }));
+    }
+    void persistCart(cart, card);
+  };
+
+  // владелец изменил скидки, пока чек открыт: кассир видит новую сумму до оплаты
+  useEffect(() => {
+    if (cart.length > 0 && !printingRef.current) void persistCart(cart);
+  }, [discounts]);
 
   const addProduct = useCallback(
     async (product: ProductRecord, qty = 1, mark?: string) => {
@@ -382,6 +430,11 @@ export function App() {
       }
       const mark = parseEmark(barcode)?.code;
       const code = plainBarcode(barcode);
+      const card = mark ? undefined : cardByCode(discounts.customers, barcode) ?? cardByCode(discounts.customers, code);
+      if (card) {
+        setQuery("");
+        return pickCustomer(card);
+      }
       // штрихкод обязан совпасть целиком: поиск по части кода положил бы в чек чужой товар
       const isCode = /^\d{8,}$/.test(code);
       const again = oddCode.current === code;
@@ -415,7 +468,7 @@ export function App() {
         if (isCode) setQuery("");
       }
     },
-    [addProduct, api, cart, locale, payFailed, products, user]
+    [addProduct, api, cart, discounts, locale, payFailed, products, user]
   );
 
   // добавленный товар всегда на виду, даже когда чек длиннее экрана
@@ -464,6 +517,7 @@ export function App() {
     setSlot(nextSlot);
     const nextCart = loaded?.items ?? [];
     setCart(nextCart);
+    setCustomer(cardOf(discounts, nextCart));
     setSuccessNote((banner) => successBannerAfterCartChange(banner, nextCart));
     setQueues(await api.listQueues());
   };
@@ -516,13 +570,15 @@ export function App() {
         cashAmd,
         cardAmd,
         tenderedAmd: method === "cash" || method === "mixed" ? effectiveTenderedAmd(tendered, cashDue) : 0,
+        customerId: customer?.id ?? null,
       });
       if (!result.fiscal?.rseq || !result.fiscal.crn || !result.fiscal.fiscal) {
         throw new Error("HDM_MISSING_FISCAL");
       }
       // листок необязателен: чек на ՀԴՄ уже напечатан
       if (settings?.printerHost) void printSlip(locale, result).catch(() => undefined);
-      await persistCart(cartAfterFiscalCheckout(cart, "confirmed"));
+      await persistCart(cartAfterFiscalCheckout(cart, "confirmed"), null);
+      setCustomer(null);
       await refreshCatalog();
       setTenderInput("");
       setPayment("cash");
@@ -576,7 +632,11 @@ export function App() {
         if (showPinSwitch) setShowPinSwitch(false);
         else if (weighing) setWeighing(null);
         else if (codesOpen) setCodesOpen(false);
-        else if (!yielded) void persistCart([]);
+        else if (pickingCard) setPickingCard(false);
+        else if (!yielded) {
+          setCustomer(null);
+          void persistCart([], null);
+        }
       } else if (e.key === "Enter" && tab === "pos" && !busyScreen) {
         const target = e.target as HTMLElement;
         if (yielded) return;
@@ -637,8 +697,11 @@ export function App() {
 
   const removeMark = (idx: number, code: string) => void persistCart(cart.map((l, i) => (i === idx ? { ...l, marks: l.marks?.filter((mark) => mark !== code) } : l)));
 
+  const maxDiscount = user?.role === "cashier" ? discounts.cashierMax : 100;
+  const savedAmd = sumMoney(cart.map((l) => roundMoney(l.qty * l.unitPriceAmd) - l.lineTotalAmd));
+  /** Пустое поле возвращает скидку по правилам. */
   const setDiscount = (idx: number, discountPct: number) =>
-    void persistCart(cart.map((l, i) => (i === idx ? { ...l, discountPct, lineTotalAmd: lineTotalAmd(l.qty, l.unitPriceAmd, discountPct) } : l)));
+    void persistCart(cart.map((l, i) => (i === idx ? { ...l, discountPct, discountBy: discountPct > 0 ? "manual" : undefined } : l)));
 
   const lowNote = (line: CartLine) => {
     const product = products.find((p) => p.id === line.productId);
@@ -851,6 +914,8 @@ export function App() {
                     locale={locale}
                     line={line}
                     low={lowNote(line)}
+                    auto={line.discountBy === "card" ? dt(locale, "disc.byCard") : discountName(line.discountBy, discounts.rules)}
+                    maxDiscount={maxDiscount}
                     onQty={(qty) => setQty(idx, qty)}
                     onDiscount={(percent) => setDiscount(idx, percent)}
                     onRemove={() => void persistCart(cart.filter((_, i) => i !== idx))}
@@ -903,6 +968,16 @@ export function App() {
               )}
             </div>
             {notes}
+            {customer ? (
+              <div className="till-customer on">
+                <Icon name="card" />
+                <span><b>{customer.name}</b>{customer.pct} %</span>
+                <button className="icon-btn" title={dt(locale, "disc.removeCard")} aria-label={dt(locale, "disc.removeCard")} onClick={() => pickCustomer(null)}><Icon name="close" size={18} /></button>
+              </div>
+            ) : discounts.customers.length > 0 || discounts.newCardPct > 0 ? (
+              <button className="till-customer" onClick={() => setPickingCard(true)}><Icon name="card" />{dt(locale, "disc.card")}</button>
+            ) : null}
+            {savedAmd > 0 ? <p className="till-saved">{dt(locale, "disc.saved")} <b>{formatAmdAmount(savedAmd)} ֏</b></p> : null}
             <div className="till-total"><span>{dt(locale, "pay.total")}</span><strong>{formatAmdAmount(total)} ֏</strong></div>
             <div className="methods" role="group">
               {PAY_METHODS.map((m) => (
@@ -1004,6 +1079,9 @@ export function App() {
         </div>
       )}
 
+      {pickingCard && !printing && (
+        <CustomerPicker locale={locale} customers={discounts.customers} newCardPct={discounts.newCardPct} onPick={pickCustomer} onClose={() => setPickingCard(false)} />
+      )}
       {codesOpen && !printing && (
         <CodeList
           locale={locale}
@@ -1050,7 +1128,10 @@ export function App() {
             setPayFailed(false);
             if (!printed) return;
             // чек вышел: корзина уже продана, второй раз её пробивать нельзя
-            if (job?.kind === "sale" && job.totalAmd === total) void persistCart([]);
+            if (job?.kind === "sale" && job.totalAmd === total) {
+              setCustomer(null);
+              void persistCart([], null);
+            }
             setTenderInput("");
             setSuccessNote(dt(locale, "pay.successReady"));
             void refreshCatalog();

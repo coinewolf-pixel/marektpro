@@ -8,6 +8,8 @@ import {
   saveQueue,
 } from "@/lib/domain";
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
+import { discountedLines, issueCard, tillDiscounts } from "@/lib/discounts";
+import { DomainError } from "@/lib/domain-error";
 import { requirePermission, requireSession, scopedBranchId, scopedTerminalId, stripCost } from "@/lib/rbac-http";
 import { enqueueJob, onlineTills } from "@/lib/print-bridge";
 import { tillStockAlerts } from "@/lib/till-stock";
@@ -36,6 +38,8 @@ export async function GET(request: Request) {
     products: goods.products.map((p) => stripCost(session.role, p)),
     alerts: await tillStockAlerts(session.storeId, goods.branchId, goods.products),
     queues: await getQueues(session.storeId, branchId),
+    discounts: await tillDiscounts(session.storeId),
+    role: session.role,
     tills: availableTills(session, branchId),
     branches: await listStoreBranches(session.storeId),
   });
@@ -49,8 +53,14 @@ export async function POST(request: Request) {
   }
   try {
     const body = await readJson<{
-      action: "sale" | "queue" | "openShift";
+      action: "sale" | "queue" | "openShift" | "card";
       lines?: QueueLine[];
+      customerId?: string | null;
+      /** Сумма, которую видит кассир. */
+      totalAmd?: number;
+      name?: string;
+      phone?: string;
+      code?: string;
       cashAmd?: number;
       cardAmd?: number;
       paymentMethod?: "cash" | "card" | "mixed";
@@ -62,6 +72,7 @@ export async function POST(request: Request) {
       branchId?: string;
     }>(request);
 
+    if (body.action === "card") return ok({ card: await issueCard(session.storeId, body) });
     if (body.action === "openShift" || body.action === "sale") {
       const till = availableTills(session, body.branchId).find((t) => t.terminalId === body.terminalId);
       if (!till) return ok({ error: "till_offline" }, 409);
@@ -79,13 +90,20 @@ export async function POST(request: Request) {
       }
 
       const method = body.paymentMethod ?? "cash";
-      const lines = (body.lines ?? []).filter((l) => l.qty > 0);
-      if (lines.length === 0) return ok({ error: "empty_cart" }, 400);
-      if (lines.some((l) => l.marks?.some((code) => parseEmark(String(code))?.code !== code))) return ok({ error: "EMARK_REJECTED" }, 400);
+      const asked = (body.lines ?? []).filter((l) => l.qty > 0);
+      if (asked.length === 0) return ok({ error: "empty_cart" }, 400);
+      if (asked.some((l) => l.marks?.some((code) => parseEmark(String(code))?.code !== code))) return ok({ error: "EMARK_REJECTED" }, 400);
       const cash = method === "cash" ? Number.MAX_SAFE_INTEGER : method === "mixed" ? Math.max(0, Math.round(body.cashAmd ?? 0)) : 0;
       // смену и ՀԴՄ проверяет сама касса: у неё самое свежее состояние; цены берём из каталога сервера, а не из браузера
+      const { lines, customerId } = await discountedLines(session.storeId, session.role, asked, body.customerId).catch((error: unknown) => {
+        if (error instanceof DomainError && /^DISCOUNT_/.test(error.message)) return { lines: null, customerId: error.message };
+        throw error;
+      });
+      if (!lines) return ok({ error: customerId }, 400);
       const preview = await previewSale(session.storeId, lines, { cash: 0, card: 0, idram: 0 }, till.branchId, till.terminalId);
       if (!preview.ok) return ok({ error: preview.error }, 400);
+      // цену или скидку изменили, пока чек был открыт: кассир должен увидеть новую сумму до оплаты
+      if (body.totalAmd !== undefined && body.totalAmd !== preview.total) return ok({ error: "TOTAL_CHANGED" }, 409);
       if (method === "mixed" && !isMixedSplit(preview.total, cash)) return ok({ error: "MIXED_SPLIT" }, 400);
       const job = enqueueJob({
         id: body.idempotencyKey,
@@ -99,12 +117,14 @@ export async function POST(request: Request) {
             qty: item.qty,
             unitPriceAmd: item.price,
             discountPct: lines[idx]?.discountPct ?? 0,
+            ...(lines[idx]?.discountBy ? { discountBy: lines[idx]!.discountBy } : {}),
             ...(lines[idx]?.marks?.length ? { marks: lines[idx]!.marks } : {}),
           })),
           paymentMethod: method,
           cashAmd: Math.min(cash, preview.total),
           expectedTotalAmd: preview.total,
           partnerTin: body.partnerTin?.trim() || null,
+          customerId,
         },
       });
       return ok({ jobId: job.id });

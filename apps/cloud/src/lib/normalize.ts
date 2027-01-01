@@ -113,6 +113,8 @@ function fillStore(store: Store): void {
   if (!store.publicId) store.publicId = store.code || newPublicId("ST");
   if (!store.code) store.code = store.publicId;
   if (!store.taxRegime) store.taxRegime = "turnover";
+  store.cashierDiscountMax ??= 100;
+  store.newCardPct ??= 0;
   if (!store.status) store.status = "active";
   if (!Array.isArray(store.industries) || store.industries.length === 0) store.industries = ["grocery"];
   if (store.allIndustries === undefined) store.allIndustries = false;
@@ -192,6 +194,8 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
   db.moneyLines ??= [];
   db.taxQuarters ??= [];
   db.actions ??= [];
+  db.discountRules ??= [];
+  db.customers ??= [];
   db.syncEvents ??= [];
   db.subscriptions ??= [];
   db.invoices ??= [];

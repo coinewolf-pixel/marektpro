@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit, isValidClassifierCode, type ProblemArea } from "@marketpro/hdm-protocol";
-import { MAX_RECEIVE_QTY, classifierDoubt, cleanDelivery, cleanTillCode, deliveryTotal, findReady, generateIdempotencyKey, isRole, needsTillCode, nextTillCode, rankClassifiers, readyPicks, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess } from "@marketpro/shared";
+import { MAX_RECEIVE_QTY, classifierDoubt, cleanDelivery, cleanTillCode, deliveryTotal, findReady, generateIdempotencyKey, isRole, needsTillCode, nextTillCode, rankClassifiers, readyPicks, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess, cardByCode, NO_DISCOUNTS, phoneKey, type CustomerCard, type Discounts } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundMoney } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
@@ -114,7 +114,7 @@ interface ProductRow {
   updated_at: string;
 }
 
-const JOURNALED: ReadonlySet<OutboxEventType> = new Set(["PRODUCT_UPSERTED", "PRODUCT_DELETED", "STOCK_MOVED"]);
+const JOURNALED: ReadonlySet<OutboxEventType> = new Set(["PRODUCT_UPSERTED", "PRODUCT_DELETED", "STOCK_MOVED", "CUSTOMER_SAVED"]);
 
 export class MarketProDb {
   readonly sqlite: Database.Database;
@@ -286,6 +286,7 @@ export class MarketProDb {
     this.setMeta("stockSynced", "");
     this.setMeta("catalogCursor", "");
     this.setMeta("masterCatalogVersion", "");
+    this.setMeta("discounts", "");
     const terminal = payload.terminal;
     const branch = payload.branch;
     return this.saveSettings({
@@ -875,6 +876,8 @@ export class MarketProDb {
     fromDevice?: boolean;
     /** Ключ задания от кассы в браузере: одна продажа печатается один раз. */
     idempotencyKey?: string;
+    /** Покупатель с картой. */
+    customerId?: string | null;
     /** Чек уже напечатан: пишем его, даже если смену или товар успели закрыть. */
     pendingId?: string;
     createdAt?: string;
@@ -970,10 +973,12 @@ export class MarketProDb {
           qty: row.item.qty,
           unitPriceAmd: row.item.unitPriceAmd,
           discountAmd: row.discountAmd,
+          ...(row.item.discountBy ? { discountBy: row.item.discountBy } : {}),
           lineTotalAmd: row.total,
           ...(row.item.marks?.length ? { marks: row.item.marks } : {}),
         })),
         fiscal: input.fiscal,
+        ...(input.customerId ? { customerId: input.customerId } : {}),
         ...(input.fromDevice ? { fromDevice: true } : {}),
         createdAt,
       });
@@ -1425,6 +1430,32 @@ export class MarketProDb {
       }
     }
     return { cashAmd: roundMoney(cashAmd), cardAmd: roundMoney(cardAmd), qtyByRpid, amdByRpid };
+  }
+
+  /** Правила скидок и карты из кабинета. Лежат на кассе, поэтому работают и без интернета. */
+  discounts(): Discounts {
+    const saved = this.getMeta("discounts");
+    return saved ? { ...NO_DISCOUNTS, ...(JSON.parse(saved) as Discounts) } : NO_DISCOUNTS;
+  }
+
+  saveDiscounts(discounts: Discounts): void {
+    this.setMeta("discounts", JSON.stringify(discounts));
+  }
+
+  /** Новая карта на кассе: процент назначил владелец. В кабинет она уходит вместе с остальными событиями. */
+  issueCard(input: { name: string; phone: string; code: string }): CustomerCard {
+    const discounts = this.discounts();
+    if (discounts.newCardPct <= 0) throw new Error("Forbidden");
+    const clean = (value: unknown, max: number) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+    const card: CustomerCard = { id: generateIdempotencyKey(), name: clean(input.name, 120), phone: clean(input.phone, 30), code: clean(input.code, 60), pct: discounts.newCardPct };
+    if (!card.name || (!phoneKey(card.phone) && !card.code)) throw new Error("CARD_EMPTY");
+    const twin = discounts.customers.find((c) => phoneKey(card.phone) !== "" && phoneKey(c.phone) === phoneKey(card.phone)) ?? cardByCode(discounts.customers, card.code);
+    if (twin) throw new Error(`CARD_TAKEN ${twin.name}`);
+    this.sqlite.transaction(() => {
+      this.saveDiscounts({ ...discounts, customers: [...discounts.customers, card] });
+      this.insertOutbox(generateIdempotencyKey(), "CUSTOMER_SAVED", { id: card.id, name: card.name, phone: card.phone, code: card.code });
+    })();
+    return card;
   }
 
   /** Кто сейчас работает в программе: уходит в кабинет вместе с правкой товара и склада. */

@@ -59,7 +59,7 @@ function requireAny(...permissions: Permission[]): UserRecord {
 }
 
 /** Это не поломка: кассир не то нажал или ему сюда нельзя. */
-const NOT_A_PROBLEM = /^(Forbidden|Not authenticated|MIXED_SPLIT|PAYMENT|EMPTY_CART|SHIFT_CLOSED|ACCESS_CLOSED|No open shift|CLOSING_CASH|REPORT_PERIOD|Return quantity|RECEIPT_NUMBER)/;
+const NOT_A_PROBLEM = /^(Forbidden|DISCOUNT_|Not authenticated|MIXED_SPLIT|PAYMENT|EMPTY_CART|SHIFT_CLOSED|ACCESS_CLOSED|No open shift|CLOSING_CASH|REPORT_PERIOD|Return quantity|RECEIPT_NUMBER)/;
 
 /** Действие, ошибка которого должна попасть в журнал владельца. */
 async function watched<T>(runtime: DesktopRuntime, area: ProblemArea, action: () => Promise<T>, amountAmd?: number): Promise<T> {
@@ -410,6 +410,16 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
   ipcMain.handle("receipts:get", async (_e, id: string) => {
     requirePerm("pos_return");
     return db.getReceipt(id);
+  });
+
+  ipcMain.handle("discounts:get", async () => {
+    requirePerm("pos");
+    return db.discounts();
+  });
+
+  ipcMain.handle("discounts:issueCard", async (_e, input: { name: string; phone: string; code: string }) => {
+    requirePerm("pos");
+    return db.issueCard(input);
   });
 
   ipcMain.handle("checkout:sale", async (_e, input: CheckoutInput) => {

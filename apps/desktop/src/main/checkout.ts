@@ -1,4 +1,4 @@
-import { calculateCashTender, emarkTail, fiscalDiscount, isMixedSplit, parseEmark, roundMoney, salesAllowed, trimMarks } from "@marketpro/shared";
+import { calculateCashTender, discountProblem, emarkTail, fiscalDiscount, isMixedSplit, parseEmark, roundMoney, salesAllowed, trimMarks } from "@marketpro/shared";
 import { hdmErrorCode, isValidClassifierCode } from "@marketpro/hdm-protocol";
 import {
   HDM_MISSING_FISCAL,
@@ -117,6 +117,11 @@ export async function executeFiscalSale(options: {
   if (input.items.some((line) => !db.getProduct(line.productId))) throw new Error("PRODUCT_NOT_SYNCED");
   const items = normalizeCheckoutItems(db, input.items);
   assertFiscalLines(items.map((line) => ({ adgCode: line.adgCode, dep: line.dep, productName: line.nameHy })));
+  const cashier = db.getUser(cashierId)?.role === "cashier";
+  for (const line of items) {
+    const problem = discountProblem(line, line.adgCode, { cashier, cashierMax: db.discounts().cashierMax });
+    if (problem) throw new Error(`${problem} ${line.nameHy}`);
+  }
   const total = cartTotalAmd(items);
   const { cashAmd, cardAmd } = resolvePaymentAmounts(input, total);
 
@@ -129,7 +134,7 @@ export async function executeFiscalSale(options: {
     db,
     hdm,
     totalAmd: total,
-    job: { kind: "sale", payload: { items, cashAmd, cardAmd, useExtPOS: settings.useExtPOS, cashierId, idempotencyKey: options.idempotencyKey } },
+    job: { kind: "sale", payload: { items, cashAmd, cardAmd, useExtPOS: settings.useExtPOS, cashierId, idempotencyKey: options.idempotencyKey, customerId: input.customerId ?? null } },
     print: async () => {
       const printed = await hdm.printSale({
         ...(eMarks.length > 0 ? { eMarks } : {}),

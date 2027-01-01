@@ -1,6 +1,6 @@
 import type { ActionChange, ActionKind } from "./action-kinds";
 import type { ExpenseKind } from "./money-kinds";
-import type { Role } from "@marketpro/shared";
+import type { CustomerCard, DiscountRule, Role } from "@marketpro/shared";
 import type { Locale } from "./i18n";
 import type { PlanId } from "./legal-config";
 
@@ -40,6 +40,10 @@ export interface Store {
   allIndustries: boolean;
   status: StoreStatus;
   syncToken: string;
+  /** Сколько процентов скидки кассир ставит сам. */
+  cashierDiscountMax: number;
+  /** Скидка карты, выданной на кассе; 0: там карты не выдают. */
+  newCardPct: number;
   createdAt: string;
 }
 
@@ -167,6 +171,8 @@ export interface ReceiptItem {
   lineTotalAmd: number;
   /** Закупочная цена единицы в день продажи; у старых чеков нет. */
   costPriceAmd?: number | null;
+  /** Откуда скидка: `DiscountBy`. У старых чеков пусто. */
+  discountBy?: string | null;
 }
 
 export interface Receipt {
@@ -186,6 +192,8 @@ export interface Receipt {
   hdmCrn: string | null;
   hdmRseq: number | null;
   hdmFiscal: string | null;
+  /** Покупатель с картой. */
+  customerId?: string | null;
   createdAt: string;
   items: ReceiptItem[];
 }
@@ -209,6 +217,10 @@ export interface QueueLine {
   discountPct: number;
   /** Считанные коды маркировки E-Mark: касса передаст их на ՀԴՄ. */
   marks?: string[];
+  /** Почему такая скидка: `DiscountBy`. */
+  discountBy?: string;
+  /** Карта покупателя отложенного чека. */
+  cardId?: string;
 }
 
 export interface HeldQueue {
@@ -305,6 +317,22 @@ export interface MoneyLine {
   /** Расход или оплата поставщику, которые из неё получились. */
   refId: string | null;
   createdAt: string;
+}
+
+/** Скидка, которую касса ставит сама. */
+export interface StoredDiscountRule extends DiscountRule {
+  storeId: string;
+  deletedAt: string | null;
+  updatedAt: string;
+}
+
+export interface Customer extends CustomerCard {
+  storeId: string;
+  note: string;
+  /** Удалённая карта остаётся: на неё ссылаются чеки. */
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** Запись журнала действий: кто и что изменил. */
@@ -528,6 +556,8 @@ export interface DatabaseShape {
   taxQuarters: TaxQuarter[];
   /** Операция только дописывает: прочитать журнал можно, попросив его в `scope.actions`. */
   actions: ActionLog[];
+  discountRules: StoredDiscountRule[];
+  customers: Customer[];
   syncEvents: SyncEvent[];
   subscriptions: Subscription[];
   invoices: Invoice[];
@@ -559,6 +589,8 @@ export function emptyDatabase(): DatabaseShape {
     moneyLines: [],
     taxQuarters: [],
     actions: [],
+    discountRules: [],
+    customers: [],
     syncEvents: [],
     subscriptions: [],
     invoices: [],

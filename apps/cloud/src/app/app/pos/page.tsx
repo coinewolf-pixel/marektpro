@@ -5,21 +5,27 @@ import {
   AMD_BANKNOTES,
   addBanknote,
   attachScanner,
+  applyDiscounts,
   applyTenderKey,
   calculateCashTender,
+  cardByCode,
   cartStockNote,
   cashDueForPayment,
+  discountBanned,
+  discountName,
   effectiveTenderedAmd,
   filterQuickTileProducts,
   findTyped,
   formatAmdAmount,
   isInternalBarcode,
   isMeasured,
+  isManualDiscount,
   isMixedSplit,
   lineMoney,
   matchProductByBarcode,
   missingMarks,
   needsEmark,
+  NO_DISCOUNTS,
   placeMark,
   plainBarcode,
   qtyForAmount,
@@ -29,6 +35,9 @@ import {
   searchGoods,
   sumMoney,
   tillCodeOf,
+  type CustomerCard,
+  type Discounts,
+  type Role,
   type ScanTarget,
   type StockAlert,
   tillName,
@@ -37,6 +46,7 @@ import { useLocale } from "@/components/LocaleProvider";
 import { DownloadTill } from "@/components/DownloadTill";
 import { LowStock, stockLeft } from "@/components/LowStock";
 import { CodeList } from "@/components/CodeList";
+import { CustomerPicker } from "@/components/CustomerPicker";
 import { SumField, Weigh } from "@/components/Weigh";
 import { unitLabel } from "@/lib/units";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
@@ -56,6 +66,7 @@ interface Product {
   weightPlu?: string | null;
   tillCode?: string | null;
   adgCode: string;
+  brand?: string;
   dep: number;
   stockQty: number;
   isQuickTile?: boolean;
@@ -65,6 +76,9 @@ interface Line {
   productId: string;
   qty: number;
   discountPct: number;
+  discountBy?: string;
+  /** Карта покупателя отложенного чека. */
+  cardId?: string;
   marks?: string[];
 }
 
@@ -91,7 +105,7 @@ const METHODS: Array<{ id: Method; key: CloudI18nKey; icon: IconName }> = [
   { id: "card", key: "pos.payCard", icon: "card" },
   { id: "mixed", key: "pos.payMixed", icon: "mixed" },
 ];
-const KNOWN_ERRORS = ["till_offline", "SHIFT_CLOSED", "HDM_NOT_CONFIGURED", "PRODUCT_NOT_SYNCED", "MISSING_ATG", "MIXED_SPLIT", "EMARK_SOLD", "EMARK_REJECTED"] as const;
+const KNOWN_ERRORS = ["till_offline", "SHIFT_CLOSED", "HDM_NOT_CONFIGURED", "PRODUCT_NOT_SYNCED", "MISSING_ATG", "MIXED_SPLIT", "EMARK_SOLD", "EMARK_REJECTED", "TOTAL_CHANGED", "DISCOUNT_TOBACCO", "DISCOUNT_LIMIT"] as const;
 const TILL_KEY = "mp_pos_till";
 
 function stored(key: string): string {
@@ -111,7 +125,11 @@ export default function PosPage() {
   const [query, setQuery] = useState("");
   const [slot, setSlot] = useState(1);
   const [queues, setQueues] = useState<Record<number, Line[]>>({});
-  const [lines, setLines] = useState<Line[]>([]);
+  const [typed, setLines] = useState<Line[]>([]);
+  const [discounts, setDiscounts] = useState<Discounts>(NO_DISCOUNTS);
+  const [role, setRole] = useState<Role | null>(null);
+  const [customer, setCustomer] = useState<CustomerCard | null>(null);
+  const [picking, setPicking] = useState(false);
   const [tills, setTills] = useState<Till[] | null>(null);
   const [tillId, setTillId] = useState("");
   const [method, setMethod] = useState<Method>("cash");
@@ -148,8 +166,10 @@ export default function PosPage() {
   const loadCatalog = useCallback(async () => {
     const res = await fetch(`/api/pos${branchQuery(branchId || readStoredBranch())}`);
     if (!res.ok) return;
-    const data = (await res.json()) as { products: Product[]; alerts: Record<string, StockAlert>; queues: Array<{ slot: number; items: Line[] }> };
+    const data = (await res.json()) as { products: Product[]; alerts: Record<string, StockAlert>; queues: Array<{ slot: number; items: Line[] }>; discounts: Discounts; role: Role };
     setProducts(data.products);
+    setDiscounts(data.discounts);
+    setRole(data.role);
     setAlerts(data.alerts);
     setQueues(Object.fromEntries(data.queues.map((q) => [q.slot, q.items])));
     setLoaded(true);
@@ -161,6 +181,8 @@ export default function PosPage() {
   }, [loadCatalog, tills === null]);
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  // скидки по правилам и карте считаются при каждом показе: вечерняя включится сама, даже если чек уже открыт
+  const lines = applyDiscounts(typed, { discounts, card: customer, goods: (id) => byId.get(id), now: Date.now() });
   const cart = lines.flatMap((line) => {
     const product = byId.get(line.productId);
     return product ? [{ line, product, total: lineMoney(line.qty, product.salePriceAmd, line.discountPct).totalAmd }] : [];
@@ -184,6 +206,8 @@ export default function PosPage() {
     return product ? [{ id, name: name(product), note: stockLeft(t, product, alert), out: alert.level === "out" }] : [];
   });
 
+  const maxDiscount = role === "cashier" ? Math.min(99, discounts.cashierMax) : 99;
+  const saved = sumMoney(cart.map((row) => roundMoney(row.line.qty * row.product.salePriceAmd) - row.total));
   const needle = query.trim().toLowerCase();
   const quick = filterQuickTileProducts(products);
   const shown = needle
@@ -226,6 +250,12 @@ export default function PosPage() {
     );
   }
 
+  /** Пустое поле возвращает скидку по правилам. */
+  function typeDiscount(productId: string, value: number) {
+    const discountPct = Math.min(maxDiscount, Math.max(0, value));
+    change(productId, discountPct > 0 ? { discountPct, discountBy: "manual" } : { discountPct: 0, discountBy: undefined });
+  }
+
   function step(line: Line, unit: string, sign: 1 | -1) {
     const next = Number((line.qty + sign * (isMeasured(unit) ? 0.1 : 1)).toFixed(3));
     if (next <= 0) setLines((prev) => prev.filter((l) => l.productId !== line.productId));
@@ -242,6 +272,11 @@ export default function PosPage() {
     // подошло несколько: выбирает кассир, они уже показаны под чеком
     if (found.length > 1) return setQuery(plainBarcode(value));
     const product = found[0];
+    const card = product ? undefined : cardByCode(discounts.customers, value);
+    if (card) {
+      setQuery("");
+      return pickCustomer(card);
+    }
     if (!product) {
       setNotice(/^\d{1,5}$/.test(value) ? t("codes.missing").replace("{code}", value) : `${t("pos.notFound")} ${plainBarcode(value)}`);
       if (!typed) setQuery("");
@@ -258,6 +293,24 @@ export default function PosPage() {
     add(product, match.qty, match.mark);
   }
 
+  function pickCustomer(card: CustomerCard | null) {
+    setCustomer(card);
+    setPicking(false);
+    setNotice("");
+    if (card) setLastScan(`${card.name} · ${card.pct} %`);
+  }
+
+  async function issueCard(input: { name: string; phone: string; code: string }): Promise<CustomerCard | string> {
+    const res = await fetch("/api/pos", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "card", ...input }) }).catch(() => null);
+    const data = (await res?.json().catch(() => null)) as { card?: CustomerCard; messageHy?: string; messageRu?: string } | null;
+    if (!data?.card) return (locale === "hy" ? data?.messageHy : data?.messageRu) || t(res ? "common.error" : "error.network");
+    setDiscounts((now) => ({ ...now, customers: [...now.customers, data.card!] }));
+    return data.card;
+  }
+
+  /** Карта хранится в строках отложенного чека и возвращается вместе с ним. */
+  const withCard = (items: Line[]): Line[] => items.map(({ cardId: _old, ...line }) => (customer ? { ...line, cardId: customer.id } : line));
+
   async function saveQueue(target: number, items: Line[]) {
     await fetch("/api/pos", {
       method: "POST",
@@ -268,9 +321,12 @@ export default function PosPage() {
 
   function switchSlot(next: number) {
     if (next === slot) return;
-    void saveQueue(slot, lines);
-    setQueues((prev) => ({ ...prev, [slot]: lines }));
-    setLines(queues[next] ?? []);
+    const held = withCard(lines);
+    void saveQueue(slot, held);
+    setQueues((prev) => ({ ...prev, [slot]: held }));
+    const items = queues[next] ?? [];
+    setLines(items);
+    setCustomer(discounts.customers.find((c) => c.id === items.find((line) => line.cardId)?.cardId) ?? null);
     setSlot(next);
     if (!isTouch()) searchRef.current?.focus();
   }
@@ -312,6 +368,7 @@ export default function PosPage() {
           change: changeAmd,
         });
         setLines([]);
+        setCustomer(null);
         setTenderInput("");
         setMethod("cash");
         setSheetOpen(false);
@@ -354,6 +411,8 @@ export default function PosPage() {
         body: JSON.stringify({
           action: "sale",
           lines,
+          customerId: customer?.id ?? null,
+          totalAmd: total,
           paymentMethod: method,
           cashAmd: cashDue,
           terminalId: till.terminalId,
@@ -365,6 +424,7 @@ export default function PosPage() {
       if (!res.ok || !data.jobId) {
         setSale({ step: "failed", message: errorText(data.error ?? t("common.error")) });
         void loadTills();
+        if (data.error === "TOTAL_CHANGED") void loadCatalog();
         return;
       }
       await follow(data.jobId, method, changeAmd);
@@ -396,6 +456,7 @@ export default function PosPage() {
 
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keys.current = (event) => {
+    if (picking) return void (event.key === "Escape" && setPicking(false));
     if (weighing) return void (event.key === "Escape" && setWeighing(null));
     if (codesOpen) return void (event.key === "Escape" && setCodesOpen(false));
     if (event.key === "F2") {
@@ -551,6 +612,9 @@ export default function PosPage() {
                     <span>
                       {money(product.salePriceAmd)} / {unitLabel(product.unit, t)}
                     </span>
+                    {line.discountBy === "card" || discountName(line.discountBy, discounts.rules) ? (
+                      <em className="auto-discount">−{line.discountPct} % {line.discountBy === "card" ? t("disc.byCard") : discountName(line.discountBy, discounts.rules)}</em>
+                    ) : null}
                     {low ? <em className={`low ${low.level}`}>{stockLeft(t, product, low)}</em> : null}
                     {waitsMarks(line, product.adgCode) ? (
                       <button
@@ -588,11 +652,13 @@ export default function PosPage() {
                       type="number"
                       inputMode="numeric"
                       min="0"
-                      max="99"
-                      value={line.discountPct || ""}
-                      placeholder="0"
+                      max={maxDiscount}
+                      disabled={maxDiscount === 0 || discountBanned(product.adgCode)}
+                      title={discountBanned(product.adgCode) ? t("disc.tobacco") : undefined}
+                      value={isManualDiscount(line) ? line.discountPct : ""}
+                      placeholder={String(line.discountPct || 0)}
                       onChange={(e: any) =>
-                        change(product.id, { discountPct: Math.min(99, Math.max(0, Number((e.target as HTMLInputElement).value) || 0)) })
+                        typeDiscount(product.id, Number((e.target as HTMLInputElement).value) || 0)
                       }
                     />
                   </label>
@@ -638,6 +704,21 @@ export default function PosPage() {
       <aside className={sheetOpen ? "till-pay open" : "till-pay"}>
         {status}
 
+        {customer ? (
+          <div className="till-customer on">
+            <Icon name="card" />
+            <span>
+              <b>{customer.name}</b>
+              {customer.pct} %
+            </span>
+            <button type="button" className="icon-btn" aria-label={t("disc.removeCard")} title={t("disc.removeCard")} onClick={() => pickCustomer(null)}><Icon name="close" size={18} /></button>
+          </div>
+        ) : discounts.customers.length > 0 || discounts.newCardPct > 0 ? (
+          <button type="button" className="till-customer" onClick={() => setPicking(true)}>
+            <Icon name="card" /> {t("disc.card")}
+          </button>
+        ) : null}
+        {saved > 0 ? <p className="till-saved">{t("disc.saved")} <b>{money(saved)}</b></p> : null}
         <div className="till-total">
           <span>{t("pos.total")}</span>
           <strong>{money(total)}</strong>
@@ -744,6 +825,7 @@ export default function PosPage() {
         </button>
       </div>
 
+      {picking ? <CustomerPicker customers={discounts.customers} newCardPct={discounts.newCardPct} issue={issueCard} onPick={pickCustomer} onClose={() => setPicking(false)} /> : null}
       {codesOpen ? (
         <CodeList
           products={products}
