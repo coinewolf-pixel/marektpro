@@ -8,6 +8,7 @@ import { useLocale } from "@/components/LocaleProvider";
 import { MoneySort } from "@/components/MoneySort";
 import { MoreButton, useMoreRows } from "@/components/MoreRows";
 import { PeriodPicker } from "@/components/PeriodPicker";
+import { currentQuarter, TaxQuarter } from "@/components/TaxQuarter";
 import { useAutoRefresh } from "@/components/useAutoRefresh";
 import type { CloudI18nKey } from "@/lib/i18n";
 import type { MoneyReport, OpenMoneyLine } from "@/lib/money";
@@ -16,7 +17,7 @@ import { dayOf, periodOf, type Period, type PeriodId } from "@/lib/period";
 import { moneyRows } from "@/lib/report-tables";
 import type { Expense } from "@/lib/types";
 
-type Tab = "result" | "expenses" | "sort";
+type Tab = "result" | "expenses" | "tax" | "sort";
 const PRESETS: PeriodId[] = ["month", "lastMonth", "quarter", "year"];
 const day = (value: string) => value.split("-").reverse().join(".");
 
@@ -27,6 +28,7 @@ export default function MoneyPage() {
   const [period, setPeriod] = useState<Period>(() => periodOf("month"));
   const [data, setData] = useState<{ report: MoneyReport; expenses: Expense[] } | null>(null);
   const [open, setOpen] = useState<{ lines: OpenMoneyLine[]; suppliers: string[] } | null>(null);
+  const [taxQuarter, setTaxQuarter] = useState(currentQuarter);
   const [error, setError] = useState("");
   const valid = Boolean(period.from && period.to && period.from <= period.to);
   const query = `from=${period.from}&to=${period.to}&locale=${locale}`;
@@ -51,13 +53,13 @@ export default function MoneyPage() {
 
   const money = (n: number) => `${formatAmdAmount(n).replace("-", "−")} ${t("common.amd")}`;
   const report = data?.report;
-  const tabs: Array<[Tab, CloudI18nKey]> = [["result", "mon.tabResult"], ["expenses", "mon.tabExpenses"], ["sort", "mon.tabSort"]];
+  const tabs: Array<[Tab, CloudI18nKey]> = [["result", "mon.tabResult"], ["expenses", "mon.tabExpenses"], ["tax", "mon.tabTax"], ["sort", "mon.tabSort"]];
 
   return (
     <div className="page">
       <div className="page-head">
         <h1>{t("app.money")}</h1>
-        {tab === "sort" ? null : (
+        {tab === "sort" || tab === "tax" ? null : (
           <a className={`btn btn-ghost ${valid ? "" : "disabled"}`} href={valid ? `/api/money?format=xlsx&${query}` : undefined} download>
             <Icon name="reports" size={18} /> Excel
           </a>
@@ -72,7 +74,9 @@ export default function MoneyPage() {
         ))}
       </div>
 
-      {tab === "sort" ? (
+      {tab === "tax" ? (
+        <TaxQuarter quarter={taxQuarter} onQuarter={setTaxQuarter} />
+      ) : tab === "sort" ? (
         open ? <MoneySort lines={open.lines} suppliers={open.suppliers} send={send} onSaved={load} /> : <p className="muted">{t("common.loading")}</p>
       ) : (
         <>

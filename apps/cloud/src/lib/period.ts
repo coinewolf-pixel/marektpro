@@ -62,3 +62,20 @@ export function readPeriod(url: URL): Period | null {
   const to = url.searchParams.get("to");
   return isDay(from) && isDay(to) && from <= to && addDays(from, MAX_DAYS) > to ? { from, to } : null;
 }
+
+/** Квартал пишем как 2027-1. Раньше 2025 года налог с оборота считался по другим ставкам. */
+export const isQuarter = (value: unknown): value is string => typeof value === "string" && /^20(2[5-9]|[3-9]\d)-[1-4]$/.test(value);
+
+export function quarterOf(day: string): string {
+  return `${day.slice(0, 4)}-${Math.ceil(Number(day.slice(5, 7)) / 3)}`;
+}
+
+export function shiftQuarter(quarter: string, by: number): string {
+  const at = Number(quarter.slice(0, 4)) * 4 + Number(quarter.slice(5)) - 1 + by;
+  return `${Math.floor(at / 4)}-${(at % 4) + 1}`;
+}
+
+export function quarterPeriod(quarter: string): Period {
+  const start = (q: string) => `${q.slice(0, 4)}-${String(Number(q.slice(5)) * 3 - 2).padStart(2, "0")}-01`;
+  return { from: start(quarter), to: addDays(start(shiftQuarter(quarter, 1)), -1) };
+}

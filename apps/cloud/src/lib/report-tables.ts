@@ -1,6 +1,7 @@
 import { roundMoney, roundQty, sumMoney } from "@marketpro/shared";
 import type { Company, CompanySummary } from "./accountants";
 import type { CloudI18nKey } from "./i18n";
+import type { TaxPurchase, TaxQuarterReport } from "./tax-quarter";
 import type { MoneyReport } from "./money";
 import { kindKey } from "./money-kinds";
 import type { CashierRow, DayRow, GoodsRow, PurchaseRow, SalesReport, StockRow, SupplierRow } from "./reports";
@@ -261,3 +262,38 @@ export function moneySheet(name: string, title: string[], report: MoneyReport, t
     rows: [...moneyRows(report).map((row) => [t(row.label), row.amountAmd]), [null, null], [t("mon.suppliersPaid"), report.suppliersAmd]],
   };
 }
+
+/** Расчёт налога с оборота по строкам. Возвраты и вычет с минусом. */
+export function taxRows(report: TaxQuarterReport): MoneyRow[] {
+  return [
+    { key: "sales", label: "rep.sales", amountAmd: report.salesAmd },
+    { key: "returns", label: "rep.returns", amountAmd: -report.returnsAmd },
+    { key: "extraSalesAmd", label: "tq.extraSales", amountAmd: report.extraSalesAmd },
+    { key: "base", label: "mon.revenue", amountAmd: report.baseAmd, strong: true },
+    { key: "purchases", label: "tq.purchases", amountAmd: report.purchasesAmd },
+    { key: "expenses", label: "tq.expenses", amountAmd: report.expensesAmd },
+    { key: "extraCostsAmd", label: "tq.extraCosts", amountAmd: report.extraCostsAmd },
+    { key: "carriedAmd", label: "tq.carried", amountAmd: report.carriedAmd },
+    { key: "costs", label: "tq.costs", amountAmd: report.costsAmd, strong: true },
+    { key: "gross", label: "tq.gross", amountAmd: report.grossAmd },
+    { key: "cut", label: "tq.cut", amountAmd: -report.cutAmd },
+    { key: "left", label: "tq.left", amountAmd: report.leftAmd },
+    { key: "tax", label: "tq.tax", amountAmd: report.taxAmd, strong: true },
+  ];
+}
+
+export function taxSheet(name: string, title: string[], report: TaxQuarterReport, t: Translate): Sheet {
+  const kinds = report.expenses.map((row) => [`${t(kindKey(row.kind))}: ${t(row.counted ? "tq.yes" : "tq.no")}`, row.amountAmd]);
+  return {
+    name, title, columns: [{ label: name, kind: "text", width: 58 }, { label: t("sup.amount"), kind: "money", width: 18 }],
+    rows: [...taxRows(report).map((row) => [t(row.label), row.amountAmd]), ...(kinds.length > 0 ? [[null, null], [t("tq.kindsTitle"), null], ...kinds] : []), [null, null], [t("tq.note"), null]],
+  };
+}
+
+export const TAX_PURCHASE_COLUMNS = (t: Translate): Column<TaxPurchase>[] => [
+  { label: "mon.day", kind: "text", value: (r) => day(r.day), width: 13 },
+  { label: "mon.supplierName", kind: "text", value: (r) => r.supplier, width: 36 },
+  { label: "tq.number", kind: "text", value: (r) => r.number || t("tq.noNumber"), width: 20 },
+  { label: "tq.counted", kind: "text", value: (r) => t(r.counted ? "tq.yes" : "tq.no"), width: 12 },
+  { label: "sup.amount", kind: "money", value: (r) => r.amountAmd, sum: true },
+];

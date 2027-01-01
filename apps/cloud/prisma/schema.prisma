@@ -109,6 +109,7 @@ model Store {
   supplierItems SupplierItem[]
   expenses Expense[]
   moneyLines MoneyLine[]
+  taxQuarters     TaxQuarter[]
   taxAccount TaxAccount?
   taxInvoices TaxInvoice[]
   accountants AccountantAccess[]
@@ -448,6 +449,29 @@ model Supplier {
   createdAt  DateTime @default(now())
 
   @@unique([storeId, key])
+}
+
+/// Налог с оборота за квартал: только то, что человек добавил или отметил сам. Продажи, приходы и расходы считаются по своим таблицам.
+model TaxQuarter {
+  id            String   @id @default(uuid())
+  storeId       String
+  store         Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  /// Год и номер квартала: 2027-1.
+  quarter       String
+  /// Продажи, которых нет в программе.
+  extraSalesAmd Decimal  @default(0) @db.Decimal(14, 2)
+  /// Расходы с документами, которых нет в программе.
+  extraCostsAmd Decimal  @default(0) @db.Decimal(14, 2)
+  /// Расходы, не использованные в прошлых кварталах.
+  carriedAmd    Decimal  @default(0) @db.Decimal(14, 2)
+  /// Виды расходов из «Денег», на которые есть документы.
+  kinds         Json     @default("[]")
+  /// Приход (id) → считать или нет, когда человек решил не так, как программа.
+  marks         Json     @default("{}")
+  author        String   @default("")
+  updatedAt     DateTime @default(now())
+
+  @@unique([storeId, quarter])
 }
 
 /// Оплата поставщику.
