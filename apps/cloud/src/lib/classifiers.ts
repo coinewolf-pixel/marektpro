@@ -64,6 +64,17 @@ export function sureForName(nameHy: string, nameRu = ""): string {
   return sureClassifier(loadClassifiers(), nameHy, nameRu);
 }
 
+/**
+ * То же для названия, которое на обоих языках написал магазин: «Պաղպաղակ … վանիլ, շոկոլադ» это мороженое, а не шоколад.
+ * Первое слово называет сам товар; если оно на двух языках даёт один код, остальные слова это вкус и начинка.
+ */
+export function sureForShelf(nameHy: string, nameRu: string): string {
+  const [hy, ru] = [nameHy, nameRu].map((name) => sureForName(name.split(/[\s,]/)[0]!, name.split(/[\s,]/)[0]!));
+  const head = hy && hy === ru ? hy : "";
+  const whole = sureForName(nameHy, nameRu);
+  return head && whole && head !== whole ? "" : whole || head;
+}
+
 export function isOfficialClassifierCode(code: string): boolean {
   if (!isValidClassifierCode(code)) return false;
   return loadClassifiers().some((item) => item.code === code.trim());

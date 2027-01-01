@@ -62,6 +62,18 @@ export function cleanBrand(raw: string): string {
   return /^\p{Ll}/u.test(text) ? text.replace(/(^|\s)\p{Ll}/gu, (c) => c.toUpperCase()) : text;
 }
 
+/** Название с витрины магазина: «Պաղպաղակ «Ֆիննի» վանիլային 80գր» → «Պաղպաղակ Ֆիննի վանիլային 80 գ». */
+export function shelfName(raw: string): string {
+  return cleanName(
+    decode(raw)
+      .replace(/["«»“”„]|'{2,}|[՝`]/g, " ")
+      .replace(/\s+,/g, ",")
+      .replace(/([xх])г(?=\d)/giu, "$1")
+      .replace(/(\d)\s?(?:գր|gr|гр)\.?(?!\p{L})/giu, (match, digit: string) => `${digit} ${/գ/i.test(match) ? "գ" : "г"}`)
+      .replace(/(\d)\s?(կգ|մլ|լ|գ|հատ|սմ|кг|мл|л|г|шт|см)(?:\.(?=\s|$))?(?!\p{L})/giu, (_, digit: string, unit: string) => `${digit} ${unit.toLowerCase()}`)
+  );
+}
+
 /** Насколько название удобно продавцу: на своём языке, без сокращений транслитом, с весом или объёмом. */
 export function nameScore(name: string, raw = name): number {
   let score = 0;
