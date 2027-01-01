@@ -72,6 +72,7 @@ export function CartRow({ locale, line, low, auto, maxDiscount, onQty, onDiscoun
       <div className="cart-name">
         <b>{locale === "hy" ? line.nameHy : line.nameRu}</b>
         <span>{formatAmdAmount(line.unitPriceAmd)} ֏ / {unitLabel(locale, line.unit)}</span>
+        {line.wholesaleAmd === undefined ? null : <em className="auto-discount">{dt(locale, "wh.tag")}</em>}
         {auto ? <em className="auto-discount">−{line.discountPct} % {auto}</em> : null}
         {low ? <em className={low.out ? "low out" : "low"}>{low.text}</em> : null}
         <Marks locale={locale} line={line} onRemoveMark={onRemoveMark} />

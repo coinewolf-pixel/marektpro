@@ -328,11 +328,12 @@ export function App() {
     async (lines: CartLine[], card: CustomerCard | null = customer) => {
       const byId = new Map(products.map((p) => [p.id, p]));
       // скидки по правилам и карте ставятся здесь: это единственное место, через которое меняется чек
-      const next = applyDiscounts(lines, { discounts, card, goods: (id) => byId.get(id) ?? lines.find((l) => l.productId === id), now: Date.now() }).map(({ cardId: _old, ...line }) => ({
-        ...line,
-        lineTotalAmd: lineTotalAmd(line.qty, line.unitPriceAmd, line.discountPct),
-        ...(card ? { cardId: card.id } : {}),
-      }));
+      const next = applyDiscounts(lines, { discounts, card, goods: (id) => byId.get(id) ?? lines.find((l) => l.productId === id), now: Date.now() }).map(({ cardId: _old, ...line }, i) => {
+        // опт закончился (убрали карту или количество): возвращаем розничную цену
+        const retail = lines[i]!.wholesaleAmd === undefined ? line.unitPriceAmd : (byId.get(line.productId)?.salePriceAmd ?? line.unitPriceAmd);
+        const unitPriceAmd = line.wholesaleAmd ?? retail;
+        return { ...line, unitPriceAmd, lineTotalAmd: lineTotalAmd(line.qty, unitPriceAmd, line.discountPct), ...(card ? { cardId: card.id } : {}) };
+      });
       setCart(next);
       setSuccessNote((banner) => successBannerAfterCartChange(banner, next));
       await api.saveQueue(slot, next);
@@ -346,7 +347,7 @@ export function App() {
     setCustomer(card);
     setError(null);
     if (card) {
-      setLastScan(`${card.name} · ${card.pct} %`);
+      setLastScan(`${card.name} · ${card.wholesale ? dt(locale, "wh.tag") : `${card.pct} %`}`);
       setDiscounts((now) => (now.customers.some((c) => c.id === card.id) ? now : { ...now, customers: [...now.customers, card] }));
     }
     void persistCart(cart, card);
@@ -971,7 +972,7 @@ export function App() {
             {customer ? (
               <div className="till-customer on">
                 <Icon name="card" />
-                <span><b>{customer.name}</b>{customer.pct} %</span>
+                <span><b>{customer.name}</b>{customer.wholesale ? dt(locale, "wh.tag") : `${customer.pct} %`}</span>
                 <button className="icon-btn" title={dt(locale, "disc.removeCard")} aria-label={dt(locale, "disc.removeCard")} onClick={() => pickCustomer(null)}><Icon name="close" size={18} /></button>
               </div>
             ) : discounts.customers.length > 0 || discounts.newCardPct > 0 ? (

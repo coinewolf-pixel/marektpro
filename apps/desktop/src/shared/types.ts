@@ -20,6 +20,8 @@ export interface CartLine {
   marked?: boolean;
   /** Почему такая скидка: `DiscountBy`. */
   discountBy?: string;
+  /** Строка идёт по этой оптовой цене. */
+  wholesaleAmd?: number;
   /** Карта покупателя: хранится в строках отложенного чека. */
   cardId?: string;
 }

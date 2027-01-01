@@ -77,6 +77,8 @@ interface Line {
   qty: number;
   discountPct: number;
   discountBy?: string;
+  /** Оптовая цена строки: считает applyDiscounts. */
+  wholesaleAmd?: number;
   /** Карта покупателя отложенного чека. */
   cardId?: string;
   marks?: string[];
@@ -185,7 +187,9 @@ export default function PosPage() {
   const lines = applyDiscounts(typed, { discounts, card: customer, goods: (id) => byId.get(id), now: Date.now() });
   const cart = lines.flatMap((line) => {
     const product = byId.get(line.productId);
-    return product ? [{ line, product, total: lineMoney(line.qty, product.salePriceAmd, line.discountPct).totalAmd }] : [];
+    if (!product) return [];
+    const price = line.wholesaleAmd ?? product.salePriceAmd;
+    return [{ line, product, price, total: lineMoney(line.qty, price, line.discountPct).totalAmd }];
   });
   const total = sumMoney(cart.map((row) => row.total));
   const waitsMarks = (line: Line, adgCode: string) => needsEmark({ adgCode, marked: Boolean(line.marks) });
@@ -207,7 +211,7 @@ export default function PosPage() {
   });
 
   const maxDiscount = role === "cashier" ? Math.min(99, discounts.cashierMax) : 99;
-  const saved = sumMoney(cart.map((row) => roundMoney(row.line.qty * row.product.salePriceAmd) - row.total));
+  const saved = sumMoney(cart.map((row) => roundMoney(row.line.qty * row.price) - row.total));
   const needle = query.trim().toLowerCase();
   const quick = filterQuickTileProducts(products);
   const shown = needle
@@ -297,7 +301,7 @@ export default function PosPage() {
     setCustomer(card);
     setPicking(false);
     setNotice("");
-    if (card) setLastScan(`${card.name} · ${card.pct} %`);
+    if (card) setLastScan(`${card.name} · ${card.wholesale ? t("wh.tag") : `${card.pct} %`}`);
   }
 
   async function issueCard(input: { name: string; phone: string; code: string }): Promise<CustomerCard | string> {
@@ -603,15 +607,16 @@ export default function PosPage() {
               <p>{t("pos.empty")}</p>
             </div>
           ) : (
-            cart.map(({ line, product, total: sum }) => {
+            cart.map(({ line, product, price, total: sum }) => {
               const low = cartStockNote({ stockQty: product.stockQty, qty: line.qty, alert: alerts[product.id] });
               return (
                 <div className="cart-row" key={product.id}>
                   <div className="cart-name">
                     <b>{name(product)}</b>
                     <span>
-                      {money(product.salePriceAmd)} / {unitLabel(product.unit, t)}
+                      {line.wholesaleAmd === undefined ? null : <s>{money(product.salePriceAmd)}</s>} {money(price)} / {unitLabel(product.unit, t)}
                     </span>
+                    {line.wholesaleAmd === undefined ? null : <em className="auto-discount">{t("wh.tag")}</em>}
                     {line.discountBy === "card" || discountName(line.discountBy, discounts.rules) ? (
                       <em className="auto-discount">−{line.discountPct} % {line.discountBy === "card" ? t("disc.byCard") : discountName(line.discountBy, discounts.rules)}</em>
                     ) : null}
@@ -662,8 +667,8 @@ export default function PosPage() {
                       }
                     />
                   </label>
-                  {isMeasured(product.unit) && product.salePriceAmd > 0 ? (
-                    <SumField value={sum} onCommit={(amount) => change(product.id, { qty: qtyForAmount(amount, product.salePriceAmd, line.discountPct) })} />
+                  {isMeasured(product.unit) && price > 0 ? (
+                    <SumField value={sum} onCommit={(amount) => change(product.id, { qty: qtyForAmount(amount, price, line.discountPct) })} />
                   ) : (
                     <strong className="cart-sum">{money(sum)}</strong>
                   )}
@@ -709,7 +714,7 @@ export default function PosPage() {
             <Icon name="card" />
             <span>
               <b>{customer.name}</b>
-              {customer.pct} %
+              {customer.wholesale ? t("wh.tag") : `${customer.pct} %`}
             </span>
             <button type="button" className="icon-btn" aria-label={t("disc.removeCard")} title={t("disc.removeCard")} onClick={() => pickCustomer(null)}><Icon name="close" size={18} /></button>
           </div>

@@ -80,7 +80,7 @@ export function CustomerPicker({ locale, customers, newCardPct, onPick, onClose 
               <button key={card.id} className="customer" onClick={() => onPick(card)}>
                 <b>{card.name}</b>
                 <span>{[card.phone, card.code].filter(Boolean).join(", ")}</span>
-                <strong>{card.pct} %</strong>
+                <strong>{card.wholesale ? dt(locale, "wh.tag") : `${card.pct} %`}</strong>
               </button>
             ))}
             {found.length === 0 ? <p className="hint">{dt(locale, find.trim() ? "disc.none" : "disc.pickHint")}</p> : null}

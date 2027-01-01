@@ -245,6 +245,10 @@ model Product {
   unit         String           @default("հատ")
   salePriceAmd Int
   costPriceAmd Decimal?         @db.Decimal(14, 2)
+  /// Оптовая цена; пусто: опта нет.
+  wholesalePriceAmd Int?
+  /// От скольких единиц она действует для всех; 0: только для оптовых покупателей.
+  wholesaleFromQty  Decimal  @default(0) @db.Decimal(12, 3)
   stockQty     Decimal          @default(0) @db.Decimal(12, 3)
   minStockQty  Decimal          @default(0) @db.Decimal(12, 3)
   weightPlu    String?
@@ -522,6 +526,8 @@ model Customer {
   /// Номер на карте.
   code      String   @default("")
   pct       Decimal  @default(0) @db.Decimal(5, 2)
+  /// Покупает по оптовым ценам с первой штуки.
+  wholesale Boolean  @default(false)
   note      String   @default("")
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())

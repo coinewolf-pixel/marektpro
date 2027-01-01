@@ -70,3 +70,37 @@ describe("discounts by rules and cards", () => {
     expect(lineMoney(3, 333, 7.5)).toEqual({ grossAmd: 999, discountAmd: 74.93, totalAmd: 924.07 });
   });
 });
+
+describe("wholesale prices", () => {
+  const priced: Record<string, { adgCode: string; salePriceAmd: number }> = { water: { adgCode: "2201", salePriceAmd: 200 }, tea: { adgCode: "0902", salePriceAmd: 1000 }, camel: { adgCode: "2402", salePriceAmd: 900 } };
+  const wholesale: Record<string, [number, number]> = { water: [150, 10], tea: [800, 0], camel: [700, 1] };
+  const shop = (rules: DiscountRule[] = [], more: Partial<DiscountContext> = {}): DiscountContext => ({ discounts: { ...NO_DISCOUNTS, rules, wholesale }, card: null, goods: (id) => priced[id], now: SAT, ...more });
+  const buyer: CustomerCard = { ...card, pct: 0, wholesale: true };
+  const price = (lines: Array<ReturnType<typeof line>>, context: DiscountContext) => applyDiscounts(lines, context).map((l) => ("wholesaleAmd" in l ? l.wholesaleAmd : null));
+
+  it("starts from the quantity for everybody and from one piece for a wholesale customer", () => {
+    expect(price([line("water", 9), line("water", 10), line("tea", 99)], shop())).toEqual([null, 150, null]);
+    expect(price([line("water"), line("tea")], shop([], { card: buyer }))).toEqual([150, 800]);
+  });
+
+  it("is never given on tobacco, above the usual price or for a price that is not known", () => {
+    expect(price([line("camel", 5)], shop([], { card: buyer }))).toEqual([null]);
+    expect(price([line("water", 10)], shop([], { goods: () => ({ adgCode: "2201", salePriceAmd: 150 }) }))).toEqual([null]);
+    expect(price([line("water", 10)], shop([], { goods: () => ({ adgCode: "2201" }) }))).toEqual([null]);
+    expect(price([line("water", 10)], { ...shop(), discounts: NO_DISCOUNTS })).toEqual([null]);
+  });
+
+  it("does not add up with a rule: the cheaper one for the customer works", () => {
+    expect(applyDiscounts([line("water", 10)], shop([rule({ pct: 20 })]))[0]).toEqual({ productId: "water", qty: 10, discountPct: 0, wholesaleAmd: 150 });
+    expect(applyDiscounts([line("water", 10)], shop([rule({ pct: 30 })]))[0]).toEqual({ productId: "water", qty: 10, discountPct: 30, discountBy: "rule:r1" });
+    // скидка, которую поставил человек, идёт от оптовой цены
+    expect(applyDiscounts([line("water", 10, { discountPct: 5, discountBy: "manual" })], shop())[0]).toMatchObject({ discountPct: 5, wholesaleAmd: 150 });
+  });
+
+  it("leaves the line when the quantity or the customer changes", () => {
+    const [full] = applyDiscounts([line("water", 10)], shop());
+    expect(applyDiscounts([{ ...full!, qty: 3 }], shop())[0]).not.toHaveProperty("wholesaleAmd");
+    expect(applyDiscounts([{ ...line("water"), wholesaleAmd: 1 }], shop())[0]).not.toHaveProperty("wholesaleAmd");
+    expect(applyDiscounts([full!], shop())[0]).toBe(full);
+  });
+});

@@ -1,4 +1,5 @@
 import { applyDiscounts, cardByCode, DISCOUNT_TARGETS, discountProblem, phoneKey, roundMoney, roundQuantity, TILL_GROUPS, type CustomerCard, type DiscountRule, type Discounts, type Role } from "@marketpro/shared";
+import { overlayProduct } from "./chain";
 import { prismaEnabled } from "./db-mode";
 import { DomainError } from "./domain-error";
 import { newId, nowIso } from "./ids";
@@ -15,11 +16,11 @@ const text = (value: unknown, max: number) => (typeof value === "string" ? value
 const wrong = (code: string, hy: string, ru: string) => new DomainError(code, 400, hy, ru);
 
 const ruleOf = ({ storeId: _store, deletedAt: _deleted, updatedAt: _updated, ...rule }: StoredDiscountRule): DiscountRule => rule;
-const cardOf = ({ id, name, phone, code, pct }: Customer): CustomerCard => ({ id, name, phone, code, pct });
+const cardOf = ({ id, name, phone, code, pct, wholesale }: Customer): CustomerCard => ({ id, name, phone, code, pct, ...(wholesale ? { wholesale } : {}) });
 
 /** Меняется вместе с любым правилом или картой: касса скачивает список, только когда он новый. */
-function versionOf(store: Pick<Store, "cashierDiscountMax" | "newCardPct"> | undefined, rules: { count: number; last: string }, cards: { count: number; last: string }): string {
-  return [store?.cashierDiscountMax ?? 100, store?.newCardPct ?? 0, rules.count, rules.last, cards.count, cards.last].join("|");
+function versionOf(store: Pick<Store, "cashierDiscountMax" | "newCardPct"> | undefined, rules: { count: number; last: string }, cards: { count: number; last: string }, wholesale: string): string {
+  return [store?.cashierDiscountMax ?? 100, store?.newCardPct ?? 0, rules.count, rules.last, cards.count, cards.last, wholesale].join("|");
 }
 
 const newest = (rows: Array<{ updatedAt: string }>) => ({ count: rows.length, last: rows.reduce((last, row) => (row.updatedAt > last ? row.updatedAt : last), "") });
@@ -27,17 +28,25 @@ const newest = (rows: Array<{ updatedAt: string }>) => ({ count: rows.length, la
 /** Версия без чтения самих карт: касса спрашивает каждые 15 секунд, а карт могут быть тысячи. */
 export async function discountsVersion(storeId: string): Promise<string> {
   if (!prismaEnabled()) {
-    const db = await readDb({ store: storeId, discounts: true });
-    return versionOf(db.stores.find((s) => s.id === storeId), newest(db.discountRules), newest(db.customers));
+    const db = await readDb({ store: storeId, discounts: true, products: "all" });
+    return versionOf(db.stores.find((s) => s.id === storeId), newest(db.discountRules), newest(db.customers), JSON.stringify(wholesaleIn(db.products)));
   }
   const client = getPrismaClient();
   const where = { where: { storeId }, _count: { _all: true as const }, _max: { updatedAt: true as const } };
-  const [store, rules, cards] = await Promise.all([client.store.findUnique({ where: { id: storeId }, select: { cashierDiscountMax: true, newCardPct: true } }), client.discountRule.aggregate(where), client.customer.aggregate(where)]);
+  const [store, rules, cards, [goods]] = await Promise.all([client.store.findUnique({ where: { id: storeId }, select: { cashierDiscountMax: true, newCardPct: true } }), client.discountRule.aggregate(where), client.customer.aggregate(where),
+    client.$queryRaw<Array<{ hash: string | null }>>`
+      SELECT md5(string_agg("id" || ':' || "wholesalePriceAmd" || ':' || "wholesaleFromQty", ',' ORDER BY "id")) AS "hash"
+      FROM "Product" WHERE "storeId" = ${storeId} AND "isActive" AND "wholesalePriceAmd" > 0`,
+  ]);
   const sum = (row: typeof rules) => ({ count: row._count._all, last: row._max.updatedAt?.toISOString() ?? "" });
-  return versionOf(store ? { cashierDiscountMax: store.cashierDiscountMax, newCardPct: Number(store.newCardPct) } : undefined, sum(rules), sum(cards));
+  return versionOf(store ? { cashierDiscountMax: store.cashierDiscountMax, newCardPct: Number(store.newCardPct) } : undefined, sum(rules), sum(cards), goods?.hash ?? "");
 }
 
-function discountsIn(db: DatabaseShape, storeId: string): Discounts {
+/** Оптовые цены, которые действуют. */
+const wholesaleIn = (products: readonly Product[]): NonNullable<Discounts["wholesale"]> =>
+  Object.fromEntries(products.filter((p) => p.isActive && (p.wholesalePriceAmd ?? 0) > 0).map((p) => [p.id, [p.wholesalePriceAmd!, p.wholesaleFromQty ?? 0]]));
+
+function discountsIn(db: DatabaseShape, storeId: string, wholesale: Discounts["wholesale"], version = ""): Discounts {
   const store = db.stores.find((s) => s.id === storeId);
   const today = dayOf(Date.now());
   return {
@@ -46,24 +55,36 @@ function discountsIn(db: DatabaseShape, storeId: string): Discounts {
     customers: db.customers.filter((c) => c.isActive).map(cardOf),
     cashierMax: store?.cashierDiscountMax ?? 100,
     newCardPct: store?.newCardPct ?? 0,
-    version: versionOf(store, newest(db.discountRules), newest(db.customers)),
+    wholesale,
+    version,
   };
 }
 
 /** Что нужно кассе. `known`: версия, которая у неё уже есть. */
 export async function tillDiscounts(storeId: string, known?: string): Promise<Discounts | null> {
-  if (known !== undefined && known === (await discountsVersion(storeId))) return null;
-  return discountsIn(await readDb({ store: storeId, discounts: true }), storeId);
+  // версию берём до данных: изменят что-то между двумя чтениями, и касса просто скачает список ещё раз
+  const version = await discountsVersion(storeId);
+  if (known === version) return null;
+  if (!prismaEnabled()) {
+    const db = await readDb({ store: storeId, discounts: true, products: "all" });
+    return discountsIn(db, storeId, wholesaleIn(db.products), version);
+  }
+  const [db, goods] = await Promise.all([
+    readDb({ store: storeId, discounts: true }),
+    getPrismaClient().product.findMany({ where: { storeId, isActive: true, wholesalePriceAmd: { gt: 0 } }, select: { id: true, wholesalePriceAmd: true, wholesaleFromQty: true } }),
+  ]);
+  return discountsIn(db, storeId, Object.fromEntries(goods.map((p) => [p.id, [p.wholesalePriceAmd!, Number(p.wholesaleFromQty)]])), version);
 }
 
 /**
  * Строки чека с сайта: скидки по правилам и карте сервер считает сам, от браузера берёт только то, что поставил человек.
  */
-export async function discountedLines(storeId: string, role: Role, lines: QueueLine[], customerId: string | null | undefined): Promise<{ lines: QueueLine[]; customerId: string | null }> {
+export async function discountedLines(storeId: string, role: Role, lines: QueueLine[], customerId: string | null | undefined, branchId?: string | null): Promise<{ lines: QueueLine[]; customerId: string | null }> {
   const db = await readDb({ store: storeId, discounts: true, products: { ids: lines.map((line) => line.productId) } });
-  const discounts = discountsIn(db, storeId);
+  const discounts = discountsIn(db, storeId, wholesaleIn(db.products));
   const card = discounts.customers.find((c) => c.id === customerId) ?? null;
-  const goods = new Map(db.products.map((p) => [p.id, p]));
+  // у точки может быть своя розничная цена: с ней и сравниваем опт
+  const goods = new Map(db.products.map((p) => [p.id, overlayProduct(db, p, branchId ?? "all")]));
   const applied = applyDiscounts(lines, { discounts, card, goods: (id) => goods.get(id), now: Date.now() });
   for (const line of applied) {
     const problem = discountProblem(line, goods.get(line.productId)?.adgCode ?? "", { cashier: role === "cashier", cashierMax: discounts.cashierMax });
@@ -219,7 +240,7 @@ export async function deleteRule(storeId: string, id: string): Promise<void> {
   });
 }
 
-type CustomerInput = { id?: string; name?: string; phone?: string; code?: string; note?: string; pct?: number };
+type CustomerInput = { id?: string; name?: string; phone?: string; code?: string; note?: string; pct?: number; wholesale?: boolean };
 
 function twinOf(db: DatabaseShape, customer: Pick<Customer, "id" | "phone" | "code">): Customer | undefined {
   const live = db.customers.filter((c) => c.isActive && c.id !== customer.id);
@@ -235,8 +256,8 @@ function putCustomer(db: DatabaseShape, storeId: string, input: CustomerInput, p
   const id = known?.id ?? input.id ?? newId();
   const twin = twinOf(db, { id, ...next });
   if (twin) throw new DomainError("card_taken", 409, `Այս հեռախոսը կամ քարտն արդեն ունի «${twin.name}»`, `Этот телефон или карта уже у покупателя «${twin.name}»`);
-  if (known) return Object.assign(known, next, pct === undefined ? {} : { pct }, { isActive: true, updatedAt: nowIso() });
-  const customer: Customer = { id, storeId, ...next, pct: pct ?? 0, isActive: true, createdAt: nowIso(), updatedAt: nowIso() };
+  if (known) return Object.assign(known, next, pct === undefined ? {} : { pct }, input.wholesale === undefined ? {} : { wholesale: Boolean(input.wholesale) }, { isActive: true, updatedAt: nowIso() });
+  const customer: Customer = { id, storeId, ...next, pct: pct ?? 0, wholesale: Boolean(input.wholesale), isActive: true, createdAt: nowIso(), updatedAt: nowIso() };
   db.customers.push(customer);
   return customer;
 }

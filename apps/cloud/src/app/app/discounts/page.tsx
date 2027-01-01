@@ -165,7 +165,7 @@ function Cards({ data, person, onPerson, send, act, cost, money }: {
                     <td><b>{row.name}</b>{row.note ? <div className="muted small">{row.note}</div> : null}</td>
                     <td data-label={t("disc.phone")}>{row.phone || "—"}</td>
                     <td data-label={t("disc.code")}>{row.code || "—"}</td>
-                    <td data-label={t("disc.pct")} className="num">{row.pct} %</td>
+                    <td data-label={t("disc.pct")} className="num">{row.wholesale ? <span className="tag">{t("wh.tag")}</span> : null} {row.pct || !row.wholesale ? `${row.pct} %` : null}</td>
                     <td data-label={t("disc.receipts")} className="num">{row.receipts}{row.lastAt ? <div className="muted small">{formatDate(row.lastAt)}</div> : null}</td>
                     <td data-label={t("disc.bought")} className="num">{money(row.totalAmd)}</td>
                     <td className="actions">
@@ -187,12 +187,13 @@ function Cards({ data, person, onPerson, send, act, cost, money }: {
 function CardForm({ person, pct, send, onClose }: { person?: CustomerRow; pct: number; send: Send; onClose: () => void }) {
   const { t } = useLocale();
   const [form, setForm] = useState({ name: person?.name ?? "", phone: person?.phone ?? "", code: person?.code ?? "", note: person?.note ?? "", pct: String(person?.pct ?? (pct || "")) });
+  const [wholesale, setWholesale] = useState(Boolean(person?.wholesale));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    const problem = await send({ action: "customer", customer: { ...form, id: person?.id, pct: Number(form.pct.replace(",", ".") || 0) } });
+    const problem = await send({ action: "customer", customer: { ...form, wholesale, id: person?.id, pct: Number(form.pct.replace(",", ".") || 0) } });
     setBusy(false);
     setError(problem);
     if (!problem) onClose();
@@ -210,9 +211,13 @@ function CardForm({ person, pct, send, onClose }: { person?: CustomerRow; pct: n
         {input("name", t("disc.customer"), { required: true, maxLength: 120 })}
         {input("phone", t("disc.phone"), { type: "tel", maxLength: 30 })}
         {input("code", t("disc.code"), { maxLength: 60, placeholder: t("disc.codePlaceholder"), onKeyDown: (e: any) => { if (e.key === "Enter") e.preventDefault(); } })}
-        {input("pct", t("disc.pct"), { required: true, inputMode: "decimal" })}
+        {input("pct", t("disc.pct"), { required: !wholesale, inputMode: "decimal" })}
         {input("note", t("sup.note"), { maxLength: 300 })}
       </div>
+      <label className="check">
+        <input type="checkbox" checked={wholesale} onChange={(e: any) => setWholesale(e.target.checked)} />
+        <span>{t("wh.customer")}</span>
+      </label>
       {error ? <p className="error" role="alert">{error}</p> : null}
       <div className="form-foot">
         <button type="submit" className="btn btn-primary" disabled={busy}>{t(busy ? "common.loading" : "disc.save")}</button>

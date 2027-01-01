@@ -150,6 +150,7 @@ export default function ProductsPage() {
                   </td>
                   <td data-label={t("products.price")} className="num strong">
                     {money(p.salePriceAmd)}
+                    {p.wholesalePriceAmd ? <div className="muted small">{t("wh.tag")} {money(p.wholesalePriceAmd)}{p.wholesaleFromQty ? ` · ${p.wholesaleFromQty}+` : ""}</div> : null}
                   </td>
                   {canCost ? (
                     <td data-label={t("products.cost")} className="num">

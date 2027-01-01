@@ -77,7 +77,7 @@ export function CustomerPicker({ customers, newCardPct, issue, onPick, onClose }
               <button key={card.id} type="button" onClick={() => onPick(card)}>
                 <b>{card.name}</b>
                 <span>{[card.phone, card.code].filter(Boolean).join(", ")}</span>
-                <strong>{card.pct} %</strong>
+                <strong>{card.wholesale ? t("wh.tag") : `${card.pct} %`}</strong>
               </button>
             ))}
             {found.length === 0 ? <p className="muted">{t(find.trim() ? "disc.noCustomer" : "disc.pickHint")}</p> : null}

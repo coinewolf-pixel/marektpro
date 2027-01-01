@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { UNITS, cleanUnit, generateInternalBarcode, needsTillCode, plainBarcode, suggestQuickTile } from "@marketpro/shared";
+import { UNITS, cleanUnit, discountBanned, generateInternalBarcode, needsTillCode, plainBarcode, suggestQuickTile } from "@marketpro/shared";
 import { AtgField } from "@/components/AtgField";
 import { useLocale } from "@/components/LocaleProvider";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
@@ -20,6 +20,8 @@ export interface CabinetProduct {
   costPriceAmd?: number | null;
   stockQty: number;
   minStockQty: number;
+  wholesalePriceAmd?: number | null;
+  wholesaleFromQty?: number;
   barcodes: string[];
   weightPlu?: string | null;
   tillCode?: string | null;
@@ -57,6 +59,8 @@ export const EMPTY_PRODUCT = {
   salePriceAmd: 0,
   costPriceAmd: null as number | null,
   minStockQty: 0,
+  wholesalePriceAmd: null as number | null,
+  wholesaleFromQty: 0,
   barcodes: "",
   weightPlu: "",
   tillCode: "",
@@ -78,6 +82,8 @@ export function productToForm(product: CabinetProduct): ProductForm {
     salePriceAmd: product.salePriceAmd,
     costPriceAmd: product.costPriceAmd ?? null,
     minStockQty: product.minStockQty,
+    wholesalePriceAmd: product.wholesalePriceAmd ?? null,
+    wholesaleFromQty: product.wholesaleFromQty ?? 0,
     barcodes: product.barcodes.join(", "),
     weightPlu: product.weightPlu ?? "",
     tillCode: product.tillCode ?? "",
@@ -335,6 +341,37 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                 />
               </label>
             ) : null}
+            {discountBanned(form.adgCode) ? null : (
+              <>
+                <label className="field">
+                  {t("wh.price")}
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step={1}
+                    value={form.wholesalePriceAmd || ""}
+                    onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, wholesalePriceAmd: e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value) || 0)) })}
+                  />
+                  {form.wholesalePriceAmd && form.wholesalePriceAmd >= form.salePriceAmd ? <span className="error small">{t("wh.tooHigh")}</span> : null}
+                </label>
+                {form.wholesalePriceAmd ? (
+                  <label className="field">
+                    {t("wh.from")}
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      step="any"
+                      placeholder="0"
+                      value={form.wholesaleFromQty || ""}
+                      onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, wholesaleFromQty: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                    <span className="muted small">{t("wh.fromHint")}</span>
+                  </label>
+                ) : null}
+              </>
+            )}
             <label className="field" title={t("codes.fieldHint")}>
               {t("codes.field")}
               <input

@@ -8,7 +8,7 @@ import {
   calculateRefundSplit,
   HdmPayloadValidationError,
 } from "@marketpro/hdm-protocol";
-import { CLOUD_FEATURE_STOCK, assignTillCodes, cleanDelivery, cleanTillCode, findReady, readyPicks, defaultStoreIndustries, deliveryTotal, fiscalDiscount, lineMoney, plainBarcode, matchProductByBarcode, needsTillCode, normalizeIndustries, roundMoney, roundQty, sumMoney, isRole, suggestQuickTile, tillCodeOf, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, assignTillCodes, cleanDelivery, cleanTillCode, findReady, readyPicks, defaultStoreIndustries, deliveryTotal, discountBanned, fiscalDiscount, lineMoney, plainBarcode, matchProductByBarcode, needsTillCode, normalizeIndustries, roundMoney, roundQty, sumMoney, isRole, suggestQuickTile, tillCodeOf, type DeliveryInfo, type OutboxEvent, type Role } from "@marketpro/shared";
 import { addDays, evaluateSubscription, shownInvoice } from "./billing";
 import { DomainError } from "./domain-error";
 import { assertStoreActive } from "./store-status";
@@ -415,6 +415,14 @@ export async function upsertProduct(storeId: string, input: ProductInput, branch
   return (await withTillCodes(storeId, [saved]))[0]!;
 }
 
+/** Оптовая цена из карточки. На табак её нет: продать в рознице дешевле обычного закон не даёт. */
+function wholesaleIn(now: Pick<Product, "wholesalePriceAmd" | "wholesaleFromQty">, input: ProductInput): Pick<Product, "wholesalePriceAmd" | "wholesaleFromQty"> {
+  const price = input.wholesalePriceAmd === undefined ? (now.wholesalePriceAmd ?? null) : Math.round(Number(input.wholesalePriceAmd) || 0) || null;
+  const fromQty = input.wholesaleFromQty === undefined ? (now.wholesaleFromQty ?? 0) : roundQty(Number(input.wholesaleFromQty) || 0);
+  if ((price !== null && !(price > 0 && price < 1_000_000_000)) || !(fromQty >= 0 && fromQty <= 1_000_000)) throw new DomainError("invalid_price", 400, "Ստուգեք մեծածախ գինը", "Проверьте оптовую цену");
+  return discountBanned(input.adgCode) ? { wholesalePriceAmd: null, wholesaleFromQty: 0 } : { wholesalePriceAmd: price, wholesaleFromQty: fromQty };
+}
+
 function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInput, branchId?: string | null): Product {
   if (!isOfficialClassifierCode(input.adgCode)) throw new DomainError("invalid_classifier");
   if (!Number.isInteger(input.dep ?? 1) || (input.dep ?? 1) <= 0) throw new DomainError("invalid_dep");
@@ -438,6 +446,7 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
       existing.unit = input.unit ?? existing.unit;
       existing.salePriceAmd = input.salePriceAmd ?? existing.salePriceAmd;
       if (input.costPriceAmd !== undefined) existing.costPriceAmd = input.costPriceAmd;
+      Object.assign(existing, wholesaleIn(existing, input));
       existing.minStockQty = input.minStockQty ?? existing.minStockQty;
       existing.weightPlu = input.weightPlu ?? existing.weightPlu;
       if (tillCode !== undefined) existing.tillCode = tillCode;
@@ -465,6 +474,7 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
       unit: input.unit ?? "հատ",
       salePriceAmd: input.salePriceAmd ?? 0,
       costPriceAmd: input.costPriceAmd ?? null,
+      ...wholesaleIn({ wholesalePriceAmd: null, wholesaleFromQty: 0 }, input),
       stockQty: input.stockQty ?? 0,
       minStockQty: input.minStockQty ?? 0,
       weightPlu: input.weightPlu ?? null,
@@ -1095,12 +1105,14 @@ export async function previewSale(
     const raw = db.products.find((p) => p.id === line.productId && p.storeId === storeId);
     if (!raw) throw new DomainError("product_missing");
     const product = overlayProduct(db, raw, target);
-    const { discountAmd, totalAmd: lineTotalAmd } = lineMoney(line.qty, product.salePriceAmd, line.discountPct);
-    const discount = fiscalDiscount(line.qty, product.salePriceAmd, line.discountPct);
+    // оптовую цену ставит только сервер, в discountedLines
+    const price = line.wholesaleAmd ?? product.salePriceAmd;
+    const { discountAmd, totalAmd: lineTotalAmd } = lineMoney(line.qty, price, line.discountPct);
+    const discount = fiscalDiscount(line.qty, price, line.discountPct);
     return {
       dep: product.dep,
       qty: line.qty,
-      price: product.salePriceAmd,
+      price,
       productCode: product.sku,
       productName: product.nameHy,
       adgCode: product.adgCode,
@@ -2449,6 +2461,8 @@ export async function importProducts(
           ...(row.barcode ? { barcodes: [...new Set([...(known?.barcodes ?? []), row.barcode])] } : {}),
           stockQty: row.qty ?? 0,
           ...(row.costPrice != null ? { costPriceAmd: row.costPrice } : {}),
+          ...(row.wholesalePrice != null ? { wholesalePriceAmd: row.wholesalePrice } : {}),
+          ...(row.wholesaleFrom != null ? { wholesaleFromQty: row.wholesaleFrom } : {}),
           dep: known?.dep ?? store.defaultDep ?? 1,
         },
         branchId

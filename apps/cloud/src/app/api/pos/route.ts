@@ -95,7 +95,7 @@ export async function POST(request: Request) {
       if (asked.some((l) => l.marks?.some((code) => parseEmark(String(code))?.code !== code))) return ok({ error: "EMARK_REJECTED" }, 400);
       const cash = method === "cash" ? Number.MAX_SAFE_INTEGER : method === "mixed" ? Math.max(0, Math.round(body.cashAmd ?? 0)) : 0;
       // смену и ՀԴՄ проверяет сама касса: у неё самое свежее состояние; цены берём из каталога сервера, а не из браузера
-      const { lines, customerId } = await discountedLines(session.storeId, session.role, asked, body.customerId).catch((error: unknown) => {
+      const { lines, customerId } = await discountedLines(session.storeId, session.role, asked, body.customerId, till.branchId).catch((error: unknown) => {
         if (error instanceof DomainError && /^DISCOUNT_/.test(error.message)) return { lines: null, customerId: error.message };
         throw error;
       });

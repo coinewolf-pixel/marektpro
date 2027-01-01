@@ -66,4 +66,11 @@ describe("product import from Excel / CSV", () => {
     const { rows } = mapTable(readDelimited("name,adg,price,barcode\nX,1905,100,4.60000000001E+12\n"));
     expect(rows[0]!.barcode).toMatch(/^\d{13}$/);
   });
+
+  it("reads the wholesale price and the quantity it starts from", () => {
+    const read = (row: string) => parseProductFile("g.csv", Buffer.from(`название;цена;оптовая цена;опт от;код атг\n${row}`));
+    expect(read("Вода;200;150;10;2201").rows[0]).toMatchObject({ price: 200, wholesalePrice: 150, wholesaleFrom: 10 });
+    expect(read("Вода;200;;;2201").rows[0]).toMatchObject({ wholesalePrice: null, wholesaleFrom: null });
+    expect(read("Вода;200;дорого;;2201").errors).toMatchObject([{ reason: "price_invalid" }]);
+  });
 });
