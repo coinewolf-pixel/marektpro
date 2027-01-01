@@ -6,10 +6,10 @@ import { GET as openStatus } from "../../app/api/admin/catalog/open/route";
 import { GET as lookup } from "../../app/api/catalog/lookup/route";
 import { missedBarcodes, nextLater, recall, remember } from "../barcode-journal";
 import { isWorldBarcode, lookupOnline } from "../barcode-online";
-import { sureForShelf } from "../classifiers";
+import { sureForRussian, sureForShelf } from "../classifiers";
 import { getStore, listProducts, registerStore, upsertProduct } from "../domain";
 import { resetFileStoreForTestsAsync } from "../file-store";
-import { listMasterCatalog, openToPublicItem } from "../master-catalog";
+import { listMasterCatalog, lookupBarcode, openToPublicItem } from "../master-catalog";
 import { shared } from "../shared-state";
 import { emptyDatabase } from "../types";
 
@@ -145,6 +145,34 @@ describe("поиск во внешних каталогах", () => {
     expect(recall(WATER)?.name).toBe("Вода");
   });
 
+  it("ответ без армянского названия раз в месяц сверяет с магазинами Армении и заменяет лучшим", async () => {
+    const day = 24 * 3_600_000;
+    const russian = { barcode: JUICE, name: "Сок Sandora грейпфрут 1 л", brand: "Sandora", category: "", atgCode: "", source: "kazakhstan_catalog" as const };
+    const { fetchImpl, calls } = catalogs({ [JUICE]: { shelf: { hy: [goods(1, JUICE, "Գրեյպֆրուտի հյութ Sandora 1 լ")], ru: [goods(1, JUICE, "Сок грейпфрутовый Sandora 1 л")] } } });
+    remember(JUICE, russian, true, new Date(Date.now() - 2 * day));
+    expect((await lookupOnline(JUICE, fetchImpl))?.nameHy).toBeUndefined();
+    expect(calls).toHaveLength(0);
+
+    remember(JUICE, russian, true, new Date(Date.now() - 31 * day));
+    expect(await lookupOnline(JUICE, fetchImpl)).toMatchObject({ nameHy: "Գրեյպֆրուտի հյութ Sandora 1 լ", brand: "Sandora", source: "buy_am" });
+    expect(calls.every((url) => /buy\.am|brand\.am/.test(url))).toBe(true);
+    const asked = calls.length;
+    await lookupOnline(JUICE, fetchImpl);
+    expect(calls).toHaveLength(asked);
+
+    // у магазинов его тоже нет: прежнее название остаётся
+    remember(WATER, { ...russian, barcode: WATER }, true, new Date(Date.now() - 31 * day));
+    expect(await lookupOnline(WATER, fetchImpl)).toMatchObject({ name: russian.name });
+  });
+
+  it("код ԱՏԳ выбирает по самому товару, а не по вкусу, запаху и рисунку", () => {
+    expect(sureForRussian("Дезодорант Rexona Яркий букет 50 мл")).toBe("3307");
+    expect(sureForRussian("Легкий питательный крем для тела Чайная роза и жасмин")).toBe("3304");
+    expect(sureForRussian("Чипсы Lay's сметана и лук")).toBe("2005");
+    expect(sureForRussian("Коляска кукольная № 1")).toBe("9503");
+    expect(sureForRussian("Неизвестное нечто")).toBe("");
+  });
+
   it("чужой товар под нашим штрихкодом не берёт: у площадок под кодами соседних стран он почти всегда случайный", async () => {
     const wrong = { confidence: "low", sources: ["nudger"] };
     const { fetchImpl } = catalogs({
@@ -228,6 +256,18 @@ describe("карточка товара", () => {
     await ask();
     expect(calls).toHaveLength(2);
     expect(calls.every((url) => url.includes("api.buy.am"))).toBe(true);
+  });
+
+  it("запись магазина «Ծխախոտ» без марки дополняет из каталогов, понятную не трогает и никуда не ходит", async () => {
+    const { storeId } = await registerStore({ storeName: "Շուկա", ownerName: "Անի", email: "thin@example.com", password: "password-1", taxRegime: "turnover", defaultDep: 1, consent: true });
+    const { fetchImpl, calls } = catalogs({ [UNKNOWN]: { shelf: { hy: [goods(1, UNKNOWN, "Ծխախոտ Camel Original Legend", "Camel")], ru: [goods(1, UNKNOWN, "Сигареты Camel Original Legend")] } } });
+    vi.stubGlobal("fetch", fetchImpl);
+    await upsertProduct(storeId, { sku: "1", nameHy: "Ծխախոտ", nameRu: "Сигарет", adgCode: "2402", dep: 1, barcodes: [UNKNOWN] });
+    await upsertProduct(storeId, { sku: "2", nameHy: "Ջուր Ջերմուկ 1 լ", nameRu: "Вода Джермук 1 л", adgCode: "2201", dep: 1, barcodes: [WATER], brand: "Ջերմուկ" });
+    expect(await lookupBarcode(UNKNOWN)).toMatchObject({ nameHy: "Ծխախոտ Camel Original Legend", nameRu: "Сигареты Camel Original Legend", brand: "Camel", atgCode: "2402", source: "shops" });
+    const asked = calls.length;
+    expect(await lookupBarcode(WATER)).toMatchObject({ nameHy: "Ջուր Ջերմուկ 1 լ", brand: "Ջերմուկ" });
+    expect(calls).toHaveLength(asked);
   });
 
   it("список ненайденных видит только владелец платформы", async () => {

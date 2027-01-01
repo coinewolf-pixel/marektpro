@@ -64,6 +64,47 @@ export function sureForName(nameHy: string, nameRu = ""): string {
   return sureClassifier(loadClassifiers(), nameHy, nameRu);
 }
 
+const DESCRIBES = /(ый|ий|ой|ая|яя|ое|ее|ые|ие)$/;
+const TOYS = "9503";
+const CONTINUES = new Set(["для", "от", "против"]);
+
+/**
+ * Начало русского названия, где назван сам товар: «Легкий питательный крем для тела Чайная роза …» → «Легкий питательный крем для тела».
+ * Дальше идут марка, вкус, аромат и рисунок, и по ним кода не выбирают: «Дезодорант Яркий букет» не цветы.
+ */
+function goodsPart(name: string): string {
+  const words = name.replace(/\([^)]*\)/g, " ").match(/[а-яё-]+|[^\sа-яё-]+/gi) ?? [];
+  const out: string[] = [];
+  let named = false;
+  for (let at = 0; at < words.length; at += 1) {
+    const word = words[at]!.toLowerCase();
+    if (!/^[а-яё-]+$/.test(word)) {
+      if (named) break;
+      continue;
+    }
+    if (named && CONTINUES.has(word)) {
+      out.push(word);
+      do out.push(words[(at += 1)] ?? "");
+      while (at < words.length - 1 && DESCRIBES.test(words[at]!.toLowerCase()));
+      break;
+    }
+    // «тушь водостойкая», «кресло детское»: определение после товара ещё о нём
+    if (named && !DESCRIBES.test(word)) break;
+    out.push(word);
+    named ||= !DESCRIBES.test(word) && word.length > 2;
+  }
+  return named ? out.join(" ").trim() : "";
+}
+
+/** Код для названия, которое есть только по-русски: сначала по самому товару, потом по всему названию. */
+export function sureForRussian(name: string): string {
+  // «Коляска кукольная», «игрушечный пылесос»
+  if (/игрушечн|кукольн/i.test(name)) return TOYS;
+  const goods = goodsPart(name);
+  const head = goods && sureForName(goods, goods);
+  return head || sureForName(name, name);
+}
+
 const firstWord = (name: string) => name.split(/[\s,]/)[0]!;
 /** «Корзина д/мел.»: обрывок слова похож на «мел», а это мелочи. */
 const withoutCuts = (name: string) => name.replace(/(^|[\s/])[а-яё]+\.(?=\s|\S|$)/giu, "$1").replace(/(^|\s)[дсбв]\/\S*/giu, " ");

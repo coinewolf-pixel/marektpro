@@ -1,6 +1,6 @@
 import { calmCase, cleanBrand, cleanName, nameScore, registryName, shelfName } from "@marketpro/shared";
 import type { OpenProduct } from "./open-catalog";
-import { askLater, nextLater, noteAsk, recall, remember, settleLater } from "./barcode-journal";
+import { askLater, nextLater, noteAsk, recall, remember, shelfDue, settleLater } from "./barcode-journal";
 import { shared } from "./shared-state";
 
 /**
@@ -211,6 +211,8 @@ function workLater(fetchImpl: Fetch, delay = Math.max(0, turn.next - Date.now())
 }
 
 const CATALOGS: readonly Catalog[] = [shelf, register, registry, world, people];
+/** У этих каталогов название уже на армянском. */
+const ARMENIAN: readonly Catalog[] = [shelf, register];
 
 /** undefined: каталог не ответил. */
 async function askCatalog(catalog: Catalog, barcode: string, fetchImpl: Fetch): Promise<OpenProduct | null | undefined> {
@@ -231,9 +233,10 @@ async function askCatalog(catalog: Catalog, barcode: string, fetchImpl: Fetch): 
 /** Готовые армянские названия, потом каталоги, потом то, что вписали чужие магазины. */
 const trust = (item: OpenProduct) => (item.nameHy ? 2 : item.source === "barcode_list" ? 0 : 1);
 
-async function askAll(barcode: string, fetchImpl: Fetch, catalogs: readonly Catalog[]): Promise<OpenProduct | null> {
+/** before: что о коде уже знали. Если новый ответ не лучше, остаётся прежний. */
+async function askAll(barcode: string, fetchImpl: Fetch, catalogs: readonly Catalog[], before: OpenProduct | null = null): Promise<OpenProduct | null> {
   const answers = await Promise.all(catalogs.map((catalog) => askCatalog(catalog, barcode, fetchImpl)));
-  const found = answers
+  const found = [...answers, before]
     .filter((answer): answer is OpenProduct => Boolean(answer))
     .sort((a, b) => trust(b) - trust(a) || nameScore(b.name) - nameScore(a.name));
   const best = found[0] ? { ...found[0], brand: found.find((item) => item.brand)?.brand ?? "" } : null;
@@ -265,14 +268,15 @@ async function lookup(barcode: string, fetchImpl: Fetch, catalogs: readonly Cata
   const code = barcode.trim();
   if (process.env.BARCODE_ONLINE === "off" || !isWorldBarcode(code)) return null;
   const known = recall(code);
-  if (known !== undefined) {
+  const again = Boolean(known && !known.nameHy && shelfDue(code));
+  if (known !== undefined && !again) {
     noteAsk(code);
     return known;
   }
   // два сотрудника сканируют один и тот же новый товар: каталоги спрашиваем один раз
   const running = asking.get(code);
   if (running) return running;
-  const request = askAll(code, fetchImpl, catalogs).finally(() => asking.delete(code));
+  const request = (again ? askAll(code, fetchImpl, ARMENIAN, known) : askAll(code, fetchImpl, catalogs)).finally(() => asking.delete(code));
   asking.set(code, request);
   return request;
 }

@@ -185,16 +185,18 @@ describe("карточка товара по штрихкоду", () => {
     expect(brandInName("Коньяк Арарат 3 года", "4600000000017")).toBe("");
   });
 
-  it("русское название отдаёт по-армянски, незнакомое обычное слово оставляет", () => {
+  it("русское название отдаёт по-армянски, незнакомое обычное слово опускает", () => {
     install();
-    expect(inArmenian("Вино Талисман саперави")).toBe("Вино Талисман саперави");
+    expect(inArmenian("Вино Талисман саперави")).toBe("Գինի սապերավի");
     build(path.join(dir, "common.db"), ROWS, "2026-12-03T00:00:00.000Z");
     const words = new DatabaseSync(path.join(dir, "common.db"));
     words.exec("CREATE TABLE common_word (root TEXT PRIMARY KEY) WITHOUT ROWID; INSERT INTO common_word VALUES ('справочник')");
     words.close();
     vi.stubEnv("OPEN_CATALOG_FILE", path.join(dir, "common.db"));
     expect(inArmenian("Вино Талисман саперави")).toBe("Գինի Տալիսման սապերավի");
-    expect(inArmenian("Вино справочник")).toBe("Вино справочник");
+    expect(inArmenian("Вино справочник")).toBe("Գինի");
+    // сам товар непонятен: название остаётся русским
+    expect(inArmenian("Справочник вино")).toBe("Справочник вино");
     expect(openToPublicItem(lookupOpenCatalog(JUICE)!)).toMatchObject({ nameHy: "Հյութ Արարատ նարինջ 1 լ", nameRu: "Сок Арарат апельсин 1 л", brand: "Арарат соки" });
   });
 
