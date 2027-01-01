@@ -1,7 +1,8 @@
 import { adminFromRequest } from "@/lib/admin";
 import { handleDomain, ok } from "@/lib/api";
-import { importProducts } from "@/lib/domain";
-import { importProblems, parseProductFile, productTemplateCsv, readLineCodes } from "@/lib/product-import";
+import { importProducts, listProducts } from "@/lib/domain";
+import { importProblems, productTemplateCsv, readLineCodes } from "@/lib/product-import";
+import { readGoodsFile } from "@/lib/import-lookup";
 import { jsonError } from "@/lib/rbac-http";
 
 export async function GET(request: Request) {
@@ -21,11 +22,14 @@ export async function POST(request: Request) {
     const form = await request.formData();
     const file = form.get("file");
     if (!(file instanceof File)) return jsonError("file_required", 400);
-    const { rows, errors } = parseProductFile(file.name, Buffer.from(await file.arrayBuffer()), readLineCodes(form.get("codes")));
+    const storeId = String(form.get("storeId") ?? "");
+    const read = await readGoodsFile(file.name, Buffer.from(await file.arrayBuffer()), readLineCodes(form.get("codes")), await listProducts(storeId));
+    if (read.searching > 0) return ok({ created: 0, updated: 0, searching: read.searching, errors: [], errorCount: 0 });
+    const { rows, errors, unknown, later } = read;
     if (errors.length > 0) return ok({ created: 0, updated: 0, ...importProblems(errors) });
-    if (rows.length === 0) return jsonError("empty_file", 400);
-    const { created, updated } = await importProducts(String(form.get("storeId") ?? ""), rows, String(form.get("branchId") ?? "") || null);
-    return ok({ created, updated, errors: [], errorCount: 0 });
+    if (rows.length === 0 && unknown.length + later.length === 0) return jsonError("empty_file", 400);
+    const { created, updated } = await importProducts(storeId, rows, String(form.get("branchId") ?? "") || null);
+    return ok({ created, updated, unknown, later, errors: [], errorCount: 0 });
   } catch (error) {
     return handleDomain(error);
   }

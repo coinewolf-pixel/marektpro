@@ -7,6 +7,7 @@ import type { AdminStore } from "@/lib/admin";
 import type { CloudI18nKey } from "@/lib/i18n";
 import type { CodelessRow, LineCodes } from "@/lib/product-import";
 import { ImportCodes } from "@/components/ImportCodes";
+import { ImportUnknown } from "@/components/ImportUnknown";
 import type { useAdminApi } from "./useAdminData";
 
 interface Issue {
@@ -21,6 +22,8 @@ interface Result {
   rejected: boolean;
   issues: Issue[];
   issueCount: number;
+  unknown?: string[];
+  later?: string[];
 }
 
 /** Файл Excel или CSV: в общую базу для всех или сразу в товары одного магазина. */
@@ -36,6 +39,7 @@ export function GoodsUpload({ stores, store, api, onDone }: {
   const [storeId, setStoreId] = useState(store?.id ?? "");
   const [branchId, setBranchId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [searching, setSearching] = useState(0);
   const [error, setError] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [codeless, setCodeless] = useState<{ file: File; rows: CodelessRow[] } | null>(null);
@@ -68,10 +72,13 @@ export function GoodsUpload({ stores, store, api, onDone }: {
       } else {
         body.set("storeId", target!.id);
         if (branchId) body.set("branchId", branchId);
-        const data = await api<{ created: number; updated: number; errorCount: number; errors: Array<{ line: number; reason: string }>; needCode?: CodelessRow[] }>(
-          "/api/admin/stores/import",
-          body
-        );
+        type Answer = { created: number; updated: number; errorCount: number; errors: Array<{ line: number; reason: string }>; needCode?: CodelessRow[]; searching?: number; unknown?: string[]; later?: string[] };
+        let data: Answer;
+        // названия ищутся по штрихкодам частями: пока ищутся, присылаем тот же файл ещё раз
+        do {
+          data = await api<Answer>("/api/admin/stores/import", body);
+          setSearching(data.searching ?? 0);
+        } while (data.searching);
         ask(data.needCode);
         if (data.needCode?.length) return;
         setResult({
@@ -80,6 +87,8 @@ export function GoodsUpload({ stores, store, api, onDone }: {
           rejected: data.errorCount > 0,
           issueCount: data.errorCount,
           issues: data.errors.slice(0, 20).map((e) => ({ line: e.line, text: t(`stock.importReason.${e.reason}` as CloudI18nKey) })),
+          unknown: data.unknown,
+          later: data.later,
         });
       }
       await onDone();
@@ -87,6 +96,7 @@ export function GoodsUpload({ stores, store, api, onDone }: {
       setError((err as Error).message);
     } finally {
       setBusy(false);
+      setSearching(0);
     }
   }
 
@@ -168,6 +178,7 @@ export function GoodsUpload({ stores, store, api, onDone }: {
           {t("admin.template")}
         </a>
       </div>
+      {searching > 0 ? <p className="muted" role="status">{t("import.searching")} {searching}</p> : null}
       {error ? <p className="error">{error}</p> : null}
       {codeless ? (
         <ImportCodes key={codeless.file.name + codeless.rows.length} source="/api/admin/classifiers" rows={codeless.rows} busy={busy} onSubmit={(codes) => void upload(codeless.file, codes)} onCancel={() => setCodeless(null)} />
@@ -187,6 +198,7 @@ export function GoodsUpload({ stores, store, api, onDone }: {
               ))}
             </ul>
           ) : null}
+          <ImportUnknown unknown={result.unknown} later={result.later} />
         </div>
       ) : null}
     </div>

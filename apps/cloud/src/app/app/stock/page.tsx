@@ -9,6 +9,7 @@ import { Icon } from "@/components/Icon";
 import { MoreButton, useMoreRows } from "@/components/MoreRows";
 import type { CabinetProduct as Product } from "@/components/ProductDrawer";
 import { ImportCodes } from "@/components/ImportCodes";
+import { ImportUnknown } from "@/components/ImportUnknown";
 import type { CodelessRow, LineCodes } from "@/lib/product-import";
 import { CountPanel } from "@/components/CountPanel";
 import { DeliveryLog } from "@/components/DeliveryLog";
@@ -35,10 +36,16 @@ export default function StockPage() {
   const [loaded, setLoaded] = useState(false);
   const [codeless, setCodeless] = useState<{ file: File; rows: CodelessRow[] } | null>(null);
   const [importing, setImporting] = useState(false);
+  const [nameless, setNameless] = useState<{ unknown?: string[]; later?: string[] } | null>(null);
   const canStock = hasPermission(role, "stock");
 
   useEffect(() => {
     setBranchId(readStoredBranch());
+    // кнопка «Загрузить Excel» на странице товаров
+    if (window.location.hash === "#import") {
+      setMode("list");
+      setTab("import");
+    }
   }, []);
 
   async function load() {
@@ -105,19 +112,30 @@ export default function StockPage() {
     if (codes) form.set("codes", JSON.stringify(codes));
     setImporting(true);
     setMessage("");
+    setNameless(null);
     if (branchId !== "all") form.set("branchId", branchId);
-    const res = await fetch("/api/stock", { method: "POST", body: form }).catch(() => null);
-    if (!res) {
-      setImporting(false);
-      setMessage(t("error.network"));
-      return;
-    }
-    const result = (await res.json().catch(() => null)) as {
+    type Answer = {
       needCode?: CodelessRow[];
       imported?: number;
+      searching?: number;
+      unknown?: string[];
+      later?: string[];
       errorCount?: number;
       errors?: Array<{ line: number; reason: string }>;
     } | null;
+    let result: Answer = null;
+    // названия ищутся по штрихкодам частями: пока ищутся, присылаем тот же файл ещё раз
+    do {
+      const res = await fetch("/api/stock", { method: "POST", body: form }).catch(() => null);
+      if (!res) {
+        setImporting(false);
+        setMessage(t("error.network"));
+        return;
+      }
+      result = (await res.json().catch(() => null)) as Answer;
+      if (result?.searching) setMessage(`${t("import.searching")} ${result.searching}`);
+    } while (result?.searching);
+    setMessage("");
     setImporting(false);
     setCodeless(result?.needCode?.length ? { file, rows: result.needCode } : null);
     if (result?.needCode?.length) return;
@@ -128,6 +146,7 @@ export default function StockPage() {
       setMessage(`${t("stock.importFailed")} ${result.errorCount}. ${lines.join("; ")}`);
     } else if (result && typeof result.imported === "number") {
       setMessage(`${t("stock.importDone")} ${result.imported}`);
+      if (result.unknown?.length || result.later?.length) setNameless({ unknown: result.unknown, later: result.later });
     } else {
       setMessage(t("error.forbidden"));
     }
@@ -213,6 +232,11 @@ export default function StockPage() {
       ) : (
       <>
       {message ? <p className="banner">{message}</p> : null}
+      {nameless ? (
+        <div className="banner warn">
+          <ImportUnknown {...nameless} />
+        </div>
+      ) : null}
       {codeless ? (
         <ImportCodes key={codeless.file.name + codeless.rows.length} rows={codeless.rows} busy={importing} onSubmit={(codes) => void onImport(codeless.file, codes)} onCancel={() => setCodeless(null)} />
       ) : null}
