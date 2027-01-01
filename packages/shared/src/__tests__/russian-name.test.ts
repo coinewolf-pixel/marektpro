@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { armenianLetters, armenianName } from "../russian-name.js";
+import { armenianLetters, armenianName, shortArmenianName } from "../russian-name.js";
 import { russianRoot } from "../russian-root.js";
 
 describe("русское название по-армянски", () => {
@@ -35,6 +35,21 @@ describe("русское название по-армянски", () => {
     expect(armenianName("Գինի Մերանի")).toBeNull();
     expect(armenianName("Coca-Cola 1 l")).toBeNull();
     expect(armenianName("Талисман", "Талисман")).toBeNull();
+  });
+
+  it.each([
+    ["Дезодорант Rexona Яркий букет шарик. 50 мл", "Rexona", "Դեզոդորանտ Rexona 50 մլ"],
+    ["Легкий питательный крем для тела Чайная роза 190 мл", "", "Սնուցող մարմնի կրեմ վարդ 190 մլ"],
+    ["Брюки gloria jeans 7260 слаб-стрейч овердайт", "Gloria Jeans", "Տաբատ Gloria Jeans"],
+    ["Икра мойвы с копченым лососем 180 г ст/б", "", "Խավիար սաղմոն 180 գ"],
+    ["Сетка плетеная из нержавеющей стали 12 см", "", "Ցանց 12 սմ"],
+  ])("из длинного названия берёт понятое: %s", (name, brand, armenian) => {
+    expect(armenianName(name, brand)).toBeNull();
+    expect(shortArmenianName(name, brand)).toBe(armenian);
+  });
+
+  it("не пишет по-армянски, если непонятен сам товар или смысл станет другим", () => {
+    for (const name of ["Дефлектор окон для автомобиля", "Икра имитированная лососевая", "Набор веста ск", "Средство протравливания 50 мл", "Фильтр BIG FILTER GB-9986"]) expect(shortArmenianName(name), name).toBeNull();
   });
 
   it("одно слово в разных формах, но не разные слова", () => {

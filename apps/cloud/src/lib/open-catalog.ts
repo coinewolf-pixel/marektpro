@@ -5,9 +5,9 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { createGunzip } from "node:zlib";
-import { armenianName, brandCandidates } from "@marketpro/shared";
+import { armenianName, brandCandidates, famousBrand, shortArmenianName } from "@marketpro/shared";
 import { dataPath } from "./data-path";
-import { isOfficialAtgGoodsCode } from "./classifiers";
+import { isOfficialAtgGoodsCode, sureForRussian } from "./classifiers";
 import { releaseFile } from "./release-store";
 
 /**
@@ -154,20 +154,23 @@ export function lookupOpenCatalog(barcode: string): OpenProduct | null {
 /** Марка, названная в самом названии: «Սիգարետ Արարատ» → ARARAT. Пусто, если уверенности нет. */
 export function brandInName(name: string, barcode = ""): string {
   const word = connection()?.word;
-  if (!word) return "";
+  if (!word) return famousBrand(name, () => sureForRussian(name));
   const armenian = /^485(\d{5}|\d{10})$/.test(barcode.trim());
   for (const candidate of brandCandidates(name)) {
     const row = ((armenian ? word.get(candidate, 1) : undefined) ?? word.get(candidate, 0)) as { name: string } | undefined;
     if (row) return row.name;
   }
-  return "";
+  return famousBrand(name, () => sureForRussian(name));
 }
 
-/** Русское название по-армянски, если оно понятно целиком, иначе как есть. */
-export function inArmenian(name: string, brand = ""): string {
+/** Русское название по-армянски, понятое целиком, или null. */
+export function wholeInArmenian(name: string, brand = ""): string | null {
   const common = connection()?.common;
-  return armenianName(name, brand, (root) => !common || common.get(root) !== undefined) ?? name;
+  return armenianName(name, brand, (root) => !common || common.get(root) !== undefined);
 }
+
+/** Русское название по-армянски: целиком, а если понятно не всё, то сам товар, марка и вес. Непонятное остаётся как есть. */
+export const inArmenian = (name: string, brand = ""): string => wholeInArmenian(name, brand) ?? shortArmenianName(name, brand) ?? name;
 
 export function openCatalogStatus(): OpenCatalogStatus {
   const live = connection();

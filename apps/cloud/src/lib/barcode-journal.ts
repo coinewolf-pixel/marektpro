@@ -16,10 +16,12 @@ export interface MissedBarcode {
   lastAt: string;
 }
 
+/** Название есть только по-русски: магазины Армении могли завести этот товар позже. */
+const SHELF_AGAIN_MS = 30 * 24 * 3_600_000;
 /** Товар появляется в каталогах позже, чем на полке, поэтому ненайденное спрашиваем снова. */
 const ASK_AGAIN_MS = 3 * 24 * 3_600_000;
 /** Увеличить, когда добавлен новый каталог: всё ненайденное спросим заново сразу. */
-const CATALOGS_VERSION = 3;
+const CATALOGS_VERSION = 4;
 const memory = shared("barcode-journal", () => ({ db: null as DatabaseSync | null, openedFor: "" }));
 
 function journal(): DatabaseSync {
@@ -35,7 +37,7 @@ function journal(): DatabaseSync {
   if (seen < CATALOGS_VERSION) {
     const columns = db.prepare("SELECT name FROM pragma_table_info('asked')").all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "later")) db.exec("ALTER TABLE asked ADD COLUMN later INTEGER NOT NULL DEFAULT 0");
-    db.exec(`UPDATE asked SET checked_at = NULL, later = 1 WHERE product IS NULL; PRAGMA user_version = ${CATALOGS_VERSION}`);
+    db.exec(`UPDATE asked SET later = 1 WHERE product IS NULL; UPDATE asked SET checked_at = NULL WHERE product IS NULL OR json_extract(product, '$.nameHy') IS NULL; PRAGMA user_version = ${CATALOGS_VERSION}`);
   }
   memory.db?.close();
   memory.db = db;
@@ -48,6 +50,12 @@ export function recall(barcode: string, now = Date.now()): OpenProduct | null | 
   const row = journal().prepare("SELECT product, checked_at AS checkedAt FROM asked WHERE barcode = ?").get(barcode) as { product: string | null; checkedAt: string | null } | undefined;
   if (row?.product) return JSON.parse(row.product) as OpenProduct;
   return row?.checkedAt && now - Date.parse(row.checkedAt) < ASK_AGAIN_MS ? null : undefined;
+}
+
+/** Ответ без армянского названия, и магазины Армении о нём давно не спрашивали. */
+export function shelfDue(barcode: string, now = Date.now()): boolean {
+  const row = journal().prepare("SELECT checked_at AS checkedAt FROM asked WHERE barcode = ? AND product IS NOT NULL AND json_extract(product, '$.nameHy') IS NULL").get(barcode) as { checkedAt: string | null } | undefined;
+  return row !== undefined && !(row.checkedAt && now - Date.parse(row.checkedAt) < SHELF_AGAIN_MS);
 }
 
 /** checked: каталоги ответили. Если они молчали, код остаётся в списке ненайденных, а спросим в следующий раз снова. */

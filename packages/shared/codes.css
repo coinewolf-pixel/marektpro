@@ -69,3 +69,21 @@
   .ready-foot span:empty { display: none; }
   .ready-foot button { flex: 1 0 100%; }
 }
+
+/* Дополнение карточек: что стоит сейчас и что нашлось */
+.codes:has(.fill-rows) .codes-head { justify-content: space-between; }
+.fill-rows { flex: 1; min-height: 0; overflow-y: auto; }
+.fill-row { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 14px; align-items: start; padding: 14px 12px; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
+.fill-row > span { display: grid; gap: 6px; }
+.fill-row.off > span { opacity: .5; }
+.fill-change { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 2px 12px; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+.fill-change i { grid-row: span 2; color: var(--muted); font-size: 14px; font-style: normal; }
+.fill-change del { color: var(--muted); font-size: 14px; }
+.fill-change b { font-weight: 600; grid-column: 2; }
+@media (max-width: 760px) {
+  .fill-rows { margin: 0 -16px; }
+  .fill-row { padding: 14px 16px; }
+  .fill-change { grid-template-columns: minmax(0, 1fr); }
+  .fill-change i { grid-row: auto; }
+  .fill-change b { grid-column: 1; }
+}

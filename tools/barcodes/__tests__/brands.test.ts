@@ -25,6 +25,18 @@ describe("марка из названия", () => {
     expect(result.filled).toBe(1);
   });
 
+  it("хозяин марки в графе «марка» слову не противоречит, а другая марка в названии противоречит", () => {
+    const rows = [
+      ...Array.from({ length: 7 }, (_, i): [number, string, number] => [100 + i, `Кофе Nescafe ${i}`, 1]),
+      ...Array.from({ length: 3 }, (_, i): [number, string, number] => [200 + i, `Кофе Nescafe растворимый ${i}`, 2]),
+      ...Array.from({ length: 7 }, (_, i): [number, string, number] => [300 + i, `Чай Lemon ${i}`, 3]),
+      ...Array.from({ length: 3 }, (_, i): [number, string, number] => [400 + i, `Чай Tess Lemon ${i}`, 4]),
+    ];
+    const { brandOf } = base(["Nescafe", "Nestle", "LEMON", "Tess"], [...rows, [500, "Кофе Нескафе 100 г", null], [501, "Печенье Lemon", null]]);
+    expect(brandOf(500)).toBe("Nescafe");
+    expect(brandOf(501)).toBeNull();
+  });
+
   it("для армянских кодов хватает двух товаров, а написание букв не важно", () => {
     const { db, brandOf } = base(["AVSHAR"], [
       [4850041000011, "Коньяк Avshar 3 года", 1],

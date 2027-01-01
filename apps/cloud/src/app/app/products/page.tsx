@@ -7,6 +7,7 @@ import { useLocale } from "@/components/LocaleProvider";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { unitLabel } from "@/lib/units";
 import { Icon } from "@/components/Icon";
+import { FillGoods, type ProductFill } from "@/components/FillGoods";
 import { ReadyGoods } from "@/components/ReadyGoods";
 import { MoreButton, useMoreRows } from "@/components/MoreRows";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type CabinetProduct as Product, type ProductForm } from "@/components/ProductDrawer";
@@ -24,6 +25,10 @@ export default function ProductsPage() {
   /** Товары, у которых код ԱՏԳ не подходит к названию. */
   const [doubts, setDoubts] = useState<ReadonlySet<string>>(new Set());
   const [onlyDoubts, setOnlyDoubts] = useState(false);
+  /** Чего не хватает в карточках и что нашлось по штрихкоду. */
+  const [fills, setFills] = useState<ProductFill[]>([]);
+  const [filling, setFilling] = useState(false);
+  const [filled, setFilled] = useState(0);
   const canStock = hasPermission(role, "stock");
   const canCost = hasPermission(role, "cost_view");
 
@@ -44,6 +49,9 @@ export default function ProductsPage() {
     const checked = (await fetch("/api/products/doubts").then((r) => (r.ok ? r.json() : { ids: [] })).catch(() => ({ ids: [] }))) as { ids: string[] };
     setDoubts(new Set(checked.ids));
     if (checked.ids.length === 0) setOnlyDoubts(false);
+    // каталоги отвечают не сразу: список товаров их не ждёт
+    const found = (await fetch("/api/products/fill").then((r) => (r.ok ? r.json() : { items: [] })).catch(() => ({ items: [] }))) as { items: ProductFill[] };
+    setFills(found.items);
   }
 
   useEffect(() => {
@@ -88,6 +96,13 @@ export default function ProductsPage() {
         />
       </label>
 
+      {filled > 0 ? <div className="banner doubts" role="status">{t("fill.done").replace("{n}", String(filled))}</div> : null}
+      {fills.length > 0 ? (
+        <div className="banner doubts" role="status">
+          <span>{t("fill.banner").replace("{n}", String(fills.length))}</span>
+          <button className="btn btn-ghost" type="button" onClick={() => setFilling(true)}>{t("fill.show")}</button>
+        </div>
+      ) : null}
       {doubts.size > 0 ? (
         <div className="banner warn doubts" role="status">
           <span>{t("products.doubts").replace("{n}", String(doubts.size))}</span>
@@ -201,6 +216,19 @@ export default function ProductsPage() {
           onSaved={async () => {
             await load();
             setForm(null);
+          }}
+        />
+      ) : null}
+      {canStock && filling ? (
+        <FillGoods
+          products={products}
+          fills={fills}
+          onClose={() => setFilling(false)}
+          onDone={async (count) => {
+            setFilled(count);
+            setFilling(false);
+            setFills([]);
+            await load();
           }}
         />
       ) : null}
