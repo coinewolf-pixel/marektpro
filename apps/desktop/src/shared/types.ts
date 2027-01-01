@@ -18,6 +18,10 @@ export interface CartLine {
   marks?: string[];
   /** Для этого товара касса ждёт код у каждой единицы. */
   marked?: boolean;
+  /** Почему такая скидка: `DiscountBy`. */
+  discountBy?: string;
+  /** Карта покупателя: хранится в строках отложенного чека. */
+  cardId?: string;
 }
 
 export interface ProductRecord {
@@ -264,6 +268,7 @@ export interface CheckoutInput {
   cardAmd: number;
   tenderedAmd: number;
   partnerTin?: string | null;
+  customerId?: string | null;
 }
 
 export interface CheckoutResult {
@@ -308,6 +313,7 @@ export interface PendingSale {
   useExtPOS: boolean;
   cashierId: string;
   idempotencyKey?: string;
+  customerId?: string | null;
 }
 
 export type PendingReturn = ReturnInput & { useExtPOS: boolean };

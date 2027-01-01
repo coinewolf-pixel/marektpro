@@ -14,6 +14,8 @@ function valueText({ field }: ActionChange, value: NonNullable<ActionChange["fro
   if (field === "role") return t(`staff.${value as Role}`);
   if (field === "taxRegime") return t(TAX_KEYS[String(value)] ?? "auth.taxTurnover");
   if (field === "useExtPOS") return t(value ? "settings.useExtPosExternal" : "settings.useExtPosBuiltin");
+  if (field === "pct" || field === "cashierDiscountMax" || field === "newCardPct") return `${value} %`;
+  if (field === "isActive") return t(value ? "disc.on" : "disc.off");
   if (field === "unit") return unitLabel(String(value), t);
   return String(value);
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { emarkTail, formatAmdAmount, isMeasured, missingMarks, needsEmark, qtyForAmount, type Locale } from "@marketpro/shared";
+import { discountBanned, emarkTail, formatAmdAmount, isManualDiscount, isMeasured, missingMarks, needsEmark, qtyForAmount, type Locale } from "@marketpro/shared";
 import type { CartLine } from "../shared/types";
 import { dt, unitLabel } from "./i18n";
 import { Icon } from "./Icon";
@@ -51,11 +51,15 @@ function Marks({ locale, line, onRemoveMark }: { locale: Locale; line: CartLine;
   );
 }
 
-export function CartRow({ locale, line, low, onQty, onDiscount, onRemove, onRemoveMark }: {
+export function CartRow({ locale, line, low, auto, maxDiscount, onQty, onDiscount, onRemove, onRemoveMark }: {
   locale: Locale;
   line: CartLine;
   /** «Осталось 2 шт», если товар заканчивается или его на складе меньше, чем в чеке. */
   low?: { text: string; out: boolean } | null;
+  /** Название скидки, которую касса поставила сама. */
+  auto?: string | null;
+  /** Сколько процентов может поставить этот человек. */
+  maxDiscount: number;
   onQty: (qty: number) => void;
   onDiscount: (percent: number) => void;
   onRemove: () => void;
@@ -68,6 +72,7 @@ export function CartRow({ locale, line, low, onQty, onDiscount, onRemove, onRemo
       <div className="cart-name">
         <b>{locale === "hy" ? line.nameHy : line.nameRu}</b>
         <span>{formatAmdAmount(line.unitPriceAmd)} ֏ / {unitLabel(locale, line.unit)}</span>
+        {auto ? <em className="auto-discount">−{line.discountPct} % {auto}</em> : null}
         {low ? <em className={low.out ? "low out" : "low"}>{low.text}</em> : null}
         <Marks locale={locale} line={line} onRemoveMark={onRemoveMark} />
       </div>
@@ -81,10 +86,12 @@ export function CartRow({ locale, line, low, onQty, onDiscount, onRemove, onRemo
         <input
           type="number"
           min={0}
-          max={100}
-          value={line.discountPct || ""}
-          placeholder="0"
-          onChange={(e) => onDiscount(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
+          max={maxDiscount}
+          disabled={maxDiscount === 0 || discountBanned(line.adgCode)}
+          title={discountBanned(line.adgCode) ? dt(locale, "disc.tobacco") : undefined}
+          value={isManualDiscount(line) ? line.discountPct : ""}
+          placeholder={String(line.discountPct || 0)}
+          onChange={(e) => onDiscount(Math.min(maxDiscount, Math.max(0, Number(e.target.value) || 0)))}
         />
       </label>
       {weighed && line.discountPct < 100 && line.unitPriceAmd > 0 ? (

@@ -30,8 +30,11 @@ export function actAs(actor: Actor): void {
 export const withoutJournal = <T>(fn: () => T): T => context.run({ actor: context.getStore()?.actor ?? null, manual: true }, fn);
 
 const PRODUCT_FIELDS = ["salePriceAmd", "costPriceAmd", "nameHy", "nameRu", "adgCode", "dep", "unit", "brand", "barcodes", "weightPlu"] as const satisfies readonly ActionField[];
-const STORE_FIELDS = ["name", "address", "taxRegime", "defaultDep"] as const satisfies readonly ActionField[];
+const STORE_FIELDS = ["name", "address", "taxRegime", "defaultDep", "cashierDiscountMax", "newCardPct"] as const satisfies readonly ActionField[];
 const BRANCH_FIELDS = ["name", "address", "phone", "hdmHost", "hdmPort", "hdmCrn", "useExtPOS"] as const satisfies readonly ActionField[];
+
+const RULE_FIELDS = ["pct", "name", "isActive"] as const satisfies readonly ActionField[];
+const CARD_FIELDS = ["pct", "name", "phone", "code"] as const satisfies readonly ActionField[];
 
 /** Столько новых товаров за раз это уже загрузка списка: одной строкой. */
 const BULK = 20;
@@ -52,6 +55,8 @@ function snapshot(db: DatabaseShape, has: (table: string) => boolean) {
     users: new Map(db.users.map((u) => [u.id, { role: u.role, name: u.name, storeId: u.storeId, pin: u.pinHash, password: u.passwordHash }])),
     stores: new Map(db.stores.map((s) => [s.id, pick(s, STORE_FIELDS)])),
     branches: new Map(db.branches.map((b) => [b.id, pick(b, BRANCH_FIELDS)])),
+    rules: new Map(has("discountRules") ? db.discountRules.map((r) => [r.id, { gone: Boolean(r.deletedAt), at: r.updatedAt, fields: pick(r, RULE_FIELDS) }]) : []),
+    cards: new Map(has("customers") ? db.customers.map((c) => [c.id, { gone: !c.isActive, at: c.updatedAt, fields: pick(c, CARD_FIELDS) }]) : []),
     moves: new Set(has("stockMoves") ? db.stockMoves.map((m) => m.id) : []),
     deliveries: has("deliveries") ? ids(db.deliveries) : new Map<string, string | null>(),
     expenses: has("expenses") ? ids(db.expenses) : new Map<string, string | null>(),
@@ -149,6 +154,18 @@ export function journaled<T>(db: DatabaseShape, scope: DbScope | null, note: Not
     const changes = changesOf(old ?? {}, pick(branch, BRANCH_FIELDS)).filter((c) => !same.has(`${c.field}:${c.to}`) && (old || c.field === "name"));
     if (changes.length > 0) add(branch.storeId, "settings", branch.name, changes, { branchId: branch.id });
   }
+
+  const listed = (kind: "rule" | "card", rows: Array<{ id: string; storeId: string; name: string; pct: number; updatedAt: string }>, old: typeof before.rules, gone: (row: never) => boolean, fields: readonly string[]) => {
+    for (const row of rows) {
+      const was = old.get(row.id);
+      const pct = (from: number | null, to: number | null): ActionChange[] => [{ field: "pct", from, to }];
+      if (!was || (was.gone && !gone(row as never))) add(row.storeId, `${kind}_new`, row.name, pct(null, row.pct));
+      else if (!was.gone && gone(row as never)) add(row.storeId, `${kind}_delete`, row.name, pct(row.pct, null));
+      else if (was.at !== row.updatedAt) add(row.storeId, `${kind}_edit`, row.name, changesOf(was.fields, pick(row, fields)));
+    }
+  };
+  if (has("discountRules")) listed("rule", db.discountRules, before.rules, (r: { deletedAt: string | null }) => r.deletedAt !== null, RULE_FIELDS);
+  if (has("customers")) listed("card", db.customers, before.cards, (c: { isActive: boolean }) => !c.isActive, CARD_FIELDS);
 
   if (has("stockMoves")) {
     const names = has("products") ? new Map(db.products.map((p) => [p.id, p])) : new Map<string, (typeof db.products)[number]>();

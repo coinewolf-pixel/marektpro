@@ -33,6 +33,10 @@ export function deviceErrorText(locale: Locale, raw: string): string {
   }
   if (/fetch failed|ENOTFOUND|EAI_AGAIN|aborted due to timeout/i.test(text)) return dt(locale, "error.offlineLogin");
   if (text.startsWith("CABINET_OFFLINE")) return dt(locale, "cabinet.offline");
+  if (text.includes("DISCOUNT_TOBACCO")) return dt(locale, "disc.tobacco");
+  if (text.includes("DISCOUNT_LIMIT")) return dt(locale, "disc.limit");
+  if (text.startsWith("CARD_EMPTY")) return dt(locale, "disc.cardEmpty");
+  if (text.startsWith("CARD_TAKEN")) return `${dt(locale, "disc.cardTaken")} ${text.slice("CARD_TAKEN ".length)}`;
   if (text.startsWith("already_received")) return dt(locale, "receive.already");
   if (text.startsWith("label_printer_missing")) return dt(locale, "label.missing");
   if (text.startsWith("label_print")) return `${dt(locale, "label.failed")} ${text.replace(/^label_print_\w+:?\s*/, "")}`.trim();

@@ -6,6 +6,8 @@ export type OutboxEventType =
   | "SHIFT_CLOSED"
   | "PRODUCT_UPSERTED"
   | "PRODUCT_DELETED"
+  /** Карта покупателя, выданная на кассе: { id, name, phone, code } */
+  | "CUSTOMER_SAVED"
   /** Приход, списание или пересчёт на кассе: { batchId, type, note, lines: [{ productId, qty, costPriceAmd? }] } */
   | "STOCK_MOVED"
   /** Однократно: остатки кассы, накопленные до появления общего склада: { lines: [{ productId, qty }] } */

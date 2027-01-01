@@ -16,7 +16,7 @@ export interface JournalRow extends Pick<ActionLog, "id" | "at" | "who" | "whoId
 export const JOURNAL_MAX = 3000;
 const ITEMS_NAMED = 3;
 
-type Sold = Pick<Receipt, "id" | "type" | "branchId" | "terminalId" | "shiftId" | "totalAmd" | "hdmRseq" | "createdAt"> & { items: Array<{ productName: string; discountAmd: number }> };
+type Sold = Pick<Receipt, "id" | "type" | "branchId" | "terminalId" | "shiftId" | "totalAmd" | "hdmRseq" | "createdAt"> & { items: Array<{ productName: string; discountAmd: number; discountBy?: string | null }> };
 type Facts = { receipts: Sold[]; shifts: Shift[]; cashOps: CashOp[]; deliveries: Delivery[]; cashier: Map<string, string> };
 
 async function facts(storeId: string, fromIso: string, toIso: string): Promise<Facts> {
@@ -26,7 +26,7 @@ async function facts(storeId: string, fromIso: string, toIso: string): Promise<F
     const pages = await readDb({ store: storeId, sales: { page: { limit: all }, shiftPage: { limit: all } }, deliveries: { latest: { limit: all } } });
     const { cashOps } = await readDb({ store: storeId, sales: { closing: pages.shifts.map((s) => s.id) } });
     return {
-      receipts: pages.receipts.filter((r) => inside(r.createdAt) && (r.type === "return" || r.items.some((i) => i.discountAmd > 0))),
+      receipts: pages.receipts.filter((r) => inside(r.createdAt) && (r.type === "return" || r.items.some(byHand))),
       shifts: pages.shifts.filter((s) => inside(s.openedAt) || inside(s.closedAt)),
       cashOps: cashOps.filter((c) => inside(c.createdAt)),
       deliveries: pages.deliveries.filter((d) => inside(d.createdAt)),
@@ -38,8 +38,8 @@ async function facts(storeId: string, fromIso: string, toIso: string): Promise<F
   const newest = { take: JOURNAL_MAX, orderBy: { createdAt: "desc" as const } };
   const [receipts, shifts, cashOps, { deliveries }] = await Promise.all([
     client.receipt.findMany({
-      where: { storeId, createdAt: range, OR: [{ type: "return" }, { items: { some: { discountAmd: { gt: 0 } } } }] }, ...newest,
-      select: { id: true, type: true, branchId: true, terminalId: true, shiftId: true, totalAmd: true, hdmRseq: true, createdAt: true, items: { select: { productName: true, discountAmd: true }, orderBy: { rpid: "asc" } } },
+      where: { storeId, createdAt: range, OR: [{ type: "return" }, { items: { some: { discountAmd: { gt: 0 }, OR: [{ discountBy: null }, { discountBy: "manual" }] } } }] }, ...newest,
+      select: { id: true, type: true, branchId: true, terminalId: true, shiftId: true, totalAmd: true, hdmRseq: true, createdAt: true, items: { select: { productName: true, discountAmd: true, discountBy: true }, orderBy: { rpid: "asc" } } },
     }),
     client.shift.findMany({ where: { storeId, OR: [{ openedAt: range }, { closedAt: range }] }, take: JOURNAL_MAX, orderBy: { openedAt: "desc" } }),
     client.cashOp.findMany({ where: { storeId, createdAt: range }, ...newest }),
@@ -49,7 +49,7 @@ async function facts(storeId: string, fromIso: string, toIso: string): Promise<F
   const lost = [...new Set([...receipts, ...cashOps].map((row) => row.shiftId))].filter((id) => !known.has(id));
   for (const s of lost.length > 0 ? await client.shift.findMany({ where: { storeId, id: { in: lost } }, select: { id: true, cashierId: true } }) : []) known.set(s.id, s.cashierId);
   return {
-    receipts: receipts.map((r) => ({ ...r, totalAmd: Number(r.totalAmd), createdAt: r.createdAt.toISOString(), items: r.items.map((i) => ({ productName: i.productName, discountAmd: Number(i.discountAmd) })) })),
+    receipts: receipts.map((r) => ({ ...r, totalAmd: Number(r.totalAmd), createdAt: r.createdAt.toISOString(), items: r.items.map((i) => ({ ...i, discountAmd: Number(i.discountAmd) })) })),
     shifts: shifts.map((s) => ({ ...s, openedAt: s.openedAt.toISOString(), closedAt: s.closedAt?.toISOString() ?? null, expectedCashAmd: s.expectedCashAmd === null ? null : Number(s.expectedCashAmd) })),
     cashOps: cashOps.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
     deliveries: deliveries.filter((d) => inside(d.createdAt)),
@@ -57,6 +57,8 @@ async function facts(storeId: string, fromIso: string, toIso: string): Promise<F
   };
 }
 
+/** Скидку поставил человек. По правилам и картам касса ставит их сама, в журнале им не место. */
+const byHand = (i: { discountAmd: number; discountBy?: string | null }) => i.discountAmd > 0 && (!i.discountBy || i.discountBy === "manual");
 const named = (items: Sold["items"]) => items.slice(0, ITEMS_NAMED).map((i) => i.productName).join(", ") + (items.length > ITEMS_NAMED ? "…" : "");
 
 export async function readJournal(storeId: string, period: Period, locale: "hy" | "ru" = "hy"): Promise<{ rows: JournalRow[]; cut: boolean }> {
@@ -75,7 +77,7 @@ export async function readJournal(storeId: string, period: Period, locale: "hy" 
     ...db.actions.map(({ storeId: _store, branchId, till, titleRu, ...row }) => ({ ...row, title: (locale === "ru" && titleRu) || row.title, ...place(branchId, till) })),
     ...found.receipts.map((r): JournalRow => {
       const kind: ActionKind = r.type === "return" ? "return" : "discount";
-      const items = kind === "return" ? r.items : r.items.filter((i) => i.discountAmd > 0);
+      const items = kind === "return" ? r.items : r.items.filter(byHand);
       return { ...blank, id: `${kind}:${r.id}`, at: r.createdAt, kind, title: named(items), note: r.hdmRseq ? `№ ${r.hdmRseq}` : "", amountAmd: kind === "return" ? r.totalAmd : roundMoney(sumMoney(items.map((i) => i.discountAmd))), ...byShift(r) };
     }),
     ...found.shifts.flatMap((s): JournalRow[] => {

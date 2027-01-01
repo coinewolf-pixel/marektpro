@@ -1,4 +1,5 @@
 import { journaled, withoutJournal, type Actor } from "./audit";
+import { applyCustomerEvent, tillDiscounts } from "./discounts";
 import { createHash, randomInt } from "node:crypto";
 import {
   buildReturnPayload,
@@ -162,6 +163,8 @@ export async function registerStore(input: {
       allIndustries: Boolean(input.allIndustries),
       status: "active",
       syncToken: newSyncToken(),
+      cashierDiscountMax: 100,
+      newCardPct: 0,
       createdAt,
     };
     db.stores.push(store);
@@ -1242,6 +1245,7 @@ export async function completeSale(
         discountAmd: item.discountAmd,
         lineTotalAmd: item.lineTotalAmd,
         costPriceAmd: product?.costPriceAmd ?? null,
+        discountBy: input.lines[item.rpid]?.discountBy ?? null,
       };
     });
     const receipt: Receipt = {
@@ -1982,6 +1986,7 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
     deliveries: {},
     events: { keys, perTill: snapshot },
     catalog: { barcodes: [...barcodes] },
+    discounts: events.some((e) => e?.eventType === "CUSTOMER_SAVED"),
   };
 }
 
@@ -2040,10 +2045,11 @@ export async function ingestSyncEvents(
       applyOperationalSyncEvent(db, storeId, event, branchId, eventTerminalId);
       if (event.eventType === "STOCK_SNAPSHOT") applyStockSyncEvent(db, storeId, event, branchId, eventTerminalId);
       // каждое событие в журнал отдельно: цену могли за одну связь опустить и вернуть
-      if (event.eventType === "STOCK_MOVED" || event.eventType === "PRODUCT_UPSERTED" || event.eventType === "PRODUCT_DELETED") {
+      if (event.eventType === "STOCK_MOVED" || event.eventType === "PRODUCT_UPSERTED" || event.eventType === "PRODUCT_DELETED" || event.eventType === "CUSTOMER_SAVED") {
         const till = terminal ?? db.terminals.find((t) => t.id === eventTerminalId);
         journaled(db, scope, { actor: eventActor(db, event), at: eventTime(event), branchId, till: till?.name ?? "" }, () => {
           applyProductSyncEvent(db, storeId, event, branchId);
+          if (event.eventType === "CUSTOMER_SAVED") applyCustomerEvent(db, storeId, (event.payload ?? {}) as Record<string, unknown>);
           if (event.eventType === "STOCK_MOVED") applyStockSyncEvent(db, storeId, event, branchId, eventTerminalId);
         });
       }
@@ -2166,6 +2172,7 @@ function applyOperationalSyncEvent(
           discountAmd: num(raw.discountAmd),
           lineTotalAmd: lineTotal,
           costPriceAmd: product?.costPriceAmd ?? null,
+          discountBy: typeof raw.discountBy === "string" ? raw.discountBy.slice(0, 80) : null,
         };
       });
       db.receipts.push({
@@ -2185,6 +2192,7 @@ function applyOperationalSyncEvent(
         hdmCrn: fiscal.crn == null ? null : String(fiscal.crn),
         hdmRseq: fiscal.rseq == null ? null : num(fiscal.rseq),
         hdmFiscal: fiscal.fiscal == null ? null : String(fiscal.fiscal),
+        customerId: typeof p.customerId === "string" && p.customerId ? p.customerId.slice(0, 64) : null,
         createdAt: at,
         items,
       });
@@ -2247,6 +2255,7 @@ function applyOperationalSyncEvent(
         hdmCrn: fiscal.crn == null ? null : String(fiscal.crn),
         hdmRseq: fiscal.rseq == null ? null : num(fiscal.rseq),
         hdmFiscal: fiscal.fiscal == null ? null : String(fiscal.fiscal),
+        customerId: original?.customerId ?? null,
         createdAt: at,
         items,
       });
@@ -2364,7 +2373,7 @@ function deviceAnswer(db: Awaited<ReturnType<typeof readDb>>, terminal: Terminal
 export async function pullCatalog(
   storeId: string,
   since?: string,
-  meta?: { deviceId?: string; branchId?: string; terminalId?: string; catalogVersion?: string; deviceAsk?: Array<{ crn: string; rseq: number }> }
+  meta?: { deviceId?: string; branchId?: string; terminalId?: string; catalogVersion?: string; discountsVersion?: string; deviceAsk?: Array<{ crn: string; rseq: number }> }
 ) {
   // время до чтения базы, а выборка с запасом: правка, которая сохранялась в этот момент, не потеряется
   const serverTime = nowIso();
@@ -2417,6 +2426,8 @@ export async function pullCatalog(
     /** Новые поставщики с прошлой сверки: касса подсказывает их при приёмке. */
     suppliers: [...new Set(db.deliveries.map((d) => d.supplier).filter(Boolean))],
     features: CLOUD_FEATURES,
+    /** Правила скидок и карты. Старая касса о них не спрашивает, новая получает их, только когда что-то изменилось. */
+    discounts: meta?.discountsVersion === undefined ? null : await tillDiscounts(storeId, meta.discountsVersion),
     device: terminal ? deviceAnswer(db, terminal, meta?.deviceAsk ?? []) : null,
     serverTime,
   };

@@ -25,6 +25,8 @@ export interface DbScope {
   suppliers?: boolean;
   /** Расходы и строки выписки банка: их сотни, читаем все. */
   money?: boolean;
+  /** Правила скидок и карты покупателей: читаем все. */
+  discounts?: boolean;
   /** Записи журнала действий за этот срок. Дописать новую можно и без этого. */
   actions?: { from: string; to: string };
   /** События касс. */
@@ -76,7 +78,7 @@ export interface SalesPick {
   cashOps?: string[];
 }
 
-type Heavy = "products" | "branchStock" | "shifts" | "receipts" | "cashOps" | "stockMoves" | "deliveries" | "suppliers" | "supplierPayments" | "supplierItems" | "expenses" | "moneyLines" | "taxQuarters" | "syncEvents" | "queues" | "masterCatalog" | "emailOtps" | "consents";
+type Heavy = "products" | "branchStock" | "shifts" | "receipts" | "cashOps" | "stockMoves" | "deliveries" | "suppliers" | "supplierPayments" | "supplierItems" | "expenses" | "moneyLines" | "taxQuarters" | "discountRules" | "customers" | "syncEvents" | "queues" | "masterCatalog" | "emailOtps" | "consents";
 
 /** Таблицы, которых нет в запросе операции. */
 export function absentTables(scope: DbScope): Set<Heavy> {
@@ -90,6 +92,7 @@ export function absentTables(scope: DbScope): Set<Heavy> {
   need(scope.deliveries, "deliveries");
   need(scope.suppliers, "suppliers", "supplierPayments", "supplierItems");
   need(scope.money, "expenses", "moneyLines", "taxQuarters");
+  need(scope.discounts, "discountRules", "customers");
   need(scope.events, "syncEvents");
   need(scope.queues, "queues");
   need(scope.catalog, "masterCatalog");
@@ -232,6 +235,8 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
     expenses: scope.money ? db.expenses.filter(own) : [],
     moneyLines: scope.money ? db.moneyLines.filter(own) : [],
     taxQuarters: scope.money ? db.taxQuarters.filter(own) : [],
+    discountRules: scope.discounts ? db.discountRules.filter(own) : [],
+    customers: scope.discounts ? db.customers.filter(own) : [],
     actions: scope.actions ? db.actions.filter((a) => own(a) && a.at >= scope.actions!.from && a.at < scope.actions!.to) : [],
     syncEvents: events,
     consents: [],

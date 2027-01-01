@@ -13,11 +13,12 @@ import { runTaxTunnel } from "./tax-tunnel.js";
  */
 
 interface SaleJobPayload {
-  lines: Array<{ productId: string; qty: number; unitPriceAmd: number; discountPct: number; marks?: string[] }>;
+  lines: Array<{ productId: string; qty: number; unitPriceAmd: number; discountPct: number; discountBy?: string; marks?: string[] }>;
   paymentMethod: "cash" | "card" | "mixed";
   cashAmd: number;
   expectedTotalAmd: number;
   partnerTin: string | null;
+  customerId?: string | null;
 }
 
 export interface BridgeJob {
@@ -79,6 +80,7 @@ export async function runBridgeJob(options: { db: MarketProDb; getHdm: () => Hdm
         qty: line.qty,
         unitPriceAmd: line.unitPriceAmd,
         discountPct: line.discountPct,
+        ...(line.discountBy ? { discountBy: line.discountBy } : {}),
         lineTotalAmd: lineTotalAmd(line.qty, line.unitPriceAmd, line.discountPct),
         ...(line.marks?.length ? { marks: line.marks } : {}),
       };
@@ -98,6 +100,7 @@ export async function runBridgeJob(options: { db: MarketProDb; getHdm: () => Hdm
         cardAmd: total - cashAmd,
         tenderedAmd: cashAmd,
         partnerTin: payload.partnerTin,
+        customerId: payload.customerId ?? null,
       },
     });
     return { ok: true, result: saleResult(sale.receipt) };

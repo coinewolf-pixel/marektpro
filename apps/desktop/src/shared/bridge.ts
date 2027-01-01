@@ -72,6 +72,9 @@ export interface MarketProBridge {
   checkClassifier(code: string, nameHy: string, nameRu: string): Promise<ClassifierHit | null>;
   lookupBarcode(barcode: string): Promise<import("./types.js").BarcodeAnswer>;
   searchMasterCatalog(query: string, searchAll?: boolean): Promise<import("./types.js").MasterCatalogHit[]>;
+  /** Правила скидок и карты покупателей: хранятся на кассе. */
+  discounts(): Promise<import("@marketpro/shared").Discounts>;
+  issueCard(input: { name: string; phone: string; code: string }): Promise<import("@marketpro/shared").CustomerCard>;
   listQueues(): Promise<HeldQueueRecord[]>;
   saveQueue(slot: number, items: CartLine[]): Promise<HeldQueueRecord>;
   listReceipts(): Promise<ReceiptRecord[]>;

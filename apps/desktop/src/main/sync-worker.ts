@@ -1,4 +1,4 @@
-import { CLOUD_FEATURE_STOCK, closedAccess, type OutboxEvent, type OutboxEventType, type TillAccess } from "@marketpro/shared";
+import { CLOUD_FEATURE_STOCK, closedAccess, type Discounts, type OutboxEvent, type OutboxEventType, type TillAccess } from "@marketpro/shared";
 import type { MarketProDb } from "./db.js";
 import type { BootstrapStaff, DesktopSettings, ProductRecord, SyncStatus } from "../shared/types.js";
 
@@ -20,6 +20,8 @@ export interface SyncPullResponse {
   branch?: { id?: string; publicId?: string };
   terminal?: { id?: string; publicId?: string; bindToken?: string };
   device?: DeviceAnswer | null;
+  /** Пусто, если с прошлой сверки скидки не менялись. */
+  discounts?: Discounts | null;
 }
 
 /** Ответ облака про чеки, найденные в ՀԴՄ: сколько касс в точке, какая эта по очереди и что уже записано. */
@@ -322,6 +324,7 @@ export class SyncWorker {
     if (settings.deviceId) params.set("deviceId", settings.deviceId);
     if (settings.branchId) params.set("branchId", settings.branchId);
     params.set("catalogVersion", db.getMeta("masterCatalogVersion"));
+    params.set("discounts", db.discounts().version);
     const ask = this.options.deviceAsk?.();
     if (ask) params.set("device", ask);
     const query = params.toString() ? `?${params.toString()}` : "";
@@ -339,6 +342,7 @@ export class SyncWorker {
       db.applyCatalogPull(body.products, { stock });
     }
     if (body.device) this.options.onDevice?.(body.device);
+    if (body.discounts) db.saveDiscounts(body.discounts);
     if (Array.isArray(body.suppliers)) db.rememberSuppliers(body.suppliers);
     if (body.serverTime) db.setMeta("catalogCursor", body.serverTime);
     if (stock) db.setMeta("stockSynced", "1");

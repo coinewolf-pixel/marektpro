@@ -24,6 +24,7 @@ const LINKS: NavLink[] = [
   { href: "/app/products", key: "app.products", icon: "products", perm: "stock" },
   { href: "/app/stock", key: "app.stock", icon: "stock", perm: "stock" },
   { href: "/app/reports", key: "app.reports", icon: "reports", perm: "reports" },
+  { href: "/app/discounts", key: "app.discounts", icon: "card", perm: "discounts" },
   { href: "/app/money", key: "app.money", icon: "cash", perm: "payables" },
   { href: "/app/suppliers", key: "app.suppliers", icon: "suppliers", perm: "cost_view" },
   { href: "/app/receipts", key: "app.receipts", icon: "receipts", perm: "pos_return" },

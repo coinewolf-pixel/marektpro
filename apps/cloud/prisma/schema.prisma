@@ -93,6 +93,10 @@ model Store {
   allIndustries  Boolean         @default(false)
   status         StoreStatus     @default(active)
   syncToken      String          @unique
+  /// Сколько процентов скидки кассир может поставить сам: 0 нисколько, 100 сколько угодно.
+  cashierDiscountMax Int         @default(100)
+  /// Скидка карты, которую выдали на кассе. 0: на кассе карты не выдают.
+  newCardPct     Decimal         @default(0) @db.Decimal(5, 2)
   createdAt      DateTime        @default(now())
   branches       Branch[]
   terminals      Terminal[]
@@ -111,6 +115,8 @@ model Store {
   moneyLines MoneyLine[]
   taxQuarters     TaxQuarter[]
   actions         ActionLog[]
+  discountRules   DiscountRule[]
+  customers       Customer[]
   taxAccount TaxAccount?
   taxInvoices TaxInvoice[]
   accountants AccountantAccess[]
@@ -321,6 +327,8 @@ model Receipt {
   hdmCrn            String?
   hdmRseq           Int?
   hdmFiscal         String?
+  /// Покупатель с картой.
+  customerId        String?
   createdAt         DateTime
   items             ReceiptItem[]
 
@@ -328,6 +336,7 @@ model Receipt {
   @@index([storeId, terminalId, createdAt])
   @@index([storeId, createdAt])
   @@index([storeId, hdmRseq])
+  @@index([storeId, customerId])
   @@index([shiftId])
 }
 
@@ -347,6 +356,8 @@ model ReceiptItem {
   lineTotalAmd Decimal @db.Decimal(14, 2)
   /// Закупочная цена единицы в день продажи: по ней считается прибыль. У старых чеков пусто.
   costPriceAmd Decimal? @db.Decimal(14, 2)
+  /// Откуда скидка: manual, card или rule:номер. У старых чеков пусто.
+  discountBy   String?
 
   @@index([receiptId])
 }
@@ -450,6 +461,51 @@ model Supplier {
   createdAt  DateTime @default(now())
 
   @@unique([storeId, key])
+}
+
+/// Скидка, которую касса ставит сама.
+model DiscountRule {
+  id        String    @id @default(uuid())
+  storeId   String
+  store     Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name      String
+  pct       Decimal   @db.Decimal(5, 2)
+  /// all, group (раздел), brand (фирма) или products.
+  target    String
+  targetIds Json      @default("[]")
+  /// Дни ГГГГ-ММ-ДД, оба включительно.
+  from      String?
+  to        String?
+  /// Дни недели, 1 понедельник. Пусто: каждый день.
+  days      Json      @default("[]")
+  timeFrom  String?
+  timeTo    String?
+  minQty    Decimal   @default(1) @db.Decimal(12, 3)
+  cardOnly  Boolean   @default(false)
+  isActive  Boolean   @default(true)
+  /// Удалённое правило остаётся: на него ссылаются чеки.
+  deletedAt DateTime?
+  updatedAt DateTime  @default(now())
+
+  @@index([storeId])
+}
+
+/// Покупатель с картой скидок.
+model Customer {
+  id        String   @id @default(uuid())
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String   @default("")
+  /// Номер на карте.
+  code      String   @default("")
+  pct       Decimal  @default(0) @db.Decimal(5, 2)
+  note      String   @default("")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now())
+
+  @@index([storeId])
 }
 
 /// Журнал действий: кто и что изменил. Возвраты, смены и приходы сюда не пишутся, они есть в своих таблицах.

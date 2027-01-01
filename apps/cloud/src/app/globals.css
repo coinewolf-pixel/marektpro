@@ -352,6 +352,33 @@ a.stat:hover { border-color: var(--blue); }
 .pay-form .chips { margin-bottom: 14px; }
 .pay-form .chips button { min-height: 44px; flex: 1; }
 
+/* ---------- Скидки ---------- */
+.rule { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 18px; }
+.rule p { margin: 2px 0 0; }
+.rule.off > :not(.rule-actions) { opacity: 0.55; }
+.rule-pct { font-size: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rule-actions { display: flex; align-items: center; gap: 6px; }
+.rule-form fieldset { border: 0; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; min-width: 0; }
+.rule-form legend { padding: 0; margin-bottom: 8px; font-weight: 700; }
+.rule-form .search-box { margin: 0; max-width: 460px; }
+.chips.small button { min-height: 36px; padding: 5px 11px; font-size: 13.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.new-card-pct { max-width: 320px; }
+.till-customer { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 6px 12px; border: 1px dashed var(--line); border-radius: 12px; background: none; color: var(--text); font-size: 15px; font-weight: 600; text-align: left; }
+.till-customer.on { border-style: solid; border-color: var(--blue); background: var(--blue-soft); }
+.till-customer span { flex: 1; min-width: 0; }
+.till-customer b { display: block; overflow-wrap: anywhere; }
+.till-saved { display: flex; justify-content: space-between; margin: 8px 0 0; color: var(--ok-text); }
+.auto-discount { display: block; color: var(--ok-text); font-style: normal; font-size: 13px; font-weight: 600; }
+.customers { max-width: 560px; height: auto; max-height: min(720px, 92dvh); min-height: 320px; }
+.customer-list, .customer-form { display: grid; gap: 8px; align-content: start; overflow-y: auto; }
+.customer-list > button:not(.btn) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-2); color: var(--text); text-align: left; }
+.customer-list > button span { grid-row: 2; color: var(--muted); font-size: 14px; }
+.customer-list > button strong { grid-row: 1 / span 2; align-self: center; }
+@media (max-width: 640px) {
+  .rule { grid-template-columns: auto minmax(0, 1fr); }
+  .rule-actions { grid-column: 1 / -1; justify-content: space-between; }
+}
+
 /* ---------- Журнал действий ---------- */
 .journal-filter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .journal-filter .field { flex: 0 1 260px; min-width: 200px; margin: 0; }
@@ -363,7 +390,7 @@ a.stat:hover { border-color: var(--blue); }
 .chips button { min-height: 40px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); font-size: 14px; font-weight: 700; }
 .chips button:hover { border-color: var(--blue); }
 .chips button.active { background: var(--blue); border-color: var(--blue); color: var(--blue-ink); }
-.card .hint + .table-wrap { margin-top: 12px; }
+.card .hint + .table-wrap, .card .hint + .chips { margin-top: 12px; }
 /* Разделы товаров и склада: колонка слева, на узком экране строка кнопок */
 .with-sections { display: grid; gap: 14px; align-items: start; scroll-margin-top: 76px; }
 .with-sections > * { min-width: 0; }
