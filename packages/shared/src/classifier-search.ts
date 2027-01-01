@@ -16,10 +16,8 @@ interface Phrase {
   weight: number;
 }
 
-interface Indexed {
-  item: ClassifierItem;
-  words: string[];
-}
+/** Слова официальных названий по началу слова: место в списке и само слово. */
+type Indexed = Map<string, Array<{ at: number; word: string }>>;
 
 /** Меры, проценты и служебные слова не говорят, что это за товар. */
 const NOISE = new Set("л мл г гр кг мг шт штук уп см мм м м2 լ մլ գ գր կգ հատ մ սմ l ml g gr kg pcs x х и с в на из для без по от или և ու կամ համար առանց".split(" "));
@@ -46,6 +44,19 @@ export function sameWord(a: string, b: string): number {
   if (short === 3) return common === 3 && long <= 5 ? 0.7 : 0;
   if (short === 4) return (common === 4 && long <= 6) || (common === 3 && long === 4) ? 0.7 : 0;
   return common >= Math.max(4, long - 3, short - (short >= 7 ? 2 : 1)) ? 0.7 : 0;
+}
+
+/** Похожие слова (sameWord) всегда начинаются с одних трёх букв: остальные можно не сравнивать. */
+const beginning = (word: string) => word.slice(0, 3);
+function group<T>(rows: readonly T[], keyOf: (row: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const known = groups.get(key);
+    if (known) known.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
 }
 
 function parsePhrases(source: string, brand: boolean): Phrase[] {
@@ -147,13 +158,14 @@ function foreignScores(text: string): Map<string, number> {
   return scores;
 }
 
-let phrases: Phrase[] | null = null;
-const indexed = new WeakMap<readonly ClassifierItem[], Indexed[]>();
+let phrases: Map<string, Phrase[]> | null = null;
+const indexed = new WeakMap<readonly ClassifierItem[], Indexed>();
 
-function indexOf(items: readonly ClassifierItem[]): Indexed[] {
+function indexOf(items: readonly ClassifierItem[]): Indexed {
   let index = indexed.get(items);
   if (!index) {
-    index = items.map((item) => ({ item, words: [...new Set([...searchWords(item.nameHy), ...searchWords(item.nameRu)])] }));
+    const words = items.flatMap((item, at) => [...new Set([...searchWords(item.nameHy), ...searchWords(item.nameRu)])].map((word) => ({ at, word })));
+    index = group(words, ({ word }) => beginning(word));
     indexed.set(items, index);
   }
   return index;
@@ -174,11 +186,11 @@ export function rankClassifiers(items: readonly ClassifierItem[], query: string,
   }
   const words = searchWords(text);
   if (words.length === 0) return [];
-  phrases ??= [...parsePhrases(RETAIL_WORDS, false), ...parsePhrases(RETAIL_BRANDS, true)];
+  phrases ??= group([...parsePhrases(RETAIL_WORDS, false), ...parsePhrases(RETAIL_BRANDS, true)], (phrase) => beginning(phrase.words[0]!));
   const armenian = /[ա-և]/i.test(text);
 
   const everyday = foreignScores(text);
-  for (const phrase of phrases) {
+  for (const phrase of [...new Set(words.map(beginning))].flatMap((start) => phrases!.get(start) ?? [])) {
     let sum = 0;
     let place = words.length;
     for (const word of phrase.words) {
@@ -204,21 +216,20 @@ export function rankClassifiers(items: readonly ClassifierItem[], query: string,
     phrase.codes.forEach((code, i) => everyday.set(code, Math.max(everyday.get(code) ?? 0, score - i)));
   }
 
-  const found: ClassifierMatch[] = [];
-  for (const { item, words: nameWords } of indexOf(items)) {
-    let official = 0;
-    for (const word of words) {
-      let best = 0;
-      for (const nameWord of nameWords) {
-        const same = sameWord(word, nameWord);
-        if (same > best) best = same;
-        if (best === 1) break;
-      }
-      official += best * 3;
+  const official = new Map<number, number>();
+  for (const word of words) {
+    const best = new Map<number, number>();
+    for (const { at, word: nameWord } of indexOf(items).get(beginning(word)) ?? []) {
+      const same = sameWord(word, nameWord);
+      if (same > (best.get(at) ?? 0)) best.set(at, same);
     }
-    const score = (everyday.get(item.code) ?? 0) + official;
-    if (score > 0) found.push({ ...item, score });
+    for (const [at, same] of best) official.set(at, (official.get(at) ?? 0) + same * 3);
   }
+  const found: ClassifierMatch[] = [];
+  items.forEach((item, at) => {
+    const score = (everyday.get(item.code) ?? 0) + (official.get(at) ?? 0);
+    if (score > 0) found.push({ ...item, score });
+  });
   return found.sort((a, b) => b.score - a.score || a.code.localeCompare(b.code)).slice(0, limit);
 }
 

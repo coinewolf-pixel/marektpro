@@ -16,9 +16,24 @@ export interface ImportRow {
   brand?: string;
 }
 
+/** Что база и каталоги знают о штрихкоде. */
+export interface KnownGoods {
+  nameHy: string;
+  nameRu: string;
+  brand: string;
+  atgCode: string;
+}
+
+const openGoods = (barcode: string): KnownGoods | null => {
+  const open = lookupOpenCatalog(barcode);
+  return open && { nameHy: inArmenian(open.name, open.brand), nameRu: open.name, brand: open.brand, atgCode: open.atgCode };
+};
+
 export interface ImportRowError {
   /** Номер строки в файле (как в Excel: заголовок = 1). */
   line: number;
+  /** Название не указано, но есть штрихкод: его не знает ни одна база. */
+  barcode?: string;
   reason: "name_required" | "classifier_invalid" | "price_invalid" | "qty_invalid";
   /** Для строк без верного кода: что это за товар и какие коды ему подходят. */
   codeless?: CodelessRow;
@@ -199,9 +214,9 @@ export function normalizeBarcode(value: string | undefined): string {
   return v;
 }
 
-export function mapTable(table: Table, codes: LineCodes = {}): ParsedImport {
+function columns(table: Table) {
   const headerIndex = table.findIndex((row) => row.some((c) => c.trim() !== ""));
-  if (headerIndex < 0) return { rows: [], errors: [] };
+  if (headerIndex < 0) return null;
   const header = table[headerIndex]!.map(normalizeHeader);
   const find = (key: string) => {
     const exact = header.findIndex((h) => ALIASES[key]!.includes(h));
@@ -221,6 +236,23 @@ export function mapTable(table: Table, codes: LineCodes = {}): ParsedImport {
     qty: find("qty"),
     brand: find("brand"),
   };
+  return { headerIndex, col };
+}
+
+/** Штрихкоды файла. nameless: только из строк, в которых нет названия, о них нужно спросить. */
+export function fileBarcodes(fileName: string, buffer: Buffer, nameless = false): string[] {
+  const table = readTable(fileName, buffer);
+  const found = columns(table);
+  if (!found || found.col.barcode < 0) return [];
+  const { headerIndex, col } = found;
+  const cell = (row: string[], i: number) => (i >= 0 ? (row[i] ?? "").trim() : "");
+  return [...new Set(table.slice(headerIndex + 1).flatMap((row) => (nameless && (cell(row, col.name) || cell(row, col.nameRu)) ? [] : [normalizeBarcode(cell(row, col.barcode))])))].filter(Boolean);
+}
+
+export function mapTable(table: Table, codes: LineCodes = {}, knownGoods: (barcode: string) => KnownGoods | null = openGoods): ParsedImport {
+  const found = columns(table);
+  if (!found) return { rows: [], errors: [] };
+  const { headerIndex, col } = found;
   const rows: ImportRow[] = [];
   const errors: ImportRowError[] = [];
   for (let r = headerIndex + 1; r < table.length; r++) {
@@ -229,18 +261,18 @@ export function mapTable(table: Table, codes: LineCodes = {}): ParsedImport {
     const line = r + 1;
     const pick = (i: number) => (i >= 0 ? (cells[i] ?? "").trim() : "");
     const barcode = normalizeBarcode(pick(col.barcode));
-    // чего нет в файле (названия, фирмы, кода), берём по штрихкоду из открытой базы
-    const open = barcode ? lookupOpenCatalog(barcode) : null;
+    // чего нет в файле (названия, фирмы, кода), берём по штрихкоду из базы
+    const open = barcode ? knownGoods(barcode) : null;
     const named = pick(col.name) || pick(col.nameRu);
-    const nameHy = named || (open ? inArmenian(open.name, open.brand) : "");
-    const nameRu = pick(col.nameRu) || named || open?.name || "";
+    const nameHy = named || open?.nameHy || "";
+    const nameRu = pick(col.nameRu) || named || open?.nameRu || "";
     const given = normalizeAtg(pick(col.adg)) || open?.atgCode || "";
     const adgCode = codes[line] ?? given;
     const price = toNumber(pick(col.price));
     const qty = col.qty >= 0 ? toNumber(pick(col.qty)) : null;
     const cost = col.cost >= 0 ? toNumber(pick(col.cost)) : null;
     if (!nameHy) {
-      errors.push({ line, reason: "name_required" });
+      errors.push({ line, reason: "name_required", ...(barcode ? { barcode } : {}) });
       continue;
     }
     if (price === null || Number.isNaN(price) || price < 0) {
@@ -275,8 +307,8 @@ export function readTable(fileName: string, buffer: Buffer): Table {
   return fileName.toLowerCase().endsWith(".xlsx") ? readXlsx(buffer) : readDelimited(buffer.toString("utf8"));
 }
 
-export function parseProductFile(fileName: string, buffer: Buffer, codes: LineCodes = {}): ParsedImport {
-  return mapTable(readTable(fileName, buffer), codes);
+export function parseProductFile(fileName: string, buffer: Buffer, codes: LineCodes = {}, knownGoods?: (barcode: string) => KnownGoods | null): ParsedImport {
+  return mapTable(readTable(fileName, buffer), codes, knownGoods);
 }
 
 /**

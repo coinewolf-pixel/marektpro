@@ -1060,12 +1060,12 @@ const LETTERS: Record<string, string> = {
   с: "ս", т: "տ", у: "ու", ф: "ֆ", х: "խ", ц: "ց", ч: "չ", ш: "շ", щ: "շչ", ъ: "", ы: "ի", ь: "", э: "է", ю: "յու", я: "յա",
 };
 
-/** «Натахтари» → «Նատախտարի»: марку читают, а не переводят. */
+/** «Натахтари» → «Նատախտարի», «Джермук» → «Ջերմուկ»: марку читают, а не переводят. */
 export function armenianLetters(text: string): string {
   return text
     .split(/(\s+|-)/)
     .map((word) => {
-      const out = word.toLowerCase().replace(/^о/, "օ").replace(/[а-яё]/g, (letter) => LETTERS[letter]!);
+      const out = word.toLowerCase().replace(/^о/, "օ").replace(/дж/g, "ջ").replace(/дз/g, "ձ").replace(/[а-яё]/g, (letter) => LETTERS[letter]!);
       return /^\p{Lu}/u.test(word) ? out.charAt(0).toUpperCase() + out.slice(1) : out;
     })
     .join("");

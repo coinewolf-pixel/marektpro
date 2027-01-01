@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { formatAmdAmount, hasPermission, searchGoods, tillCodeOf, type Role } from "@marketpro/shared";
 import { useLocale } from "@/components/LocaleProvider";
@@ -68,6 +69,9 @@ export default function ProductsPage() {
             <button className="btn btn-ghost" type="button" onClick={() => setReady(true)}>
               <Icon name="list" size={18} /> {t("ready.title")}
             </button>
+            <Link className="btn btn-ghost" href="/app/stock#import">
+              <Icon name="reports" size={18} /> {t("products.fromExcel")}
+            </Link>
             <button className="btn btn-primary" type="button" onClick={() => setForm(EMPTY_PRODUCT)}>
               <Icon name="plus" size={18} /> {t("products.add")}
             </button>

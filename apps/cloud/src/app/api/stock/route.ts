@@ -2,7 +2,8 @@ import { applyStockBatch, applyStockMove, importProducts, listProducts, listStor
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
 import { cleanDelivery, hasPermission } from "@marketpro/shared";
 import { requirePermission, scopedBranchId, stripCost } from "@/lib/rbac-http";
-import { importProblems, parseProductFile, readLineCodes } from "@/lib/product-import";
+import { importProblems, readLineCodes } from "@/lib/product-import";
+import { readGoodsFile } from "@/lib/import-lookup";
 import { withProductsStamp } from "@/lib/products-stamp";
 import type { StockBatchLine } from "@/lib/domain";
 import type { PaymentInput } from "@/lib/suppliers";
@@ -30,11 +31,14 @@ export async function POST(request: Request) {
         return new Response(JSON.stringify({ error: "file_required" }), { status: 400 });
       }
       const buf = Buffer.from(await file.arrayBuffer());
-      const { rows, errors } = parseProductFile(file.name, buf, readLineCodes(form.get("codes")));
+      const read = await readGoodsFile(file.name, buf, readLineCodes(form.get("codes")), await listProducts(session.storeId));
+      // каталоги ещё отвечают: экран пришлёт этот же файл снова
+      if (read.searching > 0) return ok({ imported: 0, searching: read.searching, errors: [], errorCount: 0 });
+      const { rows, errors, unknown, later } = read;
       // файл с ошибками не импортируется наполовину: сначала владелец исправляет строки по списку
       if (errors.length > 0) return ok({ imported: 0, ...importProblems(errors) });
       const { created, updated } = await importProducts(session.storeId, rows, String(form.get("branchId") || "") || null);
-      return ok({ imported: created + updated, created, updated, errors: [], errorCount: 0 });
+      return ok({ imported: created + updated, created, updated, unknown, later, errors: [], errorCount: 0 });
     }
     const body = await readJson<{
       batchId?: string;

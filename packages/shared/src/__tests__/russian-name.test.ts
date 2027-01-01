@@ -42,5 +42,7 @@ describe("русское название по-армянски", () => {
     expect(russianRoot("печень")).not.toBe(russianRoot("печенье"));
     expect(russianRoot("лето")).not.toBe(russianRoot("лет"));
     expect(armenianLetters("Орбелян")).toBe("Օրբելյան");
+    expect(armenianLetters("Джермук")).toBe("Ջերմուկ");
+    expect(armenianLetters("Дзинтарс")).toBe("Ձինտարս");
   });
 });
