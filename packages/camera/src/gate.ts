@@ -1,9 +1,15 @@
+import { parseEmark } from "@marketpro/shared";
 import { sameGoods } from "./pick.js";
 
-/** Один случайный кадр может прочитаться неверно, поэтому код принимается, когда его увидели дважды подряд. */
+/**
+ * Один случайный кадр может прочитаться неверно, поэтому штрихкод принимается, когда его увидели дважды подряд.
+ * Код маркировки ошибиться не даст: треть его клеток это проверка остальных. Его берём с первого раза.
+ */
 const CONFIRM_MS = 700;
 /** Тот же товар считается второй раз, только когда его убрали от камеры и поднесли снова. */
 const GONE_MS = 900;
+/** Код маркировки у каждой пачки свой: увиденный снова, это та же пачка, которую ещё не убрали. */
+const SAME_PACK_MS = 4_000;
 
 export class ScanGate {
   private candidate = "";
@@ -13,7 +19,7 @@ export class ScanGate {
 
   /** true: код пора отдать кассе. */
   see(code: string, nowMs: number): boolean {
-    if (code === this.accepted && nowMs - this.acceptedSeenAt < GONE_MS) {
+    if (code === this.accepted && nowMs - this.acceptedSeenAt < (parseEmark(code) ? SAME_PACK_MS : GONE_MS)) {
       this.acceptedSeenAt = nowMs;
       return false;
     }
@@ -22,7 +28,7 @@ export class ScanGate {
       this.acceptedSeenAt = nowMs;
       return false;
     }
-    const confirmed = code === this.candidate && nowMs - this.candidateAt < CONFIRM_MS;
+    const confirmed = parseEmark(code) !== null || (code === this.candidate && nowMs - this.candidateAt < CONFIRM_MS);
     this.candidate = code;
     this.candidateAt = nowMs;
     if (!confirmed) return false;
