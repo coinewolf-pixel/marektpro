@@ -1,7 +1,7 @@
 /**
  * Real PostgreSQL persistence via Prisma. Production never falls back to a JSON file.
  */
-import type { Expense, MoneyLine, TaxQuarter } from "./types";
+import type { ActionLog, Expense, MoneyLine, TaxQuarter } from "./types";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { ensureChainShape } from "./chain";
 import { guarded, type DbScope } from "./db-scope";
@@ -343,7 +343,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
   const { shifts, receipts, receiptItems, cashOps } = sales;
   const { products, barcodes, branchStock } = goods;
   const catalogPick = scope ? scope.catalog : "all";
-  const [organizations, stores, branches, terminals, users, queues, stockMoves, deliveries, suppliers, supplierPayments, supplierItems, expenses, moneyLines, taxQuarters, syncEvents, subscriptions, invoices, consents, emailOtps, masterCatalog, tariffPlans] =
+  const [organizations, stores, branches, terminals, users, queues, stockMoves, deliveries, suppliers, supplierPayments, supplierItems, expenses, moneyLines, taxQuarters, actions, syncEvents, subscriptions, invoices, consents, emailOtps, masterCatalog, tariffPlans] =
     await Promise.all([
       client.organization.findMany({ where: orgIds ? { id: { in: orgIds } } : {} }),
       client.store.findMany({ where: org }),
@@ -370,6 +370,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
       !scope ? client.expense.findMany() : scope.money ? client.expense.findMany({ where: { storeId } }) : NO_ROWS,
       !scope ? client.moneyLine.findMany() : scope.money ? client.moneyLine.findMany({ where: { storeId } }) : NO_ROWS,
       !scope ? client.taxQuarter.findMany() : scope.money ? client.taxQuarter.findMany({ where: { storeId } }) : NO_ROWS,
+      scope?.actions ? client.actionLog.findMany({ where: { storeId, at: { gte: new Date(scope.actions.from), lt: new Date(scope.actions.to) } } }) : NO_ROWS,
       scope ? loadEvents(client, scope) : client.syncEvent.findMany({ omit: { payloadJson: true } }),
       client.subscription.findMany({ where: org }),
       client.billingPayment.findMany({ where: org }),
@@ -568,6 +569,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
   db.taxQuarters = taxQuarters.map((row) => ({
     ...row, extraSalesAmd: num(row.extraSalesAmd), extraCostsAmd: num(row.extraCostsAmd), carriedAmd: num(row.carriedAmd), kinds: row.kinds as TaxQuarter["kinds"], marks: row.marks as TaxQuarter["marks"], updatedAt: isoReq(row.updatedAt),
   }));
+  db.actions = actions.map((row) => ({ ...row, kind: row.kind as ActionLog["kind"], changes: row.changes as unknown as ActionLog["changes"], qty: num(row.qty), amountAmd: row.amountAmd === null ? null : num(row.amountAmd), at: isoReq(row.at) }));
   db.syncEvents = syncEvents.map((row) => ({
     id: row.id,
     idempotencyKey: row.idempotencyKey,
@@ -666,7 +668,7 @@ type Table = Exclude<keyof DatabaseShape, "version">;
 /** Порядок записи: сначала те, на кого ссылаются. Удаление идёт в обратном порядке. */
 const TABLES = [
   "organizations", "stores", "branches", "terminals", "users", "products", "branchStock", "shifts", "receipts", "cashOps", "queues",
-  "stockMoves", "deliveries", "suppliers", "supplierPayments", "supplierItems", "expenses", "moneyLines", "taxQuarters", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
+  "stockMoves", "deliveries", "suppliers", "supplierPayments", "supplierItems", "expenses", "moneyLines", "taxQuarters", "actions", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
 ] as const satisfies readonly Table[];
 
 type Fingerprint = Record<Table, Map<string, string>>;
@@ -1115,6 +1117,9 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
   for (const row of snapshot.moneyLines) {
     await client.moneyLine.upsert({ where: { id: row.id }, create: { ...row, createdAt: new Date(row.createdAt) }, update: { state: row.state, refId: row.refId } });
   }
+  for (const rows of chunks(snapshot.actions)) {
+    await client.actionLog.createMany({ data: rows.map((row) => ({ ...row, at: new Date(row.at), changes: row.changes as unknown as Prisma.InputJsonValue })), skipDuplicates: true });
+  }
   for (const row of snapshot.taxQuarters) {
     const { id, storeId, quarter, updatedAt, ...rest } = row;
     const fresh = { ...rest, updatedAt: new Date(updatedAt) };
@@ -1336,6 +1341,7 @@ export async function resetPrismaStore(): Promise<void> {
     prisma.expense.deleteMany(),
     prisma.moneyLine.deleteMany(),
     prisma.taxQuarter.deleteMany(),
+    prisma.actionLog.deleteMany(),
     prisma.taxInvoice.deleteMany(),
     prisma.taxAccount.deleteMany(),
     prisma.accountantAccess.deleteMany(),

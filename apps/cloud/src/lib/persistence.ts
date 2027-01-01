@@ -1,3 +1,4 @@
+import { journaledChange } from "./audit";
 import { catalogSeed } from "./catalog-seed-state";
 import { assertProductionDatabase, memoryStoreAllowed, prismaEnabled } from "./db-mode";
 import { guarded, type DbScope } from "./db-scope";
@@ -47,7 +48,7 @@ export function mutateDb<T>(fn: (db: DatabaseShape) => T): Promise<T>;
 export function mutateDb<T>(scope: DbScope, fn: (db: DatabaseShape) => T): Promise<T>;
 export async function mutateDb<T>(first: DbScope | ((db: DatabaseShape) => T), second?: (db: DatabaseShape) => T): Promise<T> {
   const scope = typeof first === "function" ? null : first;
-  const fn = typeof first === "function" ? first : second!;
+  const fn = journaledChange(scope, typeof first === "function" ? first : second!);
   if (prismaEnabled()) {
     const { result, db } = await mutatePrismaDatabase(scope, fn);
     rememberAccess(db);

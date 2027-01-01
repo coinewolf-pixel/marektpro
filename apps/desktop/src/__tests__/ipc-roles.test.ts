@@ -58,6 +58,16 @@ describe("roles inside the till program", () => {
     expect(JSON.stringify([settings, await call("settings:get")])).not.toMatch(/device-secret|device-pin/);
   });
 
+  it("names the person who changed a product, and nobody for what the program did itself", async () => {
+    const sent = () => db.sqlite.prepare("SELECT event_type, payload_json FROM outbox_events ORDER BY rowid").all().slice(seen) as Array<{ event_type: string; payload_json: string }>;
+    const seen = (db.sqlite.prepare("SELECT COUNT(*) AS c FROM outbox_events").get() as { c: number }).c;
+    await login("stock-1", "2222");
+    const [product] = await call("products:list");
+    await call("products:delete", product.id);
+    db.asProgram(() => db.deleteProduct(product.id));
+    expect(sent().map((e) => [e.event_type, JSON.parse(e.payload_json).by])).toEqual([["PRODUCT_DELETED", { id: "stock-1", name: "Պահեստ" }], ["PRODUCT_DELETED", undefined]]);
+  });
+
   it("opens the cabinet for everyone but the cashier, and e-Invoicing for the owner only", async () => {
     await expect(call("app:openCabinet")).rejects.toThrow(/Not authenticated/);
     await login("cashier-1", "1111");

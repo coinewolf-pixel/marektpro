@@ -1,3 +1,4 @@
+import { actAs } from "./audit";
 import { currentStaffRole, isGuest } from "./staff-access";
 import { STORE_SUSPENDED, isStoreSuspended } from "./store-status";
 import { hasPermission, type Permission, type Role } from "@marketpro/shared";
@@ -24,6 +25,13 @@ export function sessionFromRequest(request: Request): SessionPayload | null {
 
 /** `allowSuspended`: приостановленному магазину остаются вход и оплата, всё остальное закрыто. */
 export function requireSession(request: Request, options: { allowSuspended?: boolean } = {}): SessionPayload | Response {
+  const session = checkSession(request, options);
+  // всё, что этот запрос изменит, журнал запишет на вошедшего
+  if (!(session instanceof Response)) actAs({ id: session.userId, name: session.name });
+  return session;
+}
+
+function checkSession(request: Request, options: { allowSuspended?: boolean }): SessionPayload | Response {
   const session = sessionFromRequest(request);
   if (!session) return jsonError("unauthorized", 401);
   if (!options.allowSuspended && isStoreSuspended(session.storeId)) {

@@ -114,6 +114,8 @@ interface ProductRow {
   updated_at: string;
 }
 
+const JOURNALED: ReadonlySet<OutboxEventType> = new Set(["PRODUCT_UPSERTED", "PRODUCT_DELETED", "STOCK_MOVED"]);
+
 export class MarketProDb {
   readonly sqlite: Database.Database;
 
@@ -1425,6 +1427,20 @@ export class MarketProDb {
     return { cashAmd: roundMoney(cashAmd), cardAmd: roundMoney(cardAmd), qtyByRpid, amdByRpid };
   }
 
+  /** Кто сейчас работает в программе: уходит в кабинет вместе с правкой товара и склада. */
+  actor: { id: string; name: string } | null = null;
+
+  /** То, что программа делает сама (например, забирает чеки из ՀԴՄ), на сотрудника не записывается. */
+  asProgram<T>(change: () => T): T {
+    const was = this.actor;
+    this.actor = null;
+    try {
+      return change();
+    } finally {
+      this.actor = was;
+    }
+  }
+
   private insertOutbox(idempotencyKey: string, eventType: OutboxEventType, payload: Record<string, unknown>): void {
     const settings = this.getSettings();
     this.sqlite
@@ -1443,6 +1459,7 @@ export class MarketProDb {
           terminalId: settings.terminalId,
           terminalPublicId: settings.terminalPublicId,
           deviceId: settings.deviceId,
+          ...(this.actor && JOURNALED.has(eventType) ? { by: this.actor } : {}),
           ...payload,
         }),
         nowIso()

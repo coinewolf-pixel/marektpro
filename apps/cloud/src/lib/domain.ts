@@ -1,3 +1,4 @@
+import { journaled, withoutJournal, type Actor } from "./audit";
 import { createHash, randomInt } from "node:crypto";
 import {
   buildReturnPayload,
@@ -1984,13 +1985,27 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
   };
 }
 
+/** Кто на кассе это сделал. Программы до 0.1.70 человека не называют. */
+function eventActor(db: DatabaseShape, event: OutboxEvent): Actor | null {
+  const by = (event.payload as { by?: { id?: unknown; name?: unknown } } | null)?.by;
+  if (!by || typeof by.id !== "string") return null;
+  return { id: by.id, name: db.users.find((u) => u.id === by.id)?.name ?? (typeof by.name === "string" ? by.name : "") };
+}
+
+/** Когда это было на кассе: без интернета событие могло ждать несколько дней. */
+function eventTime(event: OutboxEvent): string {
+  const at = Date.parse(event.createdAt);
+  return Number.isFinite(at) && at <= Date.now() ? new Date(at).toISOString() : nowIso();
+}
+
 export async function ingestSyncEvents(
   storeId: string,
   events: OutboxEvent[],
   meta?: { deviceId?: string; branchId?: string }
 ) {
   await ensureMasterCatalogSeeded();
-  const { saved, ...answer } = await mutateDb(eventScope(storeId, events), (db) => {
+  const scope = eventScope(storeId, events);
+  const { saved, ...answer } = await withoutJournal(() => mutateDb(scope, (db) => {
     const owner = db.stores.find((s) => s.id === storeId);
     if (owner) assertStoreActive(owner);
     let terminal: Terminal | undefined;
@@ -2022,10 +2037,15 @@ export async function ingestSyncEvents(
         payload: (event.payload ?? {}) as Record<string, unknown>,
         receivedAt: nowIso(),
       });
-      applyProductSyncEvent(db, storeId, event, branchId);
       applyOperationalSyncEvent(db, storeId, event, branchId, eventTerminalId);
-      if (event.eventType === "STOCK_MOVED" || event.eventType === "STOCK_SNAPSHOT") {
-        applyStockSyncEvent(db, storeId, event, branchId, eventTerminalId);
+      if (event.eventType === "STOCK_SNAPSHOT") applyStockSyncEvent(db, storeId, event, branchId, eventTerminalId);
+      // каждое событие в журнал отдельно: цену могли за одну связь опустить и вернуть
+      if (event.eventType === "STOCK_MOVED" || event.eventType === "PRODUCT_UPSERTED" || event.eventType === "PRODUCT_DELETED") {
+        const till = terminal ?? db.terminals.find((t) => t.id === eventTerminalId);
+        journaled(db, scope, { actor: eventActor(db, event), at: eventTime(event), branchId, till: till?.name ?? "" }, () => {
+          applyProductSyncEvent(db, storeId, event, branchId);
+          if (event.eventType === "STOCK_MOVED") applyStockSyncEvent(db, storeId, event, branchId, eventTerminalId);
+        });
       }
       if (event.eventType === "PRODUCT_UPSERTED") {
         const payload = (event.payload ?? {}) as Record<string, unknown>;
@@ -2043,7 +2063,7 @@ export async function ingestSyncEvents(
     }
     const named = new Set(events.flatMap((e) => (e?.eventType === "PRODUCT_UPSERTED" ? [String((e.payload as { id?: unknown } | null)?.id ?? "")] : [])));
     return { acceptedKeys, duplicateKeys, saved: db.products.filter((p) => named.has(p.id)) };
-  });
+  }));
   await withTillCodes(storeId, saved);
   return answer;
 }
