@@ -29,12 +29,12 @@ export function actAs(actor: Actor): void {
 
 export const withoutJournal = <T>(fn: () => T): T => context.run({ actor: context.getStore()?.actor ?? null, manual: true }, fn);
 
-const PRODUCT_FIELDS = ["salePriceAmd", "costPriceAmd", "nameHy", "nameRu", "adgCode", "dep", "unit", "brand", "barcodes", "weightPlu"] as const satisfies readonly ActionField[];
+const PRODUCT_FIELDS = ["salePriceAmd", "costPriceAmd", "wholesalePriceAmd", "wholesaleFromQty", "nameHy", "nameRu", "adgCode", "dep", "unit", "brand", "barcodes", "weightPlu"] as const satisfies readonly ActionField[];
 const STORE_FIELDS = ["name", "address", "taxRegime", "defaultDep", "cashierDiscountMax", "newCardPct"] as const satisfies readonly ActionField[];
 const BRANCH_FIELDS = ["name", "address", "phone", "hdmHost", "hdmPort", "hdmCrn", "useExtPOS"] as const satisfies readonly ActionField[];
 
 const RULE_FIELDS = ["pct", "name", "isActive"] as const satisfies readonly ActionField[];
-const CARD_FIELDS = ["pct", "name", "phone", "code"] as const satisfies readonly ActionField[];
+const CARD_FIELDS = ["pct", "wholesale", "name", "phone", "code"] as const satisfies readonly ActionField[];
 
 /** Столько новых товаров за раз это уже загрузка списка: одной строкой. */
 const BULK = 20;
@@ -98,7 +98,7 @@ export function journaled<T>(db: DatabaseShape, scope: DbScope | null, note: Not
     // закупочную цену меняет приход: она записана в самом приходе
     const changes = changesOf(old.fields, pick(product, PRODUCT_FIELDS)).filter((c) => !(received && c.field === "costPriceAmd"));
     if (!old.active && product.isActive) add(product.storeId, "product_new", title, [{ field: "salePriceAmd", from: null, to: product.salePriceAmd }], more);
-    else if (changes.length > 0) add(product.storeId, changes.some((c) => c.field === "salePriceAmd") ? "price" : "product_edit", title, changes, more);
+    else if (changes.length > 0) add(product.storeId, changes.some((c) => c.field === "salePriceAmd" || c.field === "wholesalePriceAmd") ? "price" : "product_edit", title, changes, more);
   }
   const byStore = new Map<string, typeof fresh>();
   for (const product of fresh) byStore.set(product.storeId, [...(byStore.get(product.storeId) ?? []), product]);

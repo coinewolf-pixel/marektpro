@@ -33,6 +33,8 @@ export interface CustomerCard {
   /** Номер на карте; пусто, если покупателя находят по телефону. */
   code: string;
   pct: number;
+  /** Покупает по оптовым ценам с первой штуки. Программы до 0.1.70 этого не знают. */
+  wholesale?: boolean;
 }
 
 /** Всё, что касса знает о скидках. */
@@ -43,6 +45,8 @@ export interface Discounts {
   cashierMax: number;
   /** Скидка новой карты, которую выдали на кассе. */
   newCardPct: number;
+  /** Оптовые цены: товар, цена и от скольких единиц она действует для всех (0: только оптовым покупателям). */
+  wholesale?: Record<string, [priceAmd: number, fromQty: number]>;
   version: string;
 }
 
@@ -78,6 +82,8 @@ export function ruleIsOn(rule: DiscountRule, now: number): boolean {
 export interface DiscountGoods {
   adgCode: string;
   brand?: string;
+  /** Розничная цена: без неё оптовая не ставится. */
+  salePriceAmd?: number;
 }
 
 const brandKey = (brand: string) => brand.trim().toLowerCase();
@@ -95,6 +101,8 @@ export interface DiscountLine {
   qty: number;
   discountPct: number;
   discountBy?: string;
+  /** Строка идёт по этой оптовой цене. Ставит только applyDiscounts. */
+  wholesaleAmd?: number;
 }
 
 export interface DiscountContext {
@@ -119,15 +127,30 @@ export function bestDiscount(line: Pick<DiscountLine, "productId" | "qty">, cont
   return best;
 }
 
-/** Ставит скидки по правилам и карте. Ту, что поставил человек, не трогает; на табак скидки нет никогда. */
+/** Оптовая цена строки: покупатель оптовый или берёт столько, сколько нужно. На табак цена ниже розничной это скидка, её нет. */
+function wholesaleOf(line: Pick<DiscountLine, "productId" | "qty">, context: DiscountContext, goods: DiscountGoods | undefined): number | undefined {
+  const [price, fromQty] = context.discounts.wholesale?.[line.productId] ?? [0, 0];
+  if (!goods || !(price > 0) || price >= (goods.salePriceAmd ?? 0) || discountBanned(goods.adgCode)) return undefined;
+  return context.card?.wholesale || (fromQty > 0 && line.qty >= fromQty) ? price : undefined;
+}
+
+/**
+ * Ставит оптовые цены и скидки по правилам и карте. Скидку, что поставил человек, не трогает; на табак скидки нет никогда.
+ * Опт со скидкой по правилу не складывается: действует то, что дешевле для покупателя.
+ */
 export function applyDiscounts<T extends DiscountLine>(lines: T[], context: DiscountContext): T[] {
   return lines.map((line) => {
     const goods = context.goods(line.productId);
-    if (isManualDiscount(line) && !(goods && discountBanned(goods.adgCode))) return line;
-    const best = bestDiscount(line, context);
-    if (line.discountPct === (best?.pct ?? 0) && line.discountBy === best?.by) return line;
-    const { discountBy: _by, ...rest } = line;
-    return { ...rest, discountPct: best?.pct ?? 0, ...(best ? { discountBy: best.by } : {}) } as T;
+    const manual = isManualDiscount(line) && !(goods && discountBanned(goods.adgCode));
+    const best = manual ? null : bestDiscount(line, context);
+    const offered = wholesaleOf(line, context, goods);
+    const wholesale = offered !== undefined && (!best || offered <= goods!.salePriceAmd! * (1 - best.pct / 100)) ? offered : undefined;
+    const rule = wholesale === undefined ? best : null;
+    const pct = manual ? line.discountPct : (rule?.pct ?? 0);
+    const by = manual ? line.discountBy : rule?.by;
+    if (line.discountPct === pct && line.discountBy === by && line.wholesaleAmd === wholesale) return line;
+    const { discountBy: _by, wholesaleAmd: _price, ...rest } = line;
+    return { ...rest, discountPct: pct, ...(by ? { discountBy: by } : {}), ...(wholesale === undefined ? {} : { wholesaleAmd: wholesale }) } as T;
   });
 }
 

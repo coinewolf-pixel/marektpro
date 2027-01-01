@@ -22,7 +22,7 @@ export type ActionGroup = keyof typeof ACTION_GROUPS;
 export const ACTION_FIELDS = [
   "salePriceAmd", "costPriceAmd", "nameHy", "nameRu", "adgCode", "dep", "unit", "brand", "barcodes", "weightPlu",
   "role", "pin", "password", "name", "address", "phone", "taxRegime", "defaultDep", "hdmHost", "hdmPort", "hdmCrn", "useExtPOS",
-  "pct", "code", "isActive", "cashierDiscountMax", "newCardPct",
+  "pct", "code", "isActive", "wholesale", "wholesalePriceAmd", "wholesaleFromQty", "cashierDiscountMax", "newCardPct",
 ] as const;
 export type ActionField = (typeof ACTION_FIELDS)[number];
 

@@ -119,6 +119,10 @@ export interface Product {
   unit: string;
   salePriceAmd: number;
   costPriceAmd: number | null;
+  /** Оптовая цена; пусто: опта нет. */
+  wholesalePriceAmd?: number | null;
+  /** От скольких единиц опт действует для всех; 0: только для оптовых покупателей. */
+  wholesaleFromQty?: number;
   stockQty: number;
   minStockQty: number;
   weightPlu: string | null;
@@ -219,6 +223,8 @@ export interface QueueLine {
   marks?: string[];
   /** Почему такая скидка: `DiscountBy`. */
   discountBy?: string;
+  /** Строка идёт по этой оптовой цене. В чек попадает только то, что посчитал сервер. */
+  wholesaleAmd?: number;
   /** Карта покупателя отложенного чека. */
   cardId?: string;
 }

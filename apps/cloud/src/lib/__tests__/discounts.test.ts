@@ -126,6 +126,41 @@ describe("discount rules and customer cards of a shop", () => {
     expect([shown.discounts.cashierMax, shown.role]).toEqual([5, "cashier"]);
   });
 
+  it("sells at the wholesale price only when the server agrees, and keeps the till informed", async () => {
+    const s = await shop();
+    const owner = await s.as("owner");
+    const before = (await tillDiscounts(s.storeId))!.version;
+    const put = (id: string, adgCode: string, more: object) => upsertProduct(s.storeId, { id, sku: id.slice(0, 8), nameHy: "x", nameRu: "x", adgCode, unit: "հատ", ...more } as never);
+    await put(s.milk.id, "0401", { wholesalePriceAmd: 400, wholesaleFromQty: 10 });
+    const known = (await tillDiscounts(s.storeId, before))!;
+    expect(known.wholesale).toEqual({ [s.milk.id]: [400, 10] });
+    expect(await tillDiscounts(s.storeId, known.version)).toBeNull();
+    await put(s.milk.id, "0401", { wholesaleFromQty: 12 });
+    expect((await tillDiscounts(s.storeId, known.version))!.wholesale).toEqual({ [s.milk.id]: [400, 12] });
+    // карточку сохранили с кассы или из старой программы: опт не теряется; на табак его нет
+    await put(s.milk.id, "0401", { salePriceAmd: 500 });
+    expect(await put(s.camel.id, "2402", { wholesalePriceAmd: 800 })).toMatchObject({ wholesalePriceAmd: null });
+    for (const wrong of [{ wholesalePriceAmd: -5 }, { wholesaleFromQty: -1 }]) await expect(put(s.milk.id, "0401", wrong)).rejects.toThrow("invalid_price");
+
+    const buyer = await saveCustomer(s.storeId, { name: "Մեծածախ", phone: "077555555", pct: 0, wholesale: true });
+    expect((await tillDiscounts(s.storeId))!.customers).toEqual([{ id: buyer.id, name: "Մեծածախ", phone: "077555555", code: "", pct: 0, wholesale: true }]);
+    const sell = async (body: object) => {
+      const job = waitForJob({ storeId: s.storeId, branchId: s.branch.id, terminalId: "till-9", name: "Till", shiftOpen: true, hdmConfigured: true, version: "1" }, 300);
+      const res = await pos(new Request("http://t/api/pos", { method: "POST", headers: owner, body: JSON.stringify({ action: "sale", terminalId: "till-9", branchId: s.branch.id, paymentMethod: "cash", idempotencyKey: crypto.randomUUID(), ...body }) }));
+      expect(res.status).toBe(200);
+      const payload = (await job)!.payload as { lines: Array<{ unitPriceAmd: number; discountPct: number }>; expectedTotalAmd: number };
+      return [payload.lines[0]!.unitPriceAmd, payload.expectedTotalAmd];
+    };
+    const line = { productId: s.milk.id, discountPct: 0 };
+    expect(await sell({ lines: [{ ...line, qty: 12 }] })).toEqual([400, 4800]);
+    expect(await sell({ lines: [{ ...line, qty: 2 }] })).toEqual([500, 1000]);
+    expect(await sell({ lines: [{ ...line, qty: 2 }], customerId: buyer.id })).toEqual([400, 800]);
+    // браузер прислал свою «оптовую цену»
+    expect(await sell({ lines: [{ ...line, qty: 2, wholesaleAmd: 1 }] })).toEqual([500, 1000]);
+    const { rows } = await readJournal(s.storeId, { from: TODAY, to: TODAY });
+    expect(rows.find((r) => r.changes.some((c) => c.field === "wholesalePriceAmd" && c.to === 400))).toMatchObject({ kind: "price" });
+  });
+
   it("lets a cashier issue a card only with the percent the owner allowed", async () => {
     const s = await shop();
     const cashier = await s.as("cashier");

@@ -13,6 +13,8 @@ export interface ImportRow {
   unit?: string;
   qty?: number;
   costPrice?: number | null;
+  wholesalePrice?: number | null;
+  wholesaleFrom?: number | null;
   brand?: string;
 }
 
@@ -81,6 +83,8 @@ const ALIASES: Record<string, string[]> = {
   adg: ["adg", "adgcode", "atg", "atgcode", "атг", "атг аа", "ատգ", "ատգ աա", "classifier", "классификатор"],
   price: ["price", "saleprice", "цена", "цена продажи", "розничная цена", "գին"],
   cost: ["cost", "costprice", "себестоимость", "закупка", "закупочная цена", "ինքնարժեք"],
+  wholesale: ["wholesale", "wholesaleprice", "опт", "оптовая цена", "цена опт", "մեծածախ", "մեծածախ գին"],
+  wholesaleFrom: ["wholesalefrom", "опт от", "от скольких", "мин опт", "մեծածախ՝ սկսած", "մեծածախ սկսած"],
   barcode: ["barcode", "ean", "штрихкод", "штрих-код", "շտրիխկոդ"],
   unit: ["unit", "ед", "ед.", "ед изм", "единица", "միավոր"],
   brand: ["brand", "фирма", "марка", "бренд", "производитель", "ֆիրմա", "ապրանքանիշ"],
@@ -231,6 +235,8 @@ function columns(table: Table) {
     adg: find("adg"),
     price: find("price"),
     cost: find("cost"),
+    wholesale: find("wholesale"),
+    wholesaleFrom: find("wholesaleFrom"),
     barcode: find("barcode"),
     unit: find("unit"),
     qty: find("qty"),
@@ -271,15 +277,17 @@ export function mapTable(table: Table, codes: LineCodes = {}, knownGoods: (barco
     const price = toNumber(pick(col.price));
     const qty = col.qty >= 0 ? toNumber(pick(col.qty)) : null;
     const cost = col.cost >= 0 ? toNumber(pick(col.cost)) : null;
+    const wholesale = col.wholesale >= 0 ? toNumber(pick(col.wholesale)) : null;
+    const wholesaleFrom = col.wholesaleFrom >= 0 ? toNumber(pick(col.wholesaleFrom)) : null;
     if (!nameHy) {
       errors.push({ line, reason: "name_required", ...(barcode ? { barcode } : {}) });
       continue;
     }
-    if (price === null || Number.isNaN(price) || price < 0) {
+    if (price === null || Number.isNaN(price) || price < 0 || (wholesale !== null && !(wholesale >= 0))) {
       errors.push({ line, reason: "price_invalid" });
       continue;
     }
-    if ((qty !== null && (Number.isNaN(qty) || qty < 0)) || (cost !== null && (Number.isNaN(cost) || cost < 0))) {
+    if ((wholesaleFrom !== null && !(wholesaleFrom >= 0)) || (qty !== null && (Number.isNaN(qty) || qty < 0)) || (cost !== null && (Number.isNaN(cost) || cost < 0))) {
       errors.push({ line, reason: "qty_invalid" });
       continue;
     }
@@ -297,6 +305,8 @@ export function mapTable(table: Table, codes: LineCodes = {}, knownGoods: (barco
       unit: pick(col.unit) || undefined,
       qty: qty ?? undefined,
       costPrice: cost,
+      wholesalePrice: wholesale,
+      wholesaleFrom,
       brand: pick(col.brand) || open?.brand || undefined,
     });
   }
