@@ -12,7 +12,7 @@ const official: ClassifierItem[] = (JSON.parse(readFileSync(path.resolve(__dirna
 describe("goods without a barcode that only need a price", () => {
   it("has a real code, a unit and both names for every line, without repeats", () => {
     const codes = new Set(official.map((i) => i.code));
-    expect(READY_GOODS.length).toBeGreaterThan(150);
+    expect(READY_GOODS.length).toBeGreaterThan(500);
     for (const good of READY_GOODS) {
       expect(codes.has(good.adgCode), good.nameRu).toBe(true);
       expect((UNITS as readonly string[]).includes(good.unit), good.nameRu).toBe(true);
@@ -35,6 +35,13 @@ describe("goods without a barcode that only need a price", () => {
     expect(READY_GROUPS.reduce((sum, { goods }) => sum + goods.length, 0)).toBe(READY_GOODS.length);
     expect(READY_GROUPS.slice(0, 3).map(({ group }) => group.id)).toEqual(["veg", "fruit", "bread"]);
     expect(READY_GROUPS.some(({ group }) => group.id === "other")).toBe(false);
+  });
+
+  it("gives every everyday section enough to choose from", () => {
+    const size = (id: string) => READY_GROUPS.find(({ group }) => group.id === id)?.goods.length ?? 0;
+    for (const [id, least] of Object.entries({ veg: 50, fruit: 60, bread: 30, milk: 25, meat: 45, fish: 25, grocery: 80, sweets: 25, tea: 12, dishes: 20, home: 20, pets: 15, build: 35, clothes: 20, office: 12 })) {
+      expect(size(id), id).toBeGreaterThanOrEqual(least);
+    }
   });
 
   it("takes only the price and the unit from the request", () => {
