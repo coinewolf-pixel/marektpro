@@ -16,6 +16,8 @@ export * from "./icons.js";
 export * from "./classifier-search.js";
 export * from "./brand-words.js";
 export * from "./product-name.js";
+export * from "./russian-name.js";
+export * from "./russian-root.js";
 export * from "./sections.js";
 export * from "./translate-name.js";
 export * from "./low-stock.js";

@@ -451,8 +451,8 @@ button.stat-card.active { outline: 2px solid var(--blue); }
   .sidebar, .mini .sidebar { order: 3; flex: none; padding: 4px 4px 6px; border: 0; border-top: 1px solid var(--line-soft); overflow: hidden; }
   .sidebar .brand { display: none !important; }
   .sidebar nav, .mini .sidebar nav { flex-direction: row; gap: 2px; }
-  .sidebar nav button, .mini .sidebar nav button { flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 3px; min-height: 52px; padding: 4px 2px; }
-  .sidebar nav button span, .mini .sidebar nav button span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; letter-spacing: -0.02em; }
+  .sidebar nav button, .mini .sidebar nav button { flex: 1 1 auto; min-width: 0; flex-direction: column; justify-content: center; gap: 3px; min-height: 52px; padding: 4px 2px; }
+  .sidebar nav button span, .mini .sidebar nav button span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(9px, 2.6vw, 10.5px); letter-spacing: -0.02em; }
   .app-top { min-height: 52px; gap: 4px; padding: 0 8px; }
   .app-top > .icon-btn[aria-expanded], .app-top > .brand-mark { display: none; }
   .app-user span { display: none; }
@@ -487,15 +487,12 @@ button.stat-card.active { outline: 2px solid var(--blue); }
   .till-dock strong { font-size: 24px; color: var(--amber); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .till-dock button { width: auto; flex: 1; max-width: 230px; min-height: 54px; }
   .till-pay { display: none; }
-  .till.paying .till-pay { position: fixed; inset: 0; z-index: 40; display: flex; border: 0; border-radius: 0; padding: calc(12px + var(--safe-top, 0px)) 16px calc(16px + var(--safe-bottom, 0px)); }
+  .till.paying .till-pay { position: fixed; inset: 0; z-index: 40; display: flex; overflow-x: hidden; border: 0; border-radius: 0; padding: calc(12px + var(--safe-top, 0px)) 16px calc(16px + var(--safe-bottom, 0px)); }
   .till-pay .pay-back { align-self: flex-start; margin: 0 0 8px -8px; border-color: transparent; background: transparent; color: var(--muted); }
   .till-pay > .numpad { max-height: none; min-height: 210px; }
   .hotkeys { display: none; }
 
   .wide-only { display: none; }
-  .stat-cards.wide .stat-card { padding: 12px 16px; }
-  .stat-cards.wide strong { font-size: 21px; }
-  .stat-card strong, .stat-card span { white-space: nowrap; }
   .searchrow { flex-wrap: wrap; }
   .searchrow input { flex-basis: 100%; }
   .searchrow button { flex: 1; min-height: 48px; padding: 0 10px; }
@@ -504,8 +501,9 @@ button.stat-card.active { outline: 2px solid var(--blue); }
   .invoice-head label { flex: 1 1 130px; min-width: 0; }
   .invoice-head label.grow { flex-basis: 100%; }
   .invoice-head input { width: 100%; }
-  .stat-cards { flex-wrap: nowrap; overflow-x: auto; }
-  .stat-card { flex: 1 0 auto; min-width: 118px; }
+  .stat-cards { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .stat-card, .stat-cards.wide .stat-card { min-width: 0; padding: 10px 14px; }
+  .stat-card strong, .stat-cards.wide strong { font-size: 21px; }
   .formgrid, .formgrid.three, .cards, .hdm-connect-row { grid-template-columns: minmax(0, 1fr); }
   .block { padding: 16px; }
   .modal { padding: 12px; align-items: flex-end; }
@@ -520,6 +518,18 @@ button.stat-card.active { outline: 2px solid var(--blue); }
   .auth-card { padding: 20px 18px; }
   .auth-head { flex-direction: column-reverse; gap: 10px; }
   .auth-head .prefs { align-self: flex-end; }
+}
+
+/* две плитки в ряд, третья во всю ширину */
+@media (max-width: 559px) {
+  .stat-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* седьмой раздел, только в узком окне на компьютере: остаётся значок */
+  .sidebar nav button.apart { flex: none; width: 42px; }
+  .sidebar nav button.apart span { display: none; }
+}
+@media (max-width: 400px) {
+  .app-top { gap: 0; }
+  .lang button { padding-inline: 9px; }
 }
 
 @media (min-width: 560px) and (max-width: 900px) {

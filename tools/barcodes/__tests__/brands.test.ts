@@ -36,4 +36,25 @@ describe("марка из названия", () => {
     expect(brandOf(4600000000017)).toBeNull();
     expect(db.prepare("SELECT word, armenian FROM brand_word").all()).toEqual([{ word: "avshar", armenian: 1 }]);
   });
+
+  it("у одной фирмы хватает двух товаров с маркой, а чужая марка исправляется", () => {
+    const code = (tail: number) => 4860001120000 + tail;
+    const { result, brandOf } = base(["Натахтари", "Nanik", "Kasris", "GOLD"], [
+      [code(1), "Напиток натахтари груша", 1],
+      [code(2), "Напиток натахтари тархун", 1],
+      [code(3), "Напиток натахтари барбарис", 1],
+      [code(4), "Напиток лимонад натахтари груша 1л", 2],
+      [code(5), "Натахтари саперави", null],
+      [code(6), "Kasris 0,5 l", 3],
+      [code(7), "Чай Gold", null],
+      [4600000000017, "Натахтари саперави", null],
+    ]);
+    expect(brandOf(code(5))).toBe("Натахтари");
+    expect(brandOf(code(4))).toBe("Натахтари");
+    expect(brandOf(code(6))).toBe("Kasris");
+    expect(brandOf(code(7))).toBeNull();
+    // у другой фирмы двух товаров ещё мало
+    expect(brandOf(4600000000017)).toBeNull();
+    expect(result).toMatchObject({ filled: 1, corrected: 1 });
+  });
 });

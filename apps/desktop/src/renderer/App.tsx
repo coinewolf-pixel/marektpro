@@ -100,7 +100,7 @@ const TABS: Record<PosTab, { label: DesktopI18nKey; icon: IconName }> = {
   shift: { label: "tab.shift", icon: "shifts" },
   products: { label: "tab.products", icon: "products" },
   problems: { label: "tab.problems", icon: "alert" },
-  hardware: { label: "tab.hardware", icon: "settings" },
+  hardware: { label: "nav.hardware", icon: "settings" },
 };
 
 const PAY_METHODS = [

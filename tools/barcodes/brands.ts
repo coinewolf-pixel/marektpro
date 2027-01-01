@@ -9,6 +9,14 @@ import { brandCandidates, brandKey } from "../../packages/shared/src/brand-words
 const RULE = { least: 5, share: 0.9 };
 /** Армянских товаров в базе мало, и марок у них немного: внутри кодов 485 хватает двух товаров. */
 const ARMENIAN_RULE = { least: 2, share: 0.75 };
+/**
+ * Первые цифры кода это фирма. Если у неё «Натахтари» стоит хотя бы на двух товарах, то и на остальных её товарах с этим
+ * словом это марка, даже когда во всём мире слово встретилось слишком редко. Слово «Gold» не подойдёт и здесь: wide.
+ */
+const COMPANY_RULE = { least: 2, share: 0.75, wide: 0.6 };
+/** Соседи, чьи товары лежат в наших магазинах: коды 460–489, Иран 626, Турция 868–869. Всему миру не хватило бы памяти. */
+const NEAR = "(gtin BETWEEN 4600000000000 AND 4899999999999 OR gtin BETWEEN 6260000000000 AND 6269999999999 OR gtin BETWEEN 8680000000000 AND 8699999999999)";
+const companyOf = (gtin: number) => Math.floor(gtin / 100_000);
 const ARMENIAN = "(gtin BETWEEN 4850000000000 AND 4859999999999 OR gtin BETWEEN 48500000 AND 48599999)";
 
 interface Seen {
@@ -20,7 +28,7 @@ interface Seen {
 const contains = (whole: string, part: string) => ` ${whole} `.includes(` ${part} `);
 
 /** Заполняет пустые марки в draft и оставляет в базе таблицу brand_word: по ней сайт узнаёт марку в названиях, которые пишут магазины. */
-export function fillBrands(db: DatabaseSync): { words: number; filled: number } {
+export function fillBrands(db: DatabaseSync): { words: number; filled: number; corrected: number } {
   const keyOf = new Map<number, string>();
   const keys = new Set<string>();
   for (const row of db.prepare("SELECT id, name FROM brand").all() as Array<{ id: number; name: string }>) {
@@ -31,17 +39,22 @@ export function fillBrands(db: DatabaseSync): { words: number; filled: number } 
 
   const world = new Map<string, Seen>();
   const armenian = new Map<string, Seen>();
-  const count = (stats: Map<string, Seen>, word: string, brand: number, key: string) => {
-    let seen = stats.get(word);
-    if (!seen) stats.set(word, (seen = { total: 0, own: 0, brands: new Map() }));
+  const company = new Map<string, Seen>();
+  /** Сколько раз марка встретилась у фирмы: одинокая чужая марка чаще всего ошибка ввода. */
+  const companyBrands = new Map<string, number>();
+  const count = (stats: Map<string, Seen>, place: string, brand: number, key: string, word = place) => {
+    let seen = stats.get(place);
+    if (!seen) stats.set(place, (seen = { total: 0, own: 0, brands: new Map() }));
     seen.total += 1;
     if (key && contains(key, word)) seen.own += 1;
     if (key === word) seen.brands.set(brand, (seen.brands.get(brand) ?? 0) + 1);
   };
-  for (const row of db.prepare(`SELECT name, brand, ${ARMENIAN} AS am FROM draft WHERE brand IS NOT NULL`).iterate() as Iterable<{ name: string; brand: number; am: number }>) {
+  for (const row of db.prepare(`SELECT gtin, name, brand, ${ARMENIAN} AS am, ${NEAR} AS near FROM draft WHERE brand IS NOT NULL`).iterate() as Iterable<{ gtin: number; name: string; brand: number; am: number; near: number }>) {
     const key = keyOf.get(row.brand) ?? "";
+    if (row.near) companyBrands.set(`${companyOf(row.gtin)}:${key}`, (companyBrands.get(`${companyOf(row.gtin)}:${key}`) ?? 0) + 1);
     for (const word of brandCandidates(row.name)) {
       if (!keys.has(word)) continue;
+      if (row.near) count(company, `${companyOf(row.gtin)}:${word}`, row.brand, key, word);
       count(world, word, row.brand, key);
       if (row.am) count(armenian, word, row.brand, key);
     }
@@ -56,6 +69,11 @@ export function fillBrands(db: DatabaseSync): { words: number; filled: number } 
     return out;
   };
   const everywhere = known(world, RULE);
+  const ofCompany = known(company, COMPANY_RULE);
+  const companyBrand = (gtin: number, word: string): number | undefined => {
+    const seen = world.get(word);
+    return seen && seen.own / seen.total >= COMPANY_RULE.wide ? ofCompany.get(`${companyOf(gtin)}:${word}`) : undefined;
+  };
   const inArmenia = known(armenian, ARMENIAN_RULE);
 
   db.exec("CREATE TABLE brand_word (word TEXT NOT NULL, armenian INTEGER NOT NULL, brand INTEGER NOT NULL, PRIMARY KEY (word, armenian)) WITHOUT ROWID; BEGIN");
@@ -64,16 +82,26 @@ export function fillBrands(db: DatabaseSync): { words: number; filled: number } 
   for (const [word, brand] of inArmenia) keep.run(word, 1, brand);
 
   const missing: Array<[gtin: number, brand: number]> = [];
-  for (const row of db.prepare(`SELECT gtin, name, ${ARMENIAN} AS am FROM draft WHERE brand IS NULL`).iterate() as Iterable<{ gtin: number; name: string; am: number }>) {
+  for (const row of db.prepare(`SELECT gtin, name, ${ARMENIAN} AS am, ${NEAR} AS near FROM draft WHERE brand IS NULL`).iterate() as Iterable<{ gtin: number; name: string; am: number; near: number }>) {
     for (const word of brandCandidates(row.name)) {
-      const brand = (row.am ? inArmenia.get(word) : undefined) ?? everywhere.get(word);
+      const brand = (row.near ? companyBrand(row.gtin, word) : undefined) ?? (row.am ? inArmenia.get(word) : undefined) ?? everywhere.get(word);
       if (brand === undefined) continue;
       missing.push([row.gtin, brand]);
       break;
     }
   }
+  const filled = missing.length;
+  // «Лимонад Натахтари груша» с маркой Nanik: чужая марка одна на всю фирму, и в названии её нет
+  for (const row of db.prepare(`SELECT gtin, name, brand FROM draft WHERE brand IS NOT NULL AND ${NEAR}`).iterate() as Iterable<{ gtin: number; name: string; brand: number }>) {
+    const key = keyOf.get(row.brand) ?? "";
+    if (!key || companyBrands.get(`${companyOf(row.gtin)}:${key}`) !== 1) continue;
+    const words = brandCandidates(row.name);
+    if (words.includes(key)) continue;
+    const brand = words.map((word) => companyBrand(row.gtin, word)).find((found) => found !== undefined);
+    if (brand !== undefined) missing.push([row.gtin, brand]);
+  }
   const fill = db.prepare("UPDATE draft SET brand = ? WHERE gtin = ?");
   for (const [gtin, brand] of missing) fill.run(brand, gtin);
   db.exec("COMMIT");
-  return { words: everywhere.size + inArmenia.size, filled: missing.length };
+  return { words: everywhere.size + inArmenia.size, filled, corrected: missing.length - filled };
 }

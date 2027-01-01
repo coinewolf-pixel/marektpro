@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { createGunzip } from "node:zlib";
 import { fillBrands } from "./brands.ts";
+import { keepCommonWords } from "./words.ts";
 import {
   calmCase,
   categoryFromName,
@@ -352,6 +353,8 @@ for (const [origin, least] of Object.entries({ serbia: 150_000, liquor: 5_000, p
 }
 
 const brands = fillBrands(db);
+const commonWords = keepCommonWords(db);
+if (commonWords < 15_000) throw new Error(`Обычных слов вышло ${commonWords}, должно быть не меньше 15000`);
 
 db.exec(`
   CREATE TABLE product (gtin INTEGER PRIMARY KEY, name TEXT NOT NULL, brand INTEGER, category INTEGER, source INTEGER NOT NULL);
@@ -376,4 +379,4 @@ const meta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
 for (const [key, value] of Object.entries(summary)) meta.run(key, String(value));
 db.exec("VACUUM");
 db.close();
-console.log(JSON.stringify({ ...summary, bytes: statSync(target).size, brands, seen, taken, seconds: Math.round((Date.now() - started) / 1000) }, null, 2));
+console.log(JSON.stringify({ ...summary, bytes: statSync(target).size, brands, commonWords, seen, taken, seconds: Math.round((Date.now() - started) / 1000) }, null, 2));

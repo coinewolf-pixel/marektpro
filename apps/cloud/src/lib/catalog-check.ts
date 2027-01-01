@@ -1,7 +1,7 @@
 import { searchWords } from "@marketpro/shared";
 import { doubtForName } from "./classifiers";
 import { nowIso } from "./ids";
-import { brandInName, lookupOpenCatalog, type OpenProduct } from "./open-catalog";
+import { brandInName, inArmenian, lookupOpenCatalog, type OpenProduct } from "./open-catalog";
 import { mutateDb, readDb } from "./persistence";
 import type { MasterCatalogItem } from "./types";
 
@@ -28,17 +28,21 @@ export function checkedCode(code: string, nameHy: string, nameRu: string, openCo
 /** «Ծխախոտ» или «Сигареты»: по такому названию на полке товар не найти. */
 const vague = (name: string) => searchWords(name).length < 2 && !/\d/.test(name);
 
-/** Запись магазина, дополненная всем, что о штрихкоде известно ещё. Осмысленное название магазина не меняется. */
+/**
+ * Запись магазина, дополненная всем, что о штрихкоде известно ещё. Осмысленное название магазина не меняется,
+ * но русское название в армянском поле другому магазину отдаём по-армянски.
+ */
 export function completed<T extends Known>(item: T, barcode: string, open: OpenProduct | null): T {
   const brand = item.brand?.trim() || open?.brand || brandInName(item.nameRu, barcode) || brandInName(item.nameHy, barcode);
   const { nameHy, nameRu } = item;
   const known = open !== null && !vague(open.name);
+  const clearer = /[а-яё]/i.test(nameHy) ? open?.name : open?.brand && `${nameHy} ${open.brand}`;
   return {
     ...item,
     brand,
     atgCode: checkedCode(item.atgCode, nameHy, nameRu, open?.atgCode),
     nameRu: known && vague(nameRu) ? open.name : nameRu,
-    nameHy: known && vague(nameHy) ? (open.brand ? `${nameHy} ${open.brand}` : nameHy) : nameHy,
+    nameHy: inArmenian((known && vague(nameHy) && clearer) || nameHy, brand),
   };
 }
 
