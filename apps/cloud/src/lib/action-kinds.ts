@@ -2,7 +2,7 @@
 export const ACTION_KINDS = [
   "price", "product_new", "product_edit", "product_delete",
   "return", "discount", "rule_new", "rule_edit", "rule_delete", "card_new", "card_edit", "card_delete",
-  "writeoff", "receive", "count", "supplier_return", "doc_cancel",
+  "writeoff", "receive", "count", "supplier_return", "transfer", "doc_cancel",
   "shift_open", "shift_close", "cash_in", "cash_out",
   "staff_new", "staff_role", "staff_secret", "staff_remove", "settings",
 ] as const;
@@ -12,7 +12,7 @@ export const ACTION_GROUPS = {
   prices: ["price"],
   goods: ["product_new", "product_edit", "product_delete"],
   returns: ["return", "discount", "rule_new", "rule_edit", "rule_delete", "card_new", "card_edit", "card_delete"],
-  stock: ["writeoff", "receive", "count", "supplier_return", "doc_cancel"],
+  stock: ["writeoff", "receive", "count", "supplier_return", "transfer", "doc_cancel"],
   till: ["shift_open", "shift_close", "cash_in", "cash_out"],
   people: ["staff_new", "staff_role", "staff_secret", "staff_remove", "settings"],
 } as const satisfies Record<string, readonly ActionKind[]>;

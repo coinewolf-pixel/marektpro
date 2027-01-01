@@ -8,7 +8,7 @@ export type TaxRegime = "turnover" | "vat" | "micro";
 export type SubscriptionStatus = "trial" | "active" | "grace" | "expired";
 export type InvoiceStatus = "pending" | "paid" | "cancelled";
 export type StockMoveType = "receive" | "writeoff" | "inventory" | "sale" | "return" | "transfer_out" | "transfer_in" | "supplier_return";
-export type DeliveryKind = "receive" | "count" | "supplier_return";
+export type DeliveryKind = "receive" | "count" | "supplier_return" | "transfer";
 export type ReceiptKind = "sale" | "return";
 export type BranchFilter = string | "all";
 export type StoreStatus = "active" | "suspended";
@@ -250,7 +250,7 @@ export interface StockMove {
   createdAt: string;
 }
 
-/** Складской документ: приход или инвентаризация; его строки лежат в движениях с номером «<id>:<строка>». */
+/** Складской документ: приход, инвентаризация, возврат поставщику или перемещение; его строки лежат в движениях с номером «<id>:<строка>». */
 export interface Delivery {
   id: string;
   storeId: string;
@@ -265,6 +265,8 @@ export interface Delivery {
   surplusAmd: number;
   shortageAmd: number;
   author: string;
+  /** Только у перемещения: куда уехал товар. */
+  toBranchId?: string | null;
   /** У возврата поставщику: из какого прихода. */
   originalId: string | null;
   /** Строки счёта, которые на склад не идут (доставка, услуги). В `totalAmd` уже входят. */

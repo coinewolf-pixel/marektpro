@@ -860,65 +860,6 @@ function applyStockSyncEvent(db: DatabaseShape, storeId: string, event: OutboxEv
   applyStockLines(db, storeId, branchId, { batchId: `${storeId}:${event.idempotencyKey}`, type: "inventory", lines: differs });
 }
 
-export async function transferStock(
-  storeId: string,
-  input: { productId: string; fromBranchId: string; toBranchId: string; qty: number; note?: string }
-) {
-  if (input.qty <= 0) throw new DomainError("invalid_move");
-  return mutateDb({ store: storeId, products: { ids: [input.productId] }, moves: {} }, (db) => {
-    const product = db.products.find((p) => p.id === input.productId && p.storeId === storeId);
-    if (!product) throw new DomainError("not_found", 404);
-    const from = getBranch(db, storeId, input.fromBranchId);
-    const to = getBranch(db, storeId, input.toBranchId);
-    if (!from || !to) throw new DomainError("not_found", 404);
-    if (from.id === to.id) throw new DomainError("invalid_move");
-    const source = stockRow(db, from.id, product.id);
-    const dest = stockRow(db, to.id, product.id);
-    if (source.stockQty < input.qty) {
-      throw new DomainError(
-        "insufficient_stock",
-        409,
-        "Մասնաճյուղում բավարար մնացորդ չկա տեղափոխման համար",
-        "На филиале недостаточно остатка для перемещения"
-      );
-    }
-    source.stockQty -= input.qty;
-    dest.stockQty += input.qty;
-    product.updatedAt = nowIso();
-    syncCatalogStockMirror(db, product);
-    const createdAt = nowIso();
-    db.stockMoves.push({
-      id: newId(),
-      storeId,
-      branchId: from.id,
-      productId: product.id,
-      type: "transfer_out",
-      qty: input.qty,
-      costPriceAmd: product.costPriceAmd,
-      note: input.note ?? null,
-      counterpartBranchId: to.id,
-      createdAt,
-    });
-    db.stockMoves.push({
-      id: newId(),
-      storeId,
-      branchId: to.id,
-      productId: product.id,
-      type: "transfer_in",
-      qty: input.qty,
-      costPriceAmd: product.costPriceAmd,
-      note: input.note ?? null,
-      counterpartBranchId: from.id,
-      createdAt,
-    });
-    return {
-      product: overlayProduct(db, product, from.id),
-      fromQty: source.stockQty,
-      toQty: dest.stockQty,
-    };
-  });
-}
-
 export async function createBranch(
   storeId: string,
   input: { name: string; address: string; phone?: string; hdmHost?: string; hdmPort?: number }

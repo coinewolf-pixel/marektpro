@@ -38,6 +38,11 @@ export function printLabels(items: Array<{ product: LabelProduct; copies: number
     })),
     size
   );
+  printHtml(html);
+}
+
+/** Страница печатается из невидимой рамки: экран, на котором работает человек, не меняется. */
+export function printHtml(html: string): void {
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
   frame.onload = () => {

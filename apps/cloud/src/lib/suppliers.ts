@@ -67,7 +67,7 @@ function balancesOf(db: DatabaseShape): SupplierBalance[] {
   for (const card of db.suppliers) Object.assign(row(card.key, card.name), { tin: card.tin, phone: card.phone, note: card.note, openingAmd: card.openingAmd });
   for (const d of [...db.deliveries].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
     const key = supplierKey(d.supplier);
-    if (!key || !live(d) || d.kind === "count") continue;
+    if (!key || !live(d) || d.kind === "count" || d.kind === "transfer") continue;
     const own = row(key, d.supplier);
     if (d.kind === "receive") own.lastAt ??= d.createdAt;
     if (!d.inDebt) own.oldDeliveries += d.kind === "receive" ? 1 : 0;
@@ -94,7 +94,7 @@ export async function supplierStatement(storeId: string, key: string, period: Pe
   if (!supplier) throw new DomainError("not_found", 404);
   const moves: Array<Omit<StatementLine, "balanceAmd"> & { at: string }> = [
     ...db.deliveries
-      .filter((d) => live(d) && d.inDebt && d.kind !== "count" && supplierKey(d.supplier) === key)
+      .filter((d) => live(d) && d.inDebt && (d.kind === "receive" || d.kind === "supplier_return") && supplierKey(d.supplier) === key)
       .map((d) => ({
         id: d.id, day: dayOf(d.createdAt), at: d.createdAt, kind: d.kind as "receive" | "supplier_return", number: d.number, method: null, note: "",
         plusAmd: d.kind === "receive" ? d.totalAmd : 0, minusAmd: d.kind === "receive" ? 0 : d.totalAmd,
