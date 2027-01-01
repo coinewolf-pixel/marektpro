@@ -191,6 +191,7 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
   db.expenses ??= [];
   db.moneyLines ??= [];
   db.taxQuarters ??= [];
+  db.actions ??= [];
   db.syncEvents ??= [];
   db.subscriptions ??= [];
   db.invoices ??= [];

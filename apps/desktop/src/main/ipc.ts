@@ -41,6 +41,8 @@ function activeUser(): UserRecord | null {
 function requireUser(): UserRecord {
   const user = activeUser();
   if (!user) throw new Error("Not authenticated");
+  // правку товара и склада журнал владельца запишет на этого человека
+  if (staffDb) staffDb.actor = { id: user.id, name: user.nameHy };
   return user;
 }
 

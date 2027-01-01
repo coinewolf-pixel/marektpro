@@ -352,6 +352,12 @@ a.stat:hover { border-color: var(--blue); }
 .pay-form .chips { margin-bottom: 14px; }
 .pay-form .chips button { min-height: 44px; flex: 1; }
 
+/* ---------- Журнал действий ---------- */
+.journal-filter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.journal-filter .field { flex: 0 1 260px; min-width: 200px; margin: 0; }
+.journal td { vertical-align: top; }
+.journal td:first-child > div { overflow-wrap: anywhere; }
+
 /* ---------- Отчёты ---------- */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips button { min-height: 40px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); font-size: 14px; font-weight: 700; }

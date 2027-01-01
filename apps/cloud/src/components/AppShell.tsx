@@ -28,6 +28,7 @@ const LINKS: NavLink[] = [
   { href: "/app/suppliers", key: "app.suppliers", icon: "suppliers", perm: "cost_view" },
   { href: "/app/receipts", key: "app.receipts", icon: "receipts", perm: "pos_return" },
   { href: "/app/shifts", key: "app.shifts", icon: "shifts", perm: "shift_admin" },
+  { href: "/app/journal", key: "app.journal", icon: "list", perm: "audit" },
   { href: "/app/problems", key: "app.problems", icon: "alert", perm: "shift_admin" },
   { href: "/app/staff", key: "app.staff", icon: "staff", perm: "staff" },
   { href: "/app/settings", key: "app.settings", icon: "settings", perm: "shift_admin" },

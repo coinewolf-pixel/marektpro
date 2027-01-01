@@ -110,6 +110,7 @@ model Store {
   expenses Expense[]
   moneyLines MoneyLine[]
   taxQuarters     TaxQuarter[]
+  actions         ActionLog[]
   taxAccount TaxAccount?
   taxInvoices TaxInvoice[]
   accountants AccountantAccess[]
@@ -449,6 +450,28 @@ model Supplier {
   createdAt  DateTime @default(now())
 
   @@unique([storeId, key])
+}
+
+/// Журнал действий: кто и что изменил. Возвраты, смены и приходы сюда не пишутся, они есть в своих таблицах.
+model ActionLog {
+  id        String   @id @default(uuid())
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  branchId  String?
+  at        DateTime
+  who       String   @default("")
+  whoId     String?
+  till      String   @default("")
+  kind      String
+  title     String   @default("")
+  titleRu   String   @default("")
+  changes   Json     @default("[]")
+  qty       Decimal  @default(1) @db.Decimal(12, 3)
+  unit      String   @default("")
+  note      String   @default("")
+  amountAmd Decimal? @db.Decimal(14, 2)
+
+  @@index([storeId, at])
 }
 
 /// Налог с оборота за квартал: только то, что человек добавил или отметил сам. Продажи, приходы и расходы считаются по своим таблицам.

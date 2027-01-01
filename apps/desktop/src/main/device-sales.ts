@@ -229,7 +229,7 @@ export class DeviceSales {
   private createProduct(line: DeviceReceiptLine): ProductRecord {
     const isBarcode = verifyGtin(line.code);
     const taken = !line.code || this.db.listProducts(true).some((product) => product.sku === line.code);
-    return this.db.upsertProduct({
+    return this.db.asProgram(() => this.db.upsertProduct({
       sku: taken ? line.name : line.code,
       nameHy: line.name,
       nameRu: line.name,
@@ -238,7 +238,7 @@ export class DeviceSales {
       unit: line.unit || "հատ",
       salePriceAmd: line.priceAmd,
       barcodes: isBarcode ? [line.code] : [],
-    });
+    }));
   }
 
   private addReturn(receipt: DeviceReceipt): number {

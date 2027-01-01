@@ -1,6 +1,9 @@
 import { roundMoney, roundQty, sumMoney } from "@marketpro/shared";
 import type { Company, CompanySummary } from "./accountants";
+import { formatDateTime } from "./format";
 import type { CloudI18nKey } from "./i18n";
+import type { JournalRow } from "./journal";
+import { changeText, noteText, titleText } from "./journal-text";
 import type { TaxPurchase, TaxQuarterReport } from "./tax-quarter";
 import type { MoneyReport } from "./money";
 import { kindKey } from "./money-kinds";
@@ -296,4 +299,14 @@ export const TAX_PURCHASE_COLUMNS = (t: Translate): Column<TaxPurchase>[] => [
   { label: "tq.number", kind: "text", value: (r) => r.number || t("tq.noNumber"), width: 20 },
   { label: "tq.counted", kind: "text", value: (r) => t(r.counted ? "tq.yes" : "tq.no"), width: 12 },
   { label: "sup.amount", kind: "money", value: (r) => r.amountAmd, sum: true },
+];
+
+export const JOURNAL_COLUMNS = (t: Translate): Column<JournalRow>[] => [
+  { label: "jr.at", kind: "text", value: (r) => formatDateTime(r.at), width: 18 },
+  { label: "jr.who", kind: "text", value: (r) => r.who || r.till, width: 22 },
+  { label: "jr.what", kind: "text", value: (r) => t(`jr.${r.kind}`), width: 28 },
+  { label: "jr.title", kind: "text", value: (r) => titleText(r, t), width: 38 },
+  { label: "jr.details", kind: "text", value: (r) => [...r.changes.map((c) => changeText(c, t)), noteText(r, t)].filter(Boolean).join("; "), width: 48 },
+  { label: "jr.place", kind: "text", value: (r) => [r.branch, r.till].filter(Boolean).join(", "), width: 20 },
+  { label: "sup.amount", kind: "money", value: (r) => r.amountAmd },
 ];

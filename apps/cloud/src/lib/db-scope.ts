@@ -25,6 +25,8 @@ export interface DbScope {
   suppliers?: boolean;
   /** Расходы и строки выписки банка: их сотни, читаем все. */
   money?: boolean;
+  /** Записи журнала действий за этот срок. Дописать новую можно и без этого. */
+  actions?: { from: string; to: string };
   /** События касс. */
   events?: { keys?: string[]; perTill?: boolean; latest?: boolean; problems?: boolean };
   queues?: boolean;
@@ -230,6 +232,7 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
     expenses: scope.money ? db.expenses.filter(own) : [],
     moneyLines: scope.money ? db.moneyLines.filter(own) : [],
     taxQuarters: scope.money ? db.taxQuarters.filter(own) : [],
+    actions: scope.actions ? db.actions.filter((a) => own(a) && a.at >= scope.actions!.from && a.at < scope.actions!.to) : [],
     syncEvents: events,
     consents: [],
     emailOtps: scope.otp ? db.emailOtps.filter((row) => row.email === scope.otp!.email) : [],

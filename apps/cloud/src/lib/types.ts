@@ -1,3 +1,4 @@
+import type { ActionChange, ActionKind } from "./action-kinds";
 import type { ExpenseKind } from "./money-kinds";
 import type { Role } from "@marketpro/shared";
 import type { Locale } from "./i18n";
@@ -306,6 +307,29 @@ export interface MoneyLine {
   createdAt: string;
 }
 
+/** Запись журнала действий: кто и что изменил. */
+export interface ActionLog {
+  id: string;
+  storeId: string;
+  branchId: string | null;
+  at: string;
+  /** Имя на тот день: сотрудника могут потом удалить. Пусто, если действие сделала программа или старая касса. */
+  who: string;
+  whoId: string | null;
+  /** Касса, с которой пришло действие. */
+  till: string;
+  kind: ActionKind;
+  /** Товар, сотрудник, магазин или документ. */
+  title: string;
+  /** Русское название товара. */
+  titleRu: string;
+  changes: ActionChange[];
+  qty: number;
+  unit: string;
+  note: string;
+  amountAmd: number | null;
+}
+
 /** Налог с оборота за квартал: что человек добавил и отметил сам. */
 export interface TaxQuarter {
   id: string;
@@ -502,6 +526,8 @@ export interface DatabaseShape {
   expenses: Expense[];
   moneyLines: MoneyLine[];
   taxQuarters: TaxQuarter[];
+  /** Операция только дописывает: прочитать журнал можно, попросив его в `scope.actions`. */
+  actions: ActionLog[];
   syncEvents: SyncEvent[];
   subscriptions: Subscription[];
   invoices: Invoice[];
@@ -532,6 +558,7 @@ export function emptyDatabase(): DatabaseShape {
     expenses: [],
     moneyLines: [],
     taxQuarters: [],
+    actions: [],
     syncEvents: [],
     subscriptions: [],
     invoices: [],
