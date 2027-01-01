@@ -74,7 +74,7 @@ export interface SalesPick {
   cashOps?: string[];
 }
 
-type Heavy = "products" | "branchStock" | "shifts" | "receipts" | "cashOps" | "stockMoves" | "deliveries" | "suppliers" | "supplierPayments" | "supplierItems" | "expenses" | "moneyLines" | "syncEvents" | "queues" | "masterCatalog" | "emailOtps" | "consents";
+type Heavy = "products" | "branchStock" | "shifts" | "receipts" | "cashOps" | "stockMoves" | "deliveries" | "suppliers" | "supplierPayments" | "supplierItems" | "expenses" | "moneyLines" | "taxQuarters" | "syncEvents" | "queues" | "masterCatalog" | "emailOtps" | "consents";
 
 /** Таблицы, которых нет в запросе операции. */
 export function absentTables(scope: DbScope): Set<Heavy> {
@@ -87,7 +87,7 @@ export function absentTables(scope: DbScope): Set<Heavy> {
   need(scope.moves, "stockMoves");
   need(scope.deliveries, "deliveries");
   need(scope.suppliers, "suppliers", "supplierPayments", "supplierItems");
-  need(scope.money, "expenses", "moneyLines");
+  need(scope.money, "expenses", "moneyLines", "taxQuarters");
   need(scope.events, "syncEvents");
   need(scope.queues, "queues");
   need(scope.catalog, "masterCatalog");
@@ -229,6 +229,7 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
     supplierItems: scope.suppliers ? db.supplierItems.filter(own) : [],
     expenses: scope.money ? db.expenses.filter(own) : [],
     moneyLines: scope.money ? db.moneyLines.filter(own) : [],
+    taxQuarters: scope.money ? db.taxQuarters.filter(own) : [],
     syncEvents: events,
     consents: [],
     emailOtps: scope.otp ? db.emailOtps.filter((row) => row.email === scope.otp!.email) : [],

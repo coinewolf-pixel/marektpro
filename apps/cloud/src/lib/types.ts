@@ -306,6 +306,24 @@ export interface MoneyLine {
   createdAt: string;
 }
 
+/** Налог с оборота за квартал: что человек добавил и отметил сам. */
+export interface TaxQuarter {
+  id: string;
+  storeId: string;
+  /** Год и номер квартала: 2027-1. */
+  quarter: string;
+  extraSalesAmd: number;
+  extraCostsAmd: number;
+  /** Расходы, не использованные в прошлых кварталах. */
+  carriedAmd: number;
+  /** Виды расходов, на которые есть документы. */
+  kinds: ExpenseKind[];
+  /** Приход → считать или нет, когда человек решил не так, как программа. */
+  marks: Record<string, boolean>;
+  author: string;
+  updatedAt: string;
+}
+
 /** Какой товар магазина стоит за строкой счёта поставщика. */
 export interface SupplierItem {
   id: string;
@@ -483,6 +501,7 @@ export interface DatabaseShape {
   supplierItems: SupplierItem[];
   expenses: Expense[];
   moneyLines: MoneyLine[];
+  taxQuarters: TaxQuarter[];
   syncEvents: SyncEvent[];
   subscriptions: Subscription[];
   invoices: Invoice[];
@@ -512,6 +531,7 @@ export function emptyDatabase(): DatabaseShape {
     supplierItems: [],
     expenses: [],
     moneyLines: [],
+    taxQuarters: [],
     syncEvents: [],
     subscriptions: [],
     invoices: [],
