@@ -28,7 +28,7 @@ import { newId, nowIso } from "./ids";
 import { getPrismaClient } from "./prisma-client";
 import { catalogStamp } from "./prisma-store";
 import { checkedCode, completed } from "./catalog-check";
-import { brandInName, isFreeSource, lookupOpenCatalog, type OpenProduct } from "./open-catalog";
+import { brandInName, inArmenian, isFreeSource, lookupOpenCatalog, type OpenProduct } from "./open-catalog";
 import { mutateDb, readDb } from "./persistence";
 import type { StoreIndustryProfile } from "@marketpro/shared";
 import type { DatabaseShape, MasterCatalogItem, Product, PublicMasterCatalogItem, Store } from "./types";
@@ -104,13 +104,14 @@ export function openToPublicItem(item: OpenProduct): PublicMasterCatalogItem {
   const name = cleanName(item.name) || item.name;
   const brand = cleanBrand(item.brand) || brandInName(name, item.barcode);
   const translated = translateName(name, brand);
-  const names = translated ?? { nameHy: name, nameRu: name };
+  const names = translated ?? { nameHy: inArmenian(name, brand), nameRu: name };
   return {
     id: `open:${item.barcode}`,
     barcode: item.barcode,
     ...names,
     unit: "հատ",
-    atgCode: item.atgCode || sureForName(names.nameHy, translated ? `${names.nameRu} ${name}` : names.nameRu),
+    // код выбираем по названию источника: армянский перевод ради кода не проверяли
+    atgCode: item.atgCode || (translated ? sureForName(names.nameHy, `${names.nameRu} ${name}`) : sureForName(name, name)),
     category: item.category,
     categoryHy: item.category,
     categoryRu: item.category,
@@ -352,7 +353,10 @@ function contributeIntoDb(
     }
     // дословное название из источника со своей лицензией в общую базу не переписываем: товар в открытой базе уже есть
     const outside = open ?? recall(barcode);
-    if (outside && !isFreeSource(outside.source) && openToPublicItem(outside).nameHy === product.nameHy.trim()) continue;
+    if (outside && !isFreeSource(outside.source)) {
+      const { nameHy, nameRu } = openToPublicItem(outside);
+      if ([nameHy, nameRu].includes(product.nameHy.trim())) continue;
+    }
     db.masterCatalog.push({
       id: newId(),
       barcode,

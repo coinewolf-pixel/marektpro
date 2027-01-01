@@ -5,7 +5,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { createGunzip } from "node:zlib";
-import { brandCandidates } from "@marketpro/shared";
+import { armenianName, brandCandidates } from "@marketpro/shared";
 import { dataPath } from "./data-path";
 import { isOfficialAtgGoodsCode } from "./classifiers";
 import { releaseFile } from "./release-store";
@@ -72,6 +72,8 @@ interface State {
   find: StatementSync | null;
   /** Слова-марки. В базе старой сборки их нет. */
   word?: StatementSync | null;
+  /** Обычные русские слова товаров. Их тоже нет в базе старой сборки. */
+  common?: StatementSync | null;
   openedFor: string;
   loading: Promise<boolean> | null;
   error: string | null;
@@ -99,8 +101,9 @@ function connection(): State | null {
       `SELECT p.name AS name, b.name AS brand, c.name AS category, p.source AS source
        FROM product p LEFT JOIN brand b ON b.id = p.brand LEFT JOIN category c ON c.id = p.category WHERE p.gtin = ?`
     );
-    const words = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'brand_word'").get();
-    state.word = words ? db.prepare("SELECT b.name AS name FROM brand_word w JOIN brand b ON b.id = w.brand WHERE w.word = ? AND w.armenian = ?") : null;
+    const has = (table: string) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(table));
+    state.common = has("common_word") ? db.prepare("SELECT 1 FROM common_word WHERE root = ?") : null;
+    state.word = has("brand_word") ? db.prepare("SELECT b.name AS name FROM brand_word w JOIN brand b ON b.id = w.brand WHERE w.word = ? AND w.armenian = ?") : null;
     state.db = db;
     state.openedFor = file;
     return state;
@@ -115,6 +118,7 @@ function disconnect(): void {
   state.db = null;
   state.find = null;
   state.word = null;
+  state.common = null;
   state.openedFor = "";
 }
 
@@ -153,6 +157,12 @@ export function brandInName(name: string, barcode = ""): string {
     if (row) return row.name;
   }
   return "";
+}
+
+/** Русское название по-армянски, если оно понятно целиком, иначе как есть. */
+export function inArmenian(name: string, brand = ""): string {
+  const common = connection()?.common;
+  return armenianName(name, brand, (root) => !common || common.get(root) !== undefined) ?? name;
 }
 
 export function openCatalogStatus(): OpenCatalogStatus {

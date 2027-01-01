@@ -12,9 +12,9 @@ import { isOfficialAtgGoodsCode } from "../classifiers";
 import { dataPath } from "../data-path";
 import { getStore, listProducts, pullCatalog, registerStore, upsertProduct } from "../domain";
 import { resetFileStoreForTestsAsync } from "../file-store";
-import { listMasterCatalog, upsertMasterCatalogItem } from "../master-catalog";
+import { listMasterCatalog, openToPublicItem, upsertMasterCatalogItem } from "../master-catalog";
 import { repairSharedCatalog } from "../catalog-check";
-import { atgForCategory, brandInName, lookupOpenCatalog, openCatalogStatus, refreshOpenCatalog } from "../open-catalog";
+import { atgForCategory, brandInName, inArmenian, lookupOpenCatalog, openCatalogStatus, refreshOpenCatalog } from "../open-catalog";
 import { mapTable, readDelimited } from "../product-import";
 import { emptyDatabase } from "../types";
 
@@ -103,7 +103,7 @@ describe("карточка товара по штрихкоду", () => {
     expect((await ask(COGNAC, "wrong")).status).toBe(401);
     const found = await ask(COGNAC, store.syncToken);
     expect(found.status).toBe(200);
-    expect(found.body.item).toMatchObject({ barcode: COGNAC, nameHy: "Коньяк Ararat 5 лет 700 мл", brand: "ARARAT", atgCode: "2208", source: "uhtt" });
+    expect(found.body.item).toMatchObject({ barcode: COGNAC, nameHy: "Կոնյակ Ararat 5 տարի 700 մլ", nameRu: "Коньяк Ararat 5 лет 700 мл", brand: "ARARAT", atgCode: "2208", source: "uhtt" });
     expect((await ask("5449000000996", store.syncToken)).body.item).toBeNull();
   });
 
@@ -125,8 +125,10 @@ describe("карточка товара по штрихкоду", () => {
     install();
     const { store } = await shop();
     const save = (sku: string, nameHy: string, barcode: string) => upsertProduct(store.id, { sku, nameHy, nameRu: nameHy, adgCode: "2103", salePriceAmd: 900, barcodes: [barcode] });
-    await save("1", "Томатный соус Базилико", FACTS);
-    expect((await listMasterCatalog()).some((item) => item.barcode === FACTS)).toBe(false);
+    for (const name of ["Томатный соус Базилико", "Տոմատի սոուս ռեհան"]) {
+      await save("1", name, FACTS);
+      expect((await listMasterCatalog()).some((item) => item.barcode === FACTS)).toBe(false);
+    }
     await save("1", "Томатный соус Ян с базиликом", FACTS);
     expect((await listMasterCatalog()).some((item) => item.barcode === FACTS)).toBe(true);
   });
@@ -183,12 +185,25 @@ describe("карточка товара по штрихкоду", () => {
     expect(brandInName("Коньяк Арарат 3 года", "4600000000017")).toBe("");
   });
 
+  it("русское название отдаёт по-армянски, незнакомое обычное слово оставляет", () => {
+    install();
+    expect(inArmenian("Вино Талисман саперави")).toBe("Вино Талисман саперави");
+    build(path.join(dir, "common.db"), ROWS, "2026-12-03T00:00:00.000Z");
+    const words = new DatabaseSync(path.join(dir, "common.db"));
+    words.exec("CREATE TABLE common_word (root TEXT PRIMARY KEY) WITHOUT ROWID; INSERT INTO common_word VALUES ('справочник')");
+    words.close();
+    vi.stubEnv("OPEN_CATALOG_FILE", path.join(dir, "common.db"));
+    expect(inArmenian("Вино Талисман саперави")).toBe("Գինի Տալիսման սապերավի");
+    expect(inArmenian("Вино справочник")).toBe("Вино справочник");
+    expect(openToPublicItem(lookupOpenCatalog(JUICE)!)).toMatchObject({ nameHy: "Հյութ Արարատ նարինջ 1 լ", nameRu: "Сок Арарат апельсин 1 л", brand: "Арарат соки" });
+  });
+
   it("файл Excel только со штрихкодами и ценами заполняется из базы", () => {
     install();
     const { rows, errors } = mapTable(readDelimited(`штрихкод;цена;остаток\n${JUICE};650;12\n${FACTS};900;3\n5449000000996;400;1\n`));
-    expect(rows).toEqual([expect.objectContaining({ nameHy: "Сок Арарат апельсин 1 л", brand: "Арарат соки", adgCode: "2009", price: 650, qty: 12, barcode: JUICE })]);
+    expect(rows).toEqual([expect.objectContaining({ nameHy: "Հյութ Արարատ նարինջ 1 լ", nameRu: "Сок Арарат апельсин 1 л", brand: "Арарат соки", adgCode: "2009", price: 650, qty: 12, barcode: JUICE })]);
     expect(errors).toMatchObject([
-      { line: 3, reason: "classifier_invalid", codeless: { nameHy: "Томатный соус Базилико" } },
+      { line: 3, reason: "classifier_invalid", codeless: { nameHy: "Տոմատի սոուս ռեհան", nameRu: "Томатный соус Базилико" } },
       { line: 4, reason: "name_required" },
     ]);
   });

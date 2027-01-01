@@ -1,6 +1,6 @@
 import { unzipSync, strFromU8 } from "fflate";
 import { isOfficialClassifierCode, suggestForName } from "./classifiers";
-import { lookupOpenCatalog } from "./open-catalog";
+import { inArmenian, lookupOpenCatalog } from "./open-catalog";
 
 export interface ImportRow {
   /** Пусто, если в файле нет колонки артикула. */
@@ -231,8 +231,9 @@ export function mapTable(table: Table, codes: LineCodes = {}): ParsedImport {
     const barcode = normalizeBarcode(pick(col.barcode));
     // чего нет в файле (названия, фирмы, кода), берём по штрихкоду из открытой базы
     const open = barcode ? lookupOpenCatalog(barcode) : null;
-    const nameHy = pick(col.name) || pick(col.nameRu) || open?.name || "";
-    const nameRu = pick(col.nameRu) || nameHy;
+    const named = pick(col.name) || pick(col.nameRu);
+    const nameHy = named || (open ? inArmenian(open.name, open.brand) : "");
+    const nameRu = pick(col.nameRu) || named || open?.name || "";
     const given = normalizeAtg(pick(col.adg)) || open?.atgCode || "";
     const adgCode = codes[line] ?? given;
     const price = toNumber(pick(col.price));
