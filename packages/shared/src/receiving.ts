@@ -9,6 +9,8 @@ export interface ReceiveLine {
   isPlu: boolean;
   qty: number;
   costPriceAmd: number | null;
+  /** Годен до, ГГГГ-ММ-ДД. Пустая строка: поле открыто, дату ещё не вписали. */
+  expiresOn?: string;
 }
 
 export const MAX_RECEIVE_QTY = 1_000_000;
@@ -31,7 +33,7 @@ const sameLine = (a: ReceiveLine, b: ReceiveLine) =>
 function addLine(lines: ReceiveLine[], line: ReceiveLine): ReceiveLine[] {
   const known = lines.find((row) => sameLine(row, line));
   const merged = known
-    ? { ...known, qty: roundQty(known.qty + line.qty), costPriceAmd: known.costPriceAmd ?? line.costPriceAmd }
+    ? { ...known, qty: roundQty(known.qty + line.qty), costPriceAmd: known.costPriceAmd ?? line.costPriceAmd, ...(known.expiresOn || line.expiresOn ? { expiresOn: known.expiresOn || line.expiresOn } : {}) }
     : line;
   return [merged, ...lines.filter((row) => row !== known)];
 }

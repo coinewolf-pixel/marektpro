@@ -117,6 +117,7 @@ model Store {
   actions         ActionLog[]
   discountRules   DiscountRule[]
   customers       Customer[]
+  productBatches  ProductBatch[]
   taxAccount TaxAccount?
   taxInvoices TaxInvoice[]
   accountants AccountantAccess[]
@@ -461,6 +462,25 @@ model Supplier {
   createdAt  DateTime @default(now())
 
   @@unique([storeId, key])
+}
+
+/// Партия товара со сроком годности. Сколько от неё осталось, считается по остатку товара.
+model ProductBatch {
+  id         String    @id @default(uuid())
+  storeId    String
+  store      Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  branchId   String
+  productId  String
+  /// Последний день, ГГГГ-ММ-ДД.
+  expiresOn  String
+  qty        Decimal   @db.Decimal(12, 3)
+  /// Из какого прихода; пусто, если срок вписали отдельно.
+  deliveryId String?
+  /// Списали или продали: больше не следим.
+  closedAt   DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([storeId, closedAt, expiresOn])
 }
 
 /// Скидка, которую касса ставит сама.

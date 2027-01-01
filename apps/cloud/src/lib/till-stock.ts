@@ -13,8 +13,8 @@ interface Pace {
   first: Date;
 }
 
-/** Сколько каждого товара продано за последние две недели и когда была первая из этих продаж. */
-async function salesPace(storeId: string, branchId: string | null, since: Date): Promise<Pace[]> {
+/** Сколько каждого товара продано с этого дня и когда была первая из этих продаж. */
+export async function salesPace(storeId: string, branchId: string | null, since: Date): Promise<Pace[]> {
   if (prismaEnabled()) {
     return getPrismaClient().$queryRaw<Pace[]>`
       SELECT i."productId", SUM(i."qty")::float8 AS "qty", MIN(r."createdAt") AS "first"

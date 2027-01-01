@@ -30,6 +30,8 @@ async function shop() {
   return { storeId: user.storeId, organizationId: user.organizationId, email };
 }
 const settled = () => new Promise((resolve) => setTimeout(resolve, 60));
+/** Первая попытка идёт сама по себе: ждём её итога, а не времени, на медленной машине оно разное. */
+const refused = (billNo: string) => vi.waitFor(async () => expect((await listLetters()).get(billNo)?.error).toBeTruthy(), { timeout: 5000 });
 
 beforeEach(() => {
   mails.length = 0;
@@ -79,7 +81,7 @@ describe("letters about orders and payments", () => {
     const invoice = await createInvoice(a.organizationId, "start", "bank");
     broken = "off";
     await queueLetter(invoice.billNo, "order");
-    await settled();
+    await refused(invoice.billNo);
     let now = Date.now();
     for (let i = 0; i < 12; i += 1) await sendDueLetters((now += 25 * 60 * MINUTE));
     const letter = (await listLetters()).get(invoice.billNo)!;
@@ -94,7 +96,7 @@ describe("letters about orders and payments", () => {
     const invoice = await createInvoice(a.organizationId, "start", "bank");
     broken = "down";
     await queueLetter(invoice.billNo, "order");
-    await settled();
+    await refused(invoice.billNo);
     broken = "";
     const later = Date.now() + 2 * MINUTE;
     const sent = await Promise.all([sendDueLetters(later), sendDueLetters(later), sendDueLetters(later)]);

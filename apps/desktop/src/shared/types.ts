@@ -52,7 +52,7 @@ export interface ProductRecord {
 export interface StockReceiveInput {
   /** Ключ приёмки: повтор с тем же ключом остаток не меняет. */
   batchId?: string;
-  lines: Array<{ productId: string; qty: number; costPriceAmd?: number | null }>;
+  lines: Array<{ productId: string; qty: number; costPriceAmd?: number | null; expiresOn?: string | null }>;
   delivery?: import("@marketpro/shared").DeliveryInfo;
 }
 

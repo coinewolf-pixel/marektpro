@@ -335,6 +335,21 @@ export interface Customer extends CustomerCard {
   updatedAt: string;
 }
 
+/** Партия товара со сроком годности. */
+export interface ProductBatch {
+  id: string;
+  storeId: string;
+  branchId: string;
+  productId: string;
+  /** Последний день, ГГГГ-ММ-ДД. */
+  expiresOn: string;
+  qty: number;
+  deliveryId: string | null;
+  /** Списали или продали: больше не следим. */
+  closedAt: string | null;
+  createdAt: string;
+}
+
 /** Запись журнала действий: кто и что изменил. */
 export interface ActionLog {
   id: string;
@@ -558,6 +573,7 @@ export interface DatabaseShape {
   actions: ActionLog[];
   discountRules: StoredDiscountRule[];
   customers: Customer[];
+  productBatches: ProductBatch[];
   syncEvents: SyncEvent[];
   subscriptions: Subscription[];
   invoices: Invoice[];
@@ -591,6 +607,7 @@ export function emptyDatabase(): DatabaseShape {
     actions: [],
     discountRules: [],
     customers: [],
+    productBatches: [],
     syncEvents: [],
     subscriptions: [],
     invoices: [],

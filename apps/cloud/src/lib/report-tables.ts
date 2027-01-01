@@ -1,5 +1,6 @@
 import { roundMoney, roundQty, sumMoney } from "@marketpro/shared";
 import type { Company, CompanySummary } from "./accountants";
+import type { ExpiringRow } from "./expiry";
 import { formatDateTime } from "./format";
 import type { CloudI18nKey } from "./i18n";
 import type { JournalRow } from "./journal";
@@ -7,6 +8,8 @@ import { changeText, noteText, titleText } from "./journal-text";
 import type { TaxPurchase, TaxQuarterReport } from "./tax-quarter";
 import type { MoneyReport } from "./money";
 import { kindKey } from "./money-kinds";
+import type { OrderRow } from "./order-list";
+import { unitLabel } from "./units";
 import type { CashierRow, DayRow, GoodsRow, PurchaseRow, SalesReport, StockRow, SupplierRow } from "./reports";
 import type { StatementLine, SupplierBalance } from "./suppliers";
 import type { Expense } from "./types";
@@ -299,6 +302,36 @@ export const TAX_PURCHASE_COLUMNS = (t: Translate): Column<TaxPurchase>[] => [
   { label: "tq.number", kind: "text", value: (r) => r.number || t("tq.noNumber"), width: 20 },
   { label: "tq.counted", kind: "text", value: (r) => t(r.counted ? "tq.yes" : "tq.no"), width: 12 },
   { label: "sup.amount", kind: "money", value: (r) => r.amountAmd, sum: true },
+];
+
+const named = (locale: Locale) => (r: { nameHy: string; nameRu: string }) => (locale === "hy" ? r.nameHy : r.nameRu) || r.nameHy;
+const dotted = (day: string) => day.split("-").reverse().join(".");
+
+export const EXPIRY_COLUMNS = (t: Translate, locale: Locale, canCost: boolean): Column<ExpiringRow>[] => [
+  { label: "products.name", kind: "text", value: named(locale), width: 42 },
+  { label: "exp.barcode", kind: "text", value: (r) => r.barcode, width: 18 },
+  { label: "exp.until", kind: "text", value: (r) => dotted(r.expiresOn), width: 14 },
+  { label: "exp.daysLeft", kind: "int", value: (r) => r.daysLeft },
+  { label: "exp.onShelf", kind: "qty", value: (r) => r.leftQty },
+  { label: "products.unit", kind: "text", value: (r) => unitLabel(r.unit, t), width: 10 },
+  ...(canCost ? [{ label: "exp.cost", kind: "money", value: (r: ExpiringRow) => r.costAmd, sum: true } as const] : []),
+  { label: "receive.branch", kind: "text", value: (r) => r.branch, width: 22 },
+];
+
+export const ORDER_COLUMNS = (t: Translate, locale: Locale, canCost: boolean): Column<OrderRow & { supplier: string }>[] => [
+  { label: "delivery.supplier", kind: "text", value: (r) => r.supplier, width: 28 },
+  { label: "products.name", kind: "text", value: named(locale), width: 42 },
+  { label: "exp.barcode", kind: "text", value: (r) => r.barcode, width: 18 },
+  { label: "products.stock", kind: "qty", value: (r) => r.stockQty },
+  { label: "ord.perDay", kind: "qty", value: (r) => r.perDay || null },
+  { label: "ord.qty", kind: "qty", value: (r) => r.qty },
+  { label: "products.unit", kind: "text", value: (r) => unitLabel(r.unit, t), width: 10 },
+  ...(canCost
+    ? ([
+        { label: "products.cost", kind: "money", value: (r) => r.costPriceAmd },
+        { label: "delivery.sum", kind: "money", value: (r) => r.sumAmd, sum: true },
+      ] as Column<OrderRow & { supplier: string }>[])
+    : []),
 ];
 
 export const JOURNAL_COLUMNS = (t: Translate): Column<JournalRow>[] => [

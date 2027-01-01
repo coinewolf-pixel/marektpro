@@ -476,7 +476,7 @@ a.stat:hover { border-color: var(--blue); }
 .base-filters { display: flex; gap: 10px; }
 .base-filters .search-box { flex: 1; min-width: 0; }
 .base-filters select { min-height: 52px; padding: 0 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--well); color: var(--text); font-size: 15px; }
-.stock-mode { max-width: 640px; margin-bottom: 0; }
+.stock-mode { max-width: 940px; margin-bottom: 0; }
 .receive { display: flex; flex-direction: column; gap: 14px; }
 .invoice-head { display: flex; flex-wrap: wrap; gap: 14px; }
 .invoice-head .field { margin: 0; flex: 0 1 200px; min-width: 0; }
@@ -1041,3 +1041,18 @@ a.stat:hover { border-color: var(--blue); }
 .marks-chip:disabled { cursor: default; opacity: 1; }
 .marks-ask { display: grid; gap: 4px; }
 .marks-ask .btn { justify-self: start; margin-top: 8px; }
+
+/* сроки годности и заказ */
+.exp-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; color: var(--muted); font-size: 14px; }
+.exp-line input { min-height: 38px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--well); color: var(--text); font-size: 15px; }
+.plan-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.plan-bar .chips { flex: 1 1 320px; }
+.plan-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; }
+.plan-add .field { margin: 0; }
+.plan-add .grow { flex: 1 1 380px; }
+.plan-add .scanbox .search-box { min-height: 46px; border-width: 1px; }
+.plan-add .scanbox .search-box input { min-height: 42px; font-size: 16px; }
+.plan-table .row input, .plan-add > .field > input[inputmode] { width: 110px; }
+.order-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.order-head h2 { margin: 0 0 2px; }
+.dash-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }

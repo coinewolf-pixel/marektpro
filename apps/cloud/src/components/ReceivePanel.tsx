@@ -33,6 +33,7 @@ import type { BranchOption } from "@/components/BranchFilter";
 import { fetchDeliveries, type DeliveryRow } from "@/components/DeliveryLog";
 import type { OpenInvoice } from "@/lib/einvoices";
 import { formatDateTime } from "@/lib/format";
+import { dayOf } from "@/lib/period";
 import { taxMessage } from "@/lib/tax-words";
 import { labelSize, printLabels, rememberLabelSize } from "@/lib/print-labels";
 import { unitLabel } from "@/lib/units";
@@ -233,7 +234,7 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
           branchId: branch?.id,
           delivery: draft.delivery,
           ...(canPay && draft.paid && draft.delivery.supplier.trim() ? { paid: { amountAmd: draft.paid, method: draft.payMethod ?? "cash" } } : {}),
-          lines: known.map((line) => ({ productId: line.productId, qty: line.qty, costPriceAmd: line.costPriceAmd })),
+          lines: known.map((line) => ({ productId: line.productId, qty: line.qty, costPriceAmd: line.costPriceAmd, expiresOn: line.expiresOn || null })),
         }),
       });
       if (!res.ok) {
@@ -458,7 +459,17 @@ export function ReceivePanel({ role, products, branches, branchId, onChanged }: 
                         >
                           {t("receive.create")}
                         </button>
-                      ) : null}
+                      ) : line.expiresOn === undefined ? (
+                        <button type="button" className="link-btn" onClick={() => patch(line, { expiresOn: "" })}>
+                          + {t("exp.addLine")}
+                        </button>
+                      ) : (
+                        <span className="exp-line">
+                          {t("exp.until")}
+                          <input type="date" aria-label={t("exp.until")} value={line.expiresOn} onChange={(e: any) => patch(line, { expiresOn: e.target.value })} />
+                          {line.expiresOn && line.expiresOn < dayOf(Date.now()) ? <b className="tag bad">{t("exp.over")}</b> : null}
+                        </span>
+                      )}
                     </td>
                     <td data-label={t("stock.qty")}>
                       <span className="stepper">

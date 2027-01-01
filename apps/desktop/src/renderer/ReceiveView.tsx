@@ -69,6 +69,9 @@ function NumberInput({ value, label, parse, onCommit }: { value: number; label: 
   );
 }
 
+/** Сегодня по часам кассы, ГГГГ-ММ-ДД. */
+const localDay = () => new Date().toLocaleDateString("sv-SE");
+
 export function ReceiveView({ locale, products, canCost, startWith, onReload, onClose }: {
   locale: Locale;
   products: ProductRecord[];
@@ -189,7 +192,7 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
     run(async () => {
       await window.marketpro.receiveStock({
         batchId: draft.batchId,
-        lines: known.map((line) => ({ productId: line.productId!, qty: line.qty, costPriceAmd: line.costPriceAmd })),
+        lines: known.map((line) => ({ productId: line.productId!, qty: line.qty, costPriceAmd: line.costPriceAmd, expiresOn: line.expiresOn || null })),
         delivery: draft.delivery,
       }).catch((err: unknown) => {
         // приёмка уже прошла, а программа закрылась раньше, чем список очистился
@@ -298,6 +301,16 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
                   <td className="cart-name">
                     <b>{product ? name(product) : line.isPlu ? `PLU ${line.code}` : names[line.code] || line.code}</b>
                     <span>{product ? (product.barcodes[0] ?? product.sku) : names[line.code] ? `${line.code} · ${dt(locale, "receive.inBase")}` : dt(locale, "receive.unknown")}</span>
+                    {product && line.expiresOn === undefined && (
+                      <button className="link-btn" onClick={() => patch(line, { expiresOn: "" })}>+ {dt(locale, "receive.expiry")}</button>
+                    )}
+                    {product && line.expiresOn !== undefined && (
+                      <label className="exp-line">
+                        {dt(locale, "receive.expiresOn")}
+                        <input type="date" value={line.expiresOn} onChange={(e) => patch(line, { expiresOn: e.target.value })} />
+                        {line.expiresOn && line.expiresOn < localDay() ? <b className="tag bad">{dt(locale, "receive.expired")}</b> : null}
+                      </label>
+                    )}
                   </td>
                   <td className="num muted" data-label={dt(locale, "receive.now")}>{product ? `${product.stockQty} ${unitLabel(locale, product.unit)}` : "—"}</td>
                   <td data-label={dt(locale, "receive.qty")}>
