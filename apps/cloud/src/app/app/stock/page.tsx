@@ -16,26 +16,27 @@ import { DeliveryLog } from "@/components/DeliveryLog";
 import { ExpiryPanel } from "@/components/ExpiryPanel";
 import { OrderPanel } from "@/components/OrderPanel";
 import { ReceivePanel } from "@/components/ReceivePanel";
+import { TransferPanel } from "@/components/TransferPanel";
 import { SectionList, SectionRow, useSections } from "@/components/Sections";
 import { BranchFilter, branchQuery, readStoredBranch, type BranchOption } from "@/components/BranchFilter";
 
-const MODES = { scan: "receive.open", log: "delivery.log", expiry: "exp.title", order: "ord.title", count: "count.title", list: "stock.listTab" } as const;
+const MODES = { scan: "receive.open", log: "delivery.log", move: "tr.tab", expiry: "exp.title", order: "ord.title", count: "count.title", list: "stock.listTab" } as const;
 
 export default function StockPage() {
   const { t, locale } = useLocale();
   const [role, setRole] = useState<Role>("cashier");
   const [products, setProducts] = useState<Product[]>([]);
   const [branches, setBranches] = useState<BranchOption[]>([]);
+  /** Сотрудник закреплён за точкой: отправляет товар только с неё. */
+  const [ownBranch, setOwnBranch] = useState<string | null>(null);
   const [productId, setProductId] = useState("");
   const [qty, setQty] = useState(1);
   const [type, setType] = useState<"receive" | "writeoff" | "inventory">("receive");
   const [note, setNote] = useState("");
   const [branchId, setBranchId] = useState("all");
-  const [fromBranchId, setFromBranchId] = useState("");
-  const [toBranchId, setToBranchId] = useState("");
   const [message, setMessage] = useState("");
   const [q, setQ] = useState("");
-  const [tab, setTab] = useState<"move" | "transfer" | "import">("move");
+  const [tab, setTab] = useState<"move" | "import">("move");
   const [mode, setMode] = useState<keyof typeof MODES>("scan");
   const [loaded, setLoaded] = useState(false);
   const [codeless, setCodeless] = useState<{ file: File; rows: CodelessRow[] } | null>(null);
@@ -56,8 +57,9 @@ export default function StockPage() {
   }, []);
 
   async function load() {
-    const me = (await fetch("/api/auth/me").then((r) => r.json())) as { user: { role: Role } };
+    const me = (await fetch("/api/auth/me").then((r) => r.json())) as { user: { role: Role }; session: { branchId: string | null } };
     setRole(me.user.role);
+    setOwnBranch(me.user.role === "owner" ? null : me.session.branchId);
     if (!hasPermission(me.user.role, "stock")) return setLoaded(true);
     const data = (await fetch(`/api/stock${branchQuery(branchId)}`).then((r) => r.json())) as {
       products: Product[];
@@ -67,9 +69,6 @@ export default function StockPage() {
     setLoaded(true);
     setBranches(data.branches ?? []);
     setProductId((current) => (current && data.products.some((p) => p.id === current) ? current : (data.products[0]?.id ?? "")));
-    if (data.branches?.[0] && !fromBranchId) setFromBranchId(data.branches[0].id);
-    if (data.branches?.[1] && !toBranchId) setToBranchId(data.branches[1].id);
-    else if (data.branches?.[0] && !toBranchId) setToBranchId(data.branches[0].id);
   }
 
   useEffect(() => {
@@ -86,30 +85,6 @@ export default function StockPage() {
       body: JSON.stringify({ productId, type, qty, note, branchId: branchId === "all" ? undefined : branchId }),
     }).catch(() => null);
     setMessage(res?.ok ? t("stock.saved") : t("common.error"));
-    await load();
-  }
-
-  async function onTransfer(event: FormEvent) {
-    event.preventDefault();
-    setMessage("");
-    if (!fromBranchId || !toBranchId || fromBranchId === toBranchId) {
-      setMessage(t("error.sameBranch"));
-      return;
-    }
-    const res = await fetch("/api/stock", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type: "transfer", productId, qty, note, fromBranchId, toBranchId }),
-    });
-    const body = (await res.json()) as { error?: string; messageHy?: string; messageRu?: string };
-    if (!res.ok) {
-      setMessage(
-        (locale === "hy" ? body.messageHy : body.messageRu) ||
-          (body.error === "insufficient_stock" ? t("error.insufficientStock") : t("common.error")),
-      );
-      return;
-    }
-    setMessage(t("stock.transferOk"));
     await load();
   }
 
@@ -202,19 +177,6 @@ export default function StockPage() {
       <input value={note} onChange={(e: { target: HTMLInputElement }) => setNote(e.target.value)} />
     </label>
   );
-  const branchSelect = (value: string, set: (id: string) => void, title: string) => (
-    <label className="field">
-      {title}
-      <select value={value} onChange={(e: { target: HTMLSelectElement }) => set(e.target.value)}>
-        {branches.map((b) => (
-          <option key={b.id} value={b.id}>
-            {b.name} · {b.publicId}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-
   return (
     <div className="page">
       <div className="page-head">
@@ -224,7 +186,7 @@ export default function StockPage() {
         </div>
       </div>
       <div className="segmented stock-mode" role="tablist">
-        {(Object.keys(MODES) as Array<keyof typeof MODES>).map((id) => (
+        {(Object.keys(MODES) as Array<keyof typeof MODES>).filter((id) => id !== "move" || branches.length > 1).map((id) => (
           <button key={id} type="button" role="tab" aria-selected={mode === id} className={mode === id ? "active" : ""} onClick={() => setMode(id)}>
             {t(MODES[id])}
           </button>
@@ -234,6 +196,8 @@ export default function StockPage() {
         loaded ? <ReceivePanel role={role} products={products} branches={branches} branchId={branchId} onChanged={load} /> : null
       ) : mode === "log" ? (
         <DeliveryLog branchId={branchId} onChanged={load} />
+      ) : mode === "move" ? (
+        <TransferPanel role={role} branches={branches} own={ownBranch} branchId={branchId} onChanged={load} />
       ) : mode === "expiry" ? (
         <ExpiryPanel role={role} products={products} branches={branches} branchId={branchId} onChanged={load} />
       ) : mode === "order" ? (
@@ -300,9 +264,9 @@ export default function StockPage() {
 
         <aside className="card sticky">
           <div className="segmented" role="tablist">
-            {(["move", ...(branches.length > 1 ? ["transfer"] : []), "import"] as Array<"move" | "transfer" | "import">).map((id) => (
+            {(["move", "import"] as const).map((id) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
-                {id === "move" ? t("stock.move") : id === "transfer" ? t("branch.transfer") : t("stock.tabImport")}
+                {t(id === "move" ? "stock.move" : "stock.tabImport")}
               </button>
             ))}
           </div>
@@ -320,17 +284,6 @@ export default function StockPage() {
               {noteField}
               <button className="btn btn-primary btn-wide" type="submit" disabled={!productId}>
                 {t("stock.apply")}
-              </button>
-            </form>
-          ) : tab === "transfer" ? (
-            <form onSubmit={(e: FormEvent) => void onTransfer(e)}>
-              {productField}
-              {branchSelect(fromBranchId, setFromBranchId, t("branch.from"))}
-              {branchSelect(toBranchId, setToBranchId, t("branch.to"))}
-              {qtyField}
-              {noteField}
-              <button className="btn btn-primary btn-wide" type="submit" disabled={!productId}>
-                {t("stock.transferApply")}
               </button>
             </form>
           ) : (

@@ -1,4 +1,4 @@
-import { applyStockBatch, applyStockMove, importProducts, listProducts, listStoreBranches, transferStock } from "@/lib/domain";
+import { applyStockBatch, applyStockMove, importProducts, listProducts, listStoreBranches } from "@/lib/domain";
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
 import { cleanDelivery, hasPermission } from "@marketpro/shared";
 import { requirePermission, scopedBranchId, stripCost } from "@/lib/rbac-http";
@@ -46,13 +46,11 @@ export async function POST(request: Request) {
       delivery?: unknown;
       paid?: PaymentInput;
       productId: string;
-      type: StockMoveType | "transfer";
+      type: StockMoveType;
       qty: number;
       costPriceAmd?: number | null;
       note?: string;
       branchId?: string;
-      fromBranchId?: string;
-      toBranchId?: string;
     }>(request);
     const canCost = hasPermission(session.role, "cost_view");
     if (body.lines) {
@@ -66,21 +64,11 @@ export async function POST(request: Request) {
       });
       return ok({ products: products.map((p) => stripCost(session.role, p)) });
     }
-    if (body.type === "transfer") {
-      const result = await transferStock(session.storeId, {
-        productId: body.productId,
-        fromBranchId: body.fromBranchId ?? "",
-        toBranchId: body.toBranchId ?? "",
-        qty: body.qty,
-        note: body.note,
-      });
-      return ok({ product: stripCost(session.role, result.product), fromQty: result.fromQty, toQty: result.toQty });
-    }
     const product = await applyStockMove(session.storeId, {
       ...body,
       branchId: scopedBranchId(session, body.branchId),
       costPriceAmd: canCost ? body.costPriceAmd : undefined,
-      type: body.type as StockMoveType,
+      type: body.type,
     });
     return ok({ product: stripCost(session.role, product) });
   } catch (error) {

@@ -9,13 +9,13 @@ import {
   listProducts,
   listStoreBranches,
   registerStore,
-  transferStock,
   unlinkTerminal,
   upsertProduct,
 } from "../domain";
 import { emptyDatabase } from "../types";
 import { LICENSE_ERRORS } from "../license-errors";
 import { LEGAL } from "../legal-config";
+import { transferGoods } from "../transfers";
 
 async function register() {
   return registerStore({
@@ -130,14 +130,7 @@ describe("Multi-branch stock isolation and transfers", () => {
     expect((await listProducts(registered.storeId, created.branch.id)).find((p) => p.sku === "MILK-400")!.stockQty).toBe(10);
     expect((await listProducts(registered.storeId, firstBranch.id)).find((p) => p.sku === "MILK-400")!.stockQty).toBe(24);
 
-    const moved = await transferStock(registered.storeId, {
-      productId: milkDefault.id,
-      fromBranchId: firstBranch.id,
-      toBranchId: created.branch.id,
-      qty: 4,
-    });
-    expect(moved.fromQty).toBe(20);
-    expect(moved.toQty).toBe(14);
+    await transferGoods(registered.storeId, { fromBranchId: firstBranch.id, toBranchId: created.branch.id, lines: [{ productId: milkDefault.id, qty: 4 }] });
     expect((await listProducts(registered.storeId, firstBranch.id)).find((p) => p.sku === "MILK-400")!.stockQty).toBe(20);
     expect((await listProducts(registered.storeId, created.branch.id)).find((p) => p.sku === "MILK-400")!.stockQty).toBe(14);
     expect((await listProducts(registered.storeId, "all")).find((p) => p.sku === "MILK-400")!.stockQty).toBe(34);

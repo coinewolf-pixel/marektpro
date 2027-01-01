@@ -65,6 +65,7 @@ export async function readJournal(storeId: string, period: Period, locale: "hy" 
   const { fromIso, toIso } = periodBounds(period);
   const [db, found] = await Promise.all([readDb({ store: storeId, actions: { from: fromIso, to: toIso } }), facts(storeId, fromIso, toIso)]);
   const place = (branchId: string | null, till: string) => ({ branch: branchNames(db).get(branchId ?? "") ?? "", till: till ? tillName(till, locale) : "" });
+  const names = new Map(db.branches.map((b) => [b.id, b.name]));
   const tills = new Map(db.terminals.map((t) => [t.id, t.name]));
   const people = new Map(db.users.map((u) => [u.id, u.name]));
   const blank = { title: "", changes: [], qty: 1, unit: "", note: "", amountAmd: null };
@@ -89,7 +90,7 @@ export async function readJournal(storeId: string, period: Period, locale: "hy" 
     }),
     ...found.cashOps.map((c): JournalRow => ({ ...blank, id: `cash:${c.id}`, at: c.createdAt, kind: c.isCashIn ? "cash_in" : "cash_out", title: c.description ?? "", amountAmd: c.amountAmd, ...byShift(c) })),
     ...found.deliveries.map((d): JournalRow => ({
-      ...blank, id: `doc:${d.id}`, at: d.createdAt, kind: d.kind, title: [d.supplier, d.number].filter(Boolean).join(", "), who: d.author, whoId: [...people].find(([, name]) => name === d.author)?.[0] ?? null,
+      ...blank, id: `doc:${d.id}`, at: d.createdAt, kind: d.kind, title: d.kind === "transfer" ? `№ ${d.number} → ${names.get(d.toBranchId ?? "") ?? ""}` : [d.supplier, d.number].filter(Boolean).join(", "), who: d.author, whoId: [...people].find(([, name]) => name === d.author)?.[0] ?? null,
       amountAmd: d.kind === "count" ? roundMoney(d.surplusAmd - d.shortageAmd) : d.totalAmd, ...place(d.branchId, ""),
     })),
   ].sort((a, b) => b.at.localeCompare(a.at));

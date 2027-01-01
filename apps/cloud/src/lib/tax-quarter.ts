@@ -46,6 +46,8 @@ export interface TaxQuarterReport extends TurnoverTax {
   couldSaveAmd: number;
 }
 
+/** Покупка или возврат поставщику. Инвентаризация и перемещение между своими точками расходом не бывают. */
+const isPurchase = (d: Delivery) => d.kind === "receive" || d.kind === "supplier_return";
 const taxDay = (d: Delivery) => d.invoiceDate || dayOf(d.createdAt);
 
 export async function quarterTax(storeId: string, quarter: string): Promise<TaxQuarterReport> {
@@ -53,7 +55,7 @@ export async function quarterTax(storeId: string, quarter: string): Promise<TaxQ
   const [sales, db] = await Promise.all([salesReport(storeId, period), readDb({ store: storeId, money: true, deliveries: { latest: { limit: ALL } } })]);
   const own = db.taxQuarters.find((row) => row.quarter === quarter);
   const inside = (day: string) => day >= period.from && day <= period.to;
-  const live = new Map(db.deliveries.filter((d) => d.kind !== "count" && !d.canceledAt).map((d) => [d.id, d]));
+  const live = new Map(db.deliveries.filter((d) => isPurchase(d) && !d.canceledAt).map((d) => [d.id, d]));
   // возврат поставщику уменьшает расход, только если сам приход считался; решение о приходе могло остаться в другом квартале
   const marks: Record<string, boolean> = Object.assign({}, ...db.taxQuarters.map((row) => row.marks));
   const counted = (d: Delivery): boolean => {
@@ -108,7 +110,7 @@ export async function saveTaxQuarter(storeId: string, input: TaxQuarterInput, au
   if (!isQuarter(quarter) || quarter > quarterOf(dayOf(Date.now()))) throw new DomainError("invalid_period", 400);
   if (kind && (!isExpenseKind(kind.id) || !TAX_KINDS.includes(kind.id))) throw new DomainError("invalid_kind", 400);
   await mutateDb({ store: storeId, money: true, ...(mark ? { deliveries: { ids: [String(mark.id)] } } : {}) }, (db) => {
-    if (mark && !db.deliveries.some((d) => d.id === mark.id && d.kind !== "count")) throw new DomainError("not_found", 404);
+    if (mark && !db.deliveries.some((d) => d.id === mark.id && isPurchase(d))) throw new DomainError("not_found", 404);
     let row = db.taxQuarters.find((r) => r.quarter === quarter);
     if (!row) {
       row = { id: newId(), storeId, quarter, extraSalesAmd: 0, extraCostsAmd: 0, carriedAmd: 0, kinds: [], marks: {}, author: "", updatedAt: nowIso() } satisfies TaxQuarter;
