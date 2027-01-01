@@ -10,7 +10,7 @@ import {
   translateName,
   type RetailIndustry,
 } from "@marketpro/shared";
-import { isOfficialAtgGoodsCode, sureForName } from "./classifiers";
+import { isOfficialAtgGoodsCode, sureForName, sureForShelf } from "./classifiers";
 import {
   catalogTemplateCsv,
   parseCatalogCsv,
@@ -22,7 +22,7 @@ import { MASTER_CATALOG_SEED } from "./master-catalog-seed";
 import { catalogSeed } from "./catalog-seed-state";
 import { prismaEnabled } from "./db-mode";
 import { recall } from "./barcode-journal";
-import { lookupOnline } from "./barcode-online";
+import { lookupOnline, lookupShelf } from "./barcode-online";
 import { DomainError } from "./domain-error";
 import { newId, nowIso } from "./ids";
 import { getPrismaClient } from "./prisma-client";
@@ -96,6 +96,7 @@ export function toPublicCatalogItem(item: MasterCatalogItem): PublicMasterCatalo
   };
 }
 
+const armenian = (name: string) => /[ա-և]/i.test(name);
 /** Название, которое в Армении прочтёт не каждый продавец: только латиница. */
 const latinOnly = (name: string) => !/[\p{Script=Cyrillic}\p{Script=Armenian}]/u.test(name);
 
@@ -103,15 +104,15 @@ const latinOnly = (name: string) => !/[\p{Script=Cyrillic}\p{Script=Armenian}]/u
 export function openToPublicItem(item: OpenProduct): PublicMasterCatalogItem {
   const name = cleanName(item.name) || item.name;
   const brand = cleanBrand(item.brand) || brandInName(name, item.barcode);
-  const translated = translateName(name, brand);
-  const names = translated ?? { nameHy: inArmenian(name, brand), nameRu: name };
+  const translated = item.nameHy ? null : translateName(name, brand);
+  const names = translated ?? { nameHy: item.nameHy || inArmenian(name, brand), nameRu: name };
   return {
     id: `open:${item.barcode}`,
     barcode: item.barcode,
     ...names,
     unit: "հատ",
     // код выбираем по названию источника: армянский перевод ради кода не проверяли
-    atgCode: item.atgCode || (translated ? sureForName(names.nameHy, `${names.nameRu} ${name}`) : sureForName(name, name)),
+    atgCode: item.atgCode || (item.nameHy ? sureForShelf(item.nameHy, name) : translated ? sureForName(names.nameHy, `${names.nameRu} ${name}`) : sureForName(name, name)),
     category: item.category,
     categoryHy: item.category,
     categoryRu: item.category,
@@ -124,17 +125,19 @@ export function openToPublicItem(item: OpenProduct): PublicMasterCatalogItem {
 
 /**
  * Что известно о штрихкоде: запись магазинов, дополненная открытой базой, а без неё сама открытая база.
- * Кода нет нигде или название только латиницей: спрашиваем внешние каталоги.
+ * Кода нет нигде или название не на армянском: спрашиваем внешние каталоги.
  */
 export async function lookupBarcode(barcode: string): Promise<PublicMasterCatalogItem | null> {
   const known = await lookupMasterCatalog(barcode);
   const open = lookupOpenCatalog(barcode);
   if (known) return completed(toPublicCatalogItem(known), barcode, open);
-  if (open && (!latinOnly(open.name) || translateName(open.name, open.brand))) return openToPublicItem(open);
-  const online = await lookupOnline(barcode);
-  if (!open) return online && openToPublicItem(online);
-  const clearer = online && !latinOnly(online.name);
-  return openToPublicItem(clearer ? { ...open, name: online.name, brand: open.brand || online.brand, source: online.source } : open);
+  const ready = open && openToPublicItem(open);
+  if (ready && armenian(ready.nameHy)) return ready;
+  // русское название без армянского: спрашиваем только магазины Армении, остальное уже известно
+  const online = await (open && !latinOnly(open.name) ? lookupShelf(barcode) : lookupOnline(barcode));
+  if (!open || !ready) return online && openToPublicItem(online);
+  const clearer = online && (online.nameHy || !latinOnly(online.name));
+  return clearer ? openToPublicItem({ ...open, name: online.name, nameHy: online.nameHy, brand: open.brand || online.brand, source: online.source }) : ready;
 }
 
 export function catalogResponseHasPrivateFields(payload: unknown): boolean {

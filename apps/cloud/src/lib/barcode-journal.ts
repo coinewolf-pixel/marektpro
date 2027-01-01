@@ -18,6 +18,8 @@ export interface MissedBarcode {
 
 /** Товар появляется в каталогах позже, чем на полке, поэтому ненайденное спрашиваем снова. */
 const ASK_AGAIN_MS = 3 * 24 * 3_600_000;
+/** Увеличить, когда добавлен новый каталог: всё ненайденное спросим заново сразу. */
+const CATALOGS_VERSION = 2;
 const memory = shared("barcode-journal", () => ({ db: null as DatabaseSync | null, openedFor: "" }));
 
 function journal(): DatabaseSync {
@@ -29,6 +31,8 @@ function journal(): DatabaseSync {
   db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 2000;
     CREATE TABLE IF NOT EXISTS asked (barcode TEXT PRIMARY KEY, product TEXT, asks INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL, checked_at TEXT);
     CREATE INDEX IF NOT EXISTS asked_missing ON asked (asks DESC) WHERE product IS NULL`);
+  const { user_version: seen } = db.prepare("PRAGMA user_version").get() as { user_version: number };
+  if (seen < CATALOGS_VERSION) db.exec(`UPDATE asked SET checked_at = NULL WHERE product IS NULL; PRAGMA user_version = ${CATALOGS_VERSION}`);
   memory.db?.close();
   memory.db = db;
   memory.openedFor = file;

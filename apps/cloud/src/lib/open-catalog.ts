@@ -33,8 +33,8 @@ const SOURCES = {
   8: "french_medicines",
   9: "usda",
 } as const;
-/** Два последних не лежат в файле: их сервер спрашивает по сети (barcode-online.ts). */
-export type OpenCatalogSource = (typeof SOURCES)[keyof typeof SOURCES] | "kazakhstan_catalog" | "open_barcodes";
+/** Три последних не лежат в файле: их сервер спрашивает по сети (barcode-online.ts). */
+export type OpenCatalogSource = (typeof SOURCES)[keyof typeof SOURCES] | "kazakhstan_catalog" | "open_barcodes" | "buy_am";
 /** Источники без условий. У остальных своя лицензия: их названия в общую базу магазинов дословно не переписываются. */
 const FREE: readonly OpenCatalogSource[] = ["uhtt", "catalog_app", "armenia"];
 export const isFreeSource = (source: OpenCatalogSource): boolean => FREE.includes(source);
@@ -42,6 +42,8 @@ export const isFreeSource = (source: OpenCatalogSource): boolean => FREE.include
 export interface OpenProduct {
   barcode: string;
   name: string;
+  /** Готовое армянское название, если источник его знает. */
+  nameHy?: string;
   brand: string;
   category: string;
   /** Код ԱՏԳ ԱԱ, если у всех товаров раздела он один. Иначе пусто: человек выберет по названию. */

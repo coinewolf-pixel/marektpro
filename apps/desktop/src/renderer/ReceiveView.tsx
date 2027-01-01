@@ -105,13 +105,18 @@ export function ReceiveView({ locale, products, canCost, startWith, onReload, on
 
   // код без карточки: сразу показываем, что это за товар, чтобы не открывать карточку вслепую
   const [names, setNames] = useState<Record<string, string>>({});
+  const asking = useRef(new Set<string>());
   const nameless = lines.filter((line) => !line.productId && !line.isPlu && names[line.code] === undefined).map((line) => line.code).join(" ");
   useEffect(() => {
     for (const code of nameless.split(" ").filter(Boolean)) {
+      // каждый ответ меняет список: о коде, который уже спросили, второй раз не спрашиваем
+      if (asking.current.has(code)) continue;
+      asking.current.add(code);
       void window.marketpro
         .lookupBarcode(code)
         .catch(() => ({ hit: null, asked: false }))
         .then(({ hit, asked }) => {
+          asking.current.delete(code);
           // спросить не удалось: попробуем ещё раз после следующего скана
           if (asked) setNames((prev) => ({ ...prev, [code]: hit ? (locale === "hy" ? hit.nameHy : hit.nameRu) : "" }));
         });

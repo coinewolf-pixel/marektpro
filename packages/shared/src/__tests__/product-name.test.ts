@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanBrand, cleanName, registryName, translateName } from "../index";
+import { cleanBrand, cleanName, registryName, shelfName, translateName } from "../index";
 
 describe("чистка названий", () => {
   it("убирает складскую упаковку, чужие номера и страну в хвосте", () => {
@@ -40,5 +40,17 @@ describe("простые английские названия", () => {
     expect(translateName("Pepsi zero", "Pepsi")).toBeNull();
     expect(translateName("Cream", "Nivea")).toBeNull();
     expect(translateName("Сок яблочный")).toBeNull();
+  });
+});
+
+describe("название с витрины магазина", () => {
+  it.each([
+    ["Պաղպաղակ «Ֆիննի» վանիլային 80գր", "Պաղպաղակ Ֆիննի վանիլային 80 գ"],
+    ["Մածուն «Թամարա» 3.2% 1.8կգ", "Մածուն Թամարա 3.2% 1.8 կգ"],
+    ['Нектар "Sandora\'\' 0.97л манго ', "Нектар Sandora 0.97 л манго"],
+    ['Чай "Kotak" горный букет 25xг1.5г', "Чай Kotak горный букет 25x1.5 г"],
+    ['Полоски первой помощи "Careplast" 20 шт\r\n', "Полоски первой помощи Careplast 20 шт"],
+  ])("%s", (raw, name) => {
+    expect(shelfName(raw)).toBe(name);
   });
 });
