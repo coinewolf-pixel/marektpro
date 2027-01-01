@@ -19,6 +19,7 @@ export function CameraScan({ locale, message, paused, onScan, onClose }: { local
         hint: dt(locale, "camera.hint"),
         close: dt(locale, "pay.close"),
         light: dt(locale, "camera.light"),
+        zoom: dt(locale, "camera.zoom"),
         denied: dt(locale, "camera.denied"),
         missing: dt(locale, "camera.missing"),
         failed: dt(locale, "camera.failed"),

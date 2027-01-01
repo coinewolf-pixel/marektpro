@@ -19,6 +19,7 @@ export function CameraScan({ message, paused, onScan, onClose }: { message?: str
         hint: t("camera.hint"),
         close: t("common.close"),
         light: t("camera.light"),
+        zoom: t("camera.zoom"),
         denied: t("camera.denied"),
         missing: t("camera.missing"),
         failed: t("camera.failed"),

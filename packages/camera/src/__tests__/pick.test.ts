@@ -15,11 +15,19 @@ describe("что камера отдаёт кассе", () => {
     expect(pickCode([])).toBeNull();
   });
 
+  it("квадратный код без номера пачки отдаёт сам штрихкод товара", () => {
+    const code = (text: string) => pickCode([{ text, square: true }]);
+    expect(code(`01${"0" + EAN}17280131`)).toBe(EAN);
+    expect(code(`]d201${"0" + EAN}10LOT7`)).toBe(EAN);
+    expect(code(`https://id.gs1.org/01/0${EAN}?17=280131`)).toBe(EAN);
+    expect(code("https://example.am/01/04810263033526")).toBeNull();
+    expect(code("12345678901234567890")).toBeNull();
+  });
+
   it("одна пачка перед камерой считается один раз, хотя на ней два кода", () => {
     const gate = new ScanGate();
-    gate.see(MARK, 0);
-    expect(gate.see(MARK, 100)).toBe(true);
-    for (let t = 200; t < 2_000; t += 100) expect(gate.see(EAN, t)).toBe(false);
+    expect(gate.see(MARK, 0)).toBe(true);
+    for (let t = 100; t < 2_000; t += 100) expect(gate.see(EAN, t)).toBe(false);
     // убрали и поднесли другую пачку без кода маркировки
     expect(gate.see(EAN, 4_000)).toBe(false);
     expect(gate.see(EAN, 4_100)).toBe(true);
@@ -29,8 +37,11 @@ describe("что камера отдаёт кассе", () => {
     const gate = new ScanGate();
     gate.see(EAN, 0);
     expect(gate.see(EAN, 100)).toBe(true);
-    gate.see(MARK, 200);
-    expect(gate.see(MARK, 300)).toBe(true);
+    expect(gate.see(MARK, 200)).toBe(true);
+    expect(gate.see(MARK, 300)).toBe(false);
+    // точки читаются не в каждом кадре: пачка та же, пока её не убрали надолго
+    expect(gate.see(MARK, 2_500)).toBe(false);
+    expect(gate.see(MARK, 9_000)).toBe(true);
     expect(sameGoods(MARK, "04810263033525")).toBe(true);
     expect(sameGoods(MARK, "4810263033526")).toBe(false);
   });

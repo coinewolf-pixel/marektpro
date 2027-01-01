@@ -12,6 +12,7 @@ export interface CameraTexts {
   hint: string;
   close: string;
   light: string;
+  zoom: string;
   denied: string;
   missing: string;
   failed: string;
@@ -28,6 +29,27 @@ function beep(audio: AudioContext | null): void {
   tone.connect(volume).connect(audio.destination);
   tone.start();
   tone.stop(audio.currentTime + 0.1);
+}
+
+interface Abilities {
+  torch?: boolean;
+  zoom?: { min: number; max: number };
+  width?: { max?: number };
+}
+const abilities = (track: MediaStreamTrack | null): Abilities => (track?.getCapabilities?.() as Abilities | undefined) ?? {};
+/** Камера не видит резко ближе ладони, а код маркировки меньше сантиметра: приближаем и держим пачку дальше. */
+const NEAR = 2;
+const canZoom = (track: MediaStreamTrack | null): boolean => (abilities(track).zoom?.max ?? 1) >= NEAR;
+
+/** Резкость, приближение и подсветка задаются вместе: отдельный вызов отменил бы остальные. */
+function tune(track: MediaStreamTrack | null, { near, light }: { near: boolean; light: boolean }): Promise<void> {
+  const can = abilities(track);
+  const advanced: object[] = [{ focusMode: "continuous" }];
+  if (can.zoom) advanced.push({ zoom: near ? Math.min(NEAR, can.zoom.max) : Math.max(1, can.zoom.min) });
+  if (can.torch) advanced.push({ torch: light });
+  // приблизить нельзя: просим кадр крупнее, тогда мелкий код в нём тоже виден
+  const size = !canZoom(track) && (can.width?.max ?? 0) >= 2560 ? { width: { ideal: 3840 }, height: { ideal: 2160 } } : {};
+  return track?.applyConstraints({ ...size, advanced: advanced as MediaTrackConstraintSet[] }) ?? Promise.resolve();
 }
 
 function problemOf(error: unknown): CameraProblem {
@@ -51,6 +73,7 @@ export function CameraScanner({ wasmUrl, texts, message, paused = false, onScan,
   const [problem, setProblem] = useState<CameraProblem | null>(null);
   const [track, setTrack] = useState<MediaStreamTrack | null>(null);
   const [light, setLight] = useState(false);
+  const [near, setNear] = useState(true);
   const [flash, setFlash] = useState(0);
   const latest = useRef({ onScan, paused });
   latest.current = { onScan, paused };
@@ -75,8 +98,7 @@ export function CameraScanner({ wasmUrl, texts, message, paused = false, onScan,
       const video = videoRef.current;
       if (stopped || !video) return camera.getTracks().forEach((t) => t.stop());
       const main = camera.getVideoTracks()[0] ?? null;
-      // штрихкод держат близко: просим камеру всё время подстраивать резкость
-      await main?.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }).catch(() => undefined);
+      await tune(main, { near: true, light: false }).catch(() => undefined);
       setTrack(main);
       video.srcObject = camera;
       await video.play();
@@ -118,11 +140,15 @@ export function CameraScanner({ wasmUrl, texts, message, paused = false, onScan,
     };
   }, [wasmUrl]);
 
-  const canLight = Boolean((track?.getCapabilities?.() as { torch?: boolean } | undefined)?.torch);
-  const toggleLight = () => {
-    const next = !light;
-    void track?.applyConstraints({ advanced: [{ torch: next } as unknown as MediaTrackConstraintSet] }).then(() => setLight(next), () => undefined);
-  };
+  const canLight = Boolean(abilities(track).torch);
+  const change = (next: { near: boolean; light: boolean }) =>
+    void tune(track, next).then(
+      () => {
+        setNear(next.near);
+        setLight(next.light);
+      },
+      () => undefined
+    );
 
   return (
     <div className="camera-scan" ref={boxRef}>
@@ -130,8 +156,13 @@ export function CameraScanner({ wasmUrl, texts, message, paused = false, onScan,
       {problem ? null : <i key={flash} className={flash ? "camera-line hit" : "camera-line"} aria-hidden="true" />}
       <div className="camera-bar">
         <span aria-live="polite">{message || (problem ? "" : texts.hint)}</span>
+        {canZoom(track) ? (
+          <button type="button" className="camera-zoom" aria-pressed={near} aria-label={texts.zoom} title={texts.zoom} onClick={() => change({ near: !near, light })}>
+            {near ? NEAR : 1}×
+          </button>
+        ) : null}
         {canLight ? (
-          <button type="button" className={light ? "active" : ""} aria-pressed={light} aria-label={texts.light} title={texts.light} onClick={toggleLight}>
+          <button type="button" className={light ? "active" : ""} aria-pressed={light} aria-label={texts.light} title={texts.light} onClick={() => change({ near, light: !light })}>
             <CameraIcon name="sun" />
           </button>
         ) : null}
