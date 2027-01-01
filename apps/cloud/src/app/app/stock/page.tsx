@@ -13,9 +13,13 @@ import { ImportUnknown } from "@/components/ImportUnknown";
 import type { CodelessRow, LineCodes } from "@/lib/product-import";
 import { CountPanel } from "@/components/CountPanel";
 import { DeliveryLog } from "@/components/DeliveryLog";
+import { ExpiryPanel } from "@/components/ExpiryPanel";
+import { OrderPanel } from "@/components/OrderPanel";
 import { ReceivePanel } from "@/components/ReceivePanel";
 import { SectionList, SectionRow, useSections } from "@/components/Sections";
 import { BranchFilter, branchQuery, readStoredBranch, type BranchOption } from "@/components/BranchFilter";
+
+const MODES = { scan: "receive.open", log: "delivery.log", expiry: "exp.title", order: "ord.title", count: "count.title", list: "stock.listTab" } as const;
 
 export default function StockPage() {
   const { t, locale } = useLocale();
@@ -32,7 +36,7 @@ export default function StockPage() {
   const [message, setMessage] = useState("");
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"move" | "transfer" | "import">("move");
-  const [mode, setMode] = useState<"scan" | "log" | "count" | "list">("scan");
+  const [mode, setMode] = useState<keyof typeof MODES>("scan");
   const [loaded, setLoaded] = useState(false);
   const [codeless, setCodeless] = useState<{ file: File; rows: CodelessRow[] } | null>(null);
   const [importing, setImporting] = useState(false);
@@ -46,6 +50,9 @@ export default function StockPage() {
       setMode("list");
       setTab("import");
     }
+    // со сводки сразу в нужный раздел
+    const asked = window.location.hash.slice(1);
+    if (asked === "expiry" || asked === "order") setMode(asked);
   }, []);
 
   async function load() {
@@ -217,9 +224,9 @@ export default function StockPage() {
         </div>
       </div>
       <div className="segmented stock-mode" role="tablist">
-        {(["scan", "log", "count", "list"] as const).map((id) => (
+        {(Object.keys(MODES) as Array<keyof typeof MODES>).map((id) => (
           <button key={id} type="button" role="tab" aria-selected={mode === id} className={mode === id ? "active" : ""} onClick={() => setMode(id)}>
-            {t(id === "scan" ? "receive.open" : id === "log" ? "delivery.log" : id === "count" ? "count.title" : "stock.listTab")}
+            {t(MODES[id])}
           </button>
         ))}
       </div>
@@ -227,6 +234,10 @@ export default function StockPage() {
         loaded ? <ReceivePanel role={role} products={products} branches={branches} branchId={branchId} onChanged={load} /> : null
       ) : mode === "log" ? (
         <DeliveryLog branchId={branchId} onChanged={load} />
+      ) : mode === "expiry" ? (
+        <ExpiryPanel role={role} products={products} branches={branches} branchId={branchId} onChanged={load} />
+      ) : mode === "order" ? (
+        <OrderPanel role={role} branchId={branchId} />
       ) : mode === "count" ? (
         <CountPanel role={role} branches={branches} branchId={branchId} onChanged={load} />
       ) : (

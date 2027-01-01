@@ -26,3 +26,4 @@ export * from "./till-codes.js";
 export * from "./ready-goods.js";
 export * from "./access.js";
 export * from "./discounts.js";
+export * from "./stock-plan.js";

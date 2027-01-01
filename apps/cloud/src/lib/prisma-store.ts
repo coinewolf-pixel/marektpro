@@ -345,7 +345,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
   const { shifts, receipts, receiptItems, cashOps } = sales;
   const { products, barcodes, branchStock } = goods;
   const catalogPick = scope ? scope.catalog : "all";
-  const [organizations, stores, branches, terminals, users, queues, stockMoves, deliveries, suppliers, supplierPayments, supplierItems, expenses, moneyLines, taxQuarters, actions, discountRules, customers, syncEvents, subscriptions, invoices, consents, emailOtps, masterCatalog, tariffPlans] =
+  const [organizations, stores, branches, terminals, users, queues, stockMoves, deliveries, suppliers, supplierPayments, supplierItems, expenses, moneyLines, taxQuarters, actions, discountRules, customers, productBatches, syncEvents, subscriptions, invoices, consents, emailOtps, masterCatalog, tariffPlans] =
     await Promise.all([
       client.organization.findMany({ where: orgIds ? { id: { in: orgIds } } : {} }),
       client.store.findMany({ where: org }),
@@ -375,6 +375,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
       scope?.actions ? client.actionLog.findMany({ where: { storeId, at: { gte: new Date(scope.actions.from), lt: new Date(scope.actions.to) } } }) : NO_ROWS,
       !scope ? client.discountRule.findMany() : scope.discounts ? client.discountRule.findMany({ where: { storeId } }) : NO_ROWS,
       !scope ? client.customer.findMany() : scope.discounts ? client.customer.findMany({ where: { storeId } }) : NO_ROWS,
+      !scope ? client.productBatch.findMany() : scope.batches ? client.productBatch.findMany({ where: { storeId, closedAt: null, ...(scope.batches === true ? {} : { deliveryId: { in: scope.batches.deliveries ?? [] } }) } }) : NO_ROWS,
       scope ? loadEvents(client, scope) : client.syncEvent.findMany({ omit: { payloadJson: true } }),
       client.subscription.findMany({ where: org }),
       client.billingPayment.findMany({ where: org }),
@@ -580,6 +581,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     ...row, pct: num(row.pct), minQty: num(row.minQty), target: row.target as StoredDiscountRule["target"], targetIds: row.targetIds as string[], days: row.days as number[], deletedAt: iso(row.deletedAt), updatedAt: isoReq(row.updatedAt),
   }));
   db.customers = customers.map((row) => ({ ...row, pct: num(row.pct), createdAt: isoReq(row.createdAt), updatedAt: isoReq(row.updatedAt) }));
+  db.productBatches = productBatches.map((row) => ({ ...row, qty: num(row.qty), closedAt: iso(row.closedAt), createdAt: isoReq(row.createdAt) }));
   db.syncEvents = syncEvents.map((row) => ({
     id: row.id,
     idempotencyKey: row.idempotencyKey,
@@ -678,7 +680,7 @@ type Table = Exclude<keyof DatabaseShape, "version">;
 /** Порядок записи: сначала те, на кого ссылаются. Удаление идёт в обратном порядке. */
 const TABLES = [
   "organizations", "stores", "branches", "terminals", "users", "products", "branchStock", "shifts", "receipts", "cashOps", "queues",
-  "stockMoves", "deliveries", "suppliers", "supplierPayments", "supplierItems", "expenses", "moneyLines", "taxQuarters", "actions", "discountRules", "customers", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
+  "stockMoves", "deliveries", "suppliers", "supplierPayments", "supplierItems", "expenses", "moneyLines", "taxQuarters", "actions", "discountRules", "customers", "productBatches", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
 ] as const satisfies readonly Table[];
 
 type Fingerprint = Record<Table, Map<string, string>>;
@@ -1138,6 +1140,10 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
     const fresh = { ...rest, deletedAt: row.deletedAt ? new Date(row.deletedAt) : null, updatedAt: new Date(row.updatedAt) };
     await client.discountRule.upsert({ where: { id }, create: { id, storeId, ...fresh }, update: fresh });
   }
+  for (const row of snapshot.productBatches) {
+    const closedAt = row.closedAt ? new Date(row.closedAt) : null;
+    await client.productBatch.upsert({ where: { id: row.id }, create: { ...row, closedAt, createdAt: new Date(row.createdAt) }, update: { closedAt } });
+  }
   for (const row of snapshot.customers) {
     const { id, storeId, createdAt, ...rest } = row;
     const fresh = { ...rest, updatedAt: new Date(row.updatedAt) };
@@ -1370,6 +1376,7 @@ export async function resetPrismaStore(): Promise<void> {
     prisma.actionLog.deleteMany(),
     prisma.discountRule.deleteMany(),
     prisma.customer.deleteMany(),
+    prisma.productBatch.deleteMany(),
     prisma.taxInvoice.deleteMany(),
     prisma.taxAccount.deleteMany(),
     prisma.accountantAccess.deleteMany(),

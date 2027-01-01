@@ -73,6 +73,15 @@ describe("receiving goods on the till", () => {
     expect(db.getProduct(milk.id)?.stockQty).toBe(milk.stockQty + 7.5);
   });
 
+  it("passes the expiry date to the cabinet and drops what is not a date", () => {
+    const { db, milk } = boundTill();
+    const other = db.listProducts().find((p) => p.id !== milk.id)!;
+    db.receiveStock({ lines: [{ productId: milk.id, qty: 5, expiresOn: "2027-02-10" }, { productId: milk.id, qty: 1 }, { productId: other.id, qty: 1, expiresOn: "10.02.2027" }] });
+    const lines = events(db, "STOCK_MOVED")[0]!.lines as Array<Record<string, unknown>>;
+    expect(lines[0]).toMatchObject({ qty: 6, expiresOn: "2027-02-10" });
+    expect(lines[1]).not.toHaveProperty("expiresOn");
+  });
+
   it("changes nothing when any line is wrong", () => {
     const { db, milk } = boundTill();
     expect(() => db.receiveStock({ lines: [{ productId: milk.id, qty: 5 }, { productId: "nope", qty: 1 }] })).toThrow("product_not_found");

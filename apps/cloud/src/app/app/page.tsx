@@ -18,6 +18,8 @@ interface Dash {
   card: number;
   idram: number;
   shift: { id: string } | null;
+  /** Товаров, срок которых заканчивается за неделю или уже прошёл. */
+  expiring: number;
   lowStock: Array<{ id: string; nameHy: string; nameRu: string; stockQty: number; unit: string }>;
   lastSyncAt: string | null;
   store?: { publicId: string; name: string } | null;
@@ -47,6 +49,7 @@ export default function DashboardPage() {
       .then((me: { user?: { role: Role } }) => setRole(me.user?.role ?? null));
   }, []);
   const canSell = role ? hasPermission(role, "pos") : false;
+  const canStock = role ? hasPermission(role, "stock") : false;
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/dashboard${tillQuery(branchId, terminalId)}`);
@@ -163,6 +166,18 @@ export default function DashboardPage() {
               {data.lowStock.length > LOW_STOCK_SHOWN ? <li className="muted">+{data.lowStock.length - LOW_STOCK_SHOWN}</li> : null}
             </ul>
           )}
+          {canStock ? (
+            <p className="dash-links">
+              <Link className="btn btn-ghost btn-sm" href="/app/stock#order">
+                {t("ord.title")}
+              </Link>
+              {data.expiring > 0 ? (
+                <Link className="btn btn-ghost btn-sm" href="/app/stock#expiry">
+                  {t("exp.soon")}: {data.expiring}
+                </Link>
+              ) : null}
+            </p>
+          ) : null}
         </section>
       </div>
     </div>

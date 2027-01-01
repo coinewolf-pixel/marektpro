@@ -490,7 +490,7 @@ export class MarketProDb {
    * приёмка с тем же batchId второй раз не проходит.
    */
   receiveStock(input: StockReceiveInput): ProductRecord[] {
-    const lines = new Map<string, { product: ProductRecord; qty: number; costPriceAmd?: number }>();
+    const lines = new Map<string, { product: ProductRecord; qty: number; costPriceAmd?: number; expiresOn?: string }>();
     for (const line of input.lines) {
       const qty = roundQty(Number(line.qty));
       if (!Number.isFinite(qty) || qty <= 0 || qty > MAX_RECEIVE_QTY) throw new Error("invalid_qty");
@@ -503,6 +503,7 @@ export class MarketProDb {
         product,
         qty: roundQty((known?.qty ?? 0) + qty),
         costPriceAmd: cost ?? known?.costPriceAmd,
+        expiresOn: (/^\d{4}-\d\d-\d\d$/.test(line.expiresOn ?? "") ? line.expiresOn! : undefined) ?? known?.expiresOn,
       });
     }
     if (lines.size === 0) throw new Error("empty_batch");
@@ -523,11 +524,12 @@ export class MarketProDb {
         type: "receive",
         createdAt,
         delivery,
-        lines: [...lines.values()].map(({ product, qty, costPriceAmd }) => ({
+        lines: [...lines.values()].map(({ product, qty, costPriceAmd, expiresOn }) => ({
           productId: product.id,
           sku: product.sku,
           qty,
           ...(costPriceAmd === undefined ? {} : { costPriceAmd }),
+          ...(expiresOn ? { expiresOn } : {}),
         })),
       });
       this.sqlite

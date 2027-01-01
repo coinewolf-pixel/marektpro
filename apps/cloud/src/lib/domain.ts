@@ -1,5 +1,6 @@
 import { journaled, withoutJournal, type Actor } from "./audit";
 import { applyCustomerEvent, tillDiscounts } from "./discounts";
+import { pushBatch } from "./expiry";
 import { createHash, randomInt } from "node:crypto";
 import {
   buildReturnPayload,
@@ -287,6 +288,11 @@ export async function listStoreBranches(storeId: string): Promise<Branch[]> {
   return listBranches(await readDb({ store: storeId }), storeId);
 }
 
+/** Точка магазина: выбранная или основная. */
+export async function getStoreBranch(storeId: string, branchId?: string | null): Promise<string> {
+  return operationalBranchId(await readDb({ store: storeId }), storeId, branchId);
+}
+
 export async function listStoreTerminals(storeId: string): Promise<Terminal[]> {
   return (await readDb({ store: storeId })).terminals.filter((t) => t.storeId === storeId);
 }
@@ -523,6 +529,8 @@ export interface StockBatchLine {
   costPriceAmd?: number | null;
   /** Сумма строки из счёта поставщика: цена за штуку округлена, сумма точная. */
   sumAmd?: number | null;
+  /** Годен до, ГГГГ-ММ-ДД. */
+  expiresOn?: string | null;
 }
 
 type StockBatchType = "receive" | "writeoff" | "inventory";
@@ -538,7 +546,7 @@ function applyStockLines(
   db: DatabaseShape,
   storeId: string,
   branchId: string,
-  batch: { batchId: string; type: StockBatchType; lines: StockBatchLine[]; note?: string | null; createdAt?: string; delivery?: DeliveryInfo }
+  batch: { batchId: string; type: StockBatchType; lines: StockBatchLine[]; note?: string | null; createdAt?: string; delivery?: DeliveryInfo; author?: string }
 ): Product[] {
   const touched: Product[] = [];
   if (batchApplied(db, batch.batchId)) return touched;
@@ -572,6 +580,7 @@ function applyStockLines(
       beforeQty,
       createdAt,
     });
+    if (batch.type === "receive" && line.expiresOn) pushBatch(db, { id: `${batch.batchId}:${index}`, storeId, branchId, productId: product.id, qty, deliveryId: batch.batchId, expiresOn: line.expiresOn });
     touched.push(product);
     taken.push({ qty, costPriceAmd, sumAmd: line.sumAmd });
   });
@@ -589,7 +598,7 @@ function applyStockLines(
       kind: "receive",
       surplusAmd: 0,
       shortageAmd: 0,
-      author: "",
+      author: (batch.author ?? "").slice(0, 120),
       originalId: null,
       otherAmd: 0,
       inDebt: true,
@@ -615,13 +624,13 @@ export async function applyStockBatch(
     if (!Number.isFinite(qty) || qty < min || qty > 1_000_000 || !(cost >= 0)) throw new DomainError("invalid_move");
   }
   const batchId = /^[\w-]{8,64}$/.test(input.batchId ?? "") ? `${storeId}:${input.batchId}` : newId();
-  return mutateDb({ store: storeId, products: { ids: lines.map((line) => line.productId ?? "") }, moves: { batches: [batchId] }, deliveries: {}, suppliers: true }, (db) => {
+  return mutateDb({ store: storeId, products: { ids: lines.map((line) => line.productId ?? "") }, moves: { batches: [batchId] }, deliveries: {}, suppliers: true, batches: true }, (db) => {
     if (lines.some((line) => !db.products.some((p) => p.id === line.productId && p.storeId === storeId))) {
       throw new DomainError("not_found", 404);
     }
     const branchId = operationalBranchId(db, storeId, input.branchId);
     if (batchApplied(db, batchId)) throw new DomainError("already_received", 409);
-    const touched = applyStockLines(db, storeId, branchId, { batchId, type, lines, note: input.note, delivery: input.delivery });
+    const touched = applyStockLines(db, storeId, branchId, { batchId, type, lines, note: input.note, delivery: input.delivery, author: input.author });
     if (type === "receive" && input.paid) pushPayment(db, storeId, input.delivery?.supplier ?? "", input.paid, { author: input.author, deliveryId: batchId });
     also?.(db, batchId);
     return touched.map((p) => overlayProduct(db, p, branchId));
@@ -674,7 +683,7 @@ export async function cancelDelivery(storeId: string, id: string): Promise<Deliv
     throw new DomainError("has_returns", 409, "Այս մուտքից ապրանք արդեն վերադարձվել է մատակարարին, չեղարկել հնարավոր չէ", "По этому приходу уже был возврат поставщику, отменить его нельзя");
   }
   return mutateDb(
-    { store: storeId, products: { ids: lines.map((line) => line.productId) }, moves: { batches: [id] }, deliveries: { ids: [id] } },
+    { store: storeId, products: { ids: lines.map((line) => line.productId) }, moves: { batches: [id] }, deliveries: { ids: [id] }, batches: { deliveries: [id] } },
     (db) => {
       const delivery = db.deliveries.find((d) => d.id === id);
       if (!delivery) throw new DomainError("not_found", 404);
@@ -685,6 +694,7 @@ export async function cancelDelivery(storeId: string, id: string): Promise<Deliv
         lines: lines.map(({ productId, qty }) => ({ productId, qty })),
       });
       delivery.canceledAt = nowIso();
+      for (const batch of db.productBatches) if (batch.deliveryId === id) batch.closedAt = delivery.canceledAt;
       return delivery;
     }
   );
@@ -835,6 +845,7 @@ function applyStockSyncEvent(db: DatabaseShape, storeId: string, event: OutboxEv
       lines,
       createdAt: typeof payload.createdAt === "string" ? payload.createdAt : undefined,
       delivery: cleanDelivery(payload.delivery),
+      author: eventActor(db, event)?.name,
     });
     return;
   }
@@ -1986,6 +1997,7 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
     deliveries: {},
     events: { keys, perTill: snapshot },
     catalog: { barcodes: [...barcodes] },
+    batches: {},
     discounts: events.some((e) => e?.eventType === "CUSTOMER_SAVED"),
   };
 }
