@@ -163,7 +163,13 @@ export function App() {
   const [alerts, setAlerts] = useState<StockAlerts>(new Map());
   const [queues, setQueues] = useState<HeldQueueRecord[]>([]);
   const [slot, setSlot] = useState(1);
-  const [cart, setCart] = useState<CartLine[]>([]);
+  const [cart, showCart] = useState<CartLine[]>([]);
+  /** Чек на этот миг. На медленном телефоне два скана приходят раньше, чем экран обновится: второй не должен затереть первый. */
+  const cartNow = useRef(cart);
+  const setCart = useCallback((lines: CartLine[]) => {
+    cartNow.current = lines;
+    showCart(lines);
+  }, []);
   const [query, setQuery] = useState("");
   const [payment, setPayment] = useState<PaymentMethod>("cash");
   const [tenderInput, setTenderInput] = useState("");
@@ -372,16 +378,17 @@ export function App() {
       setLastScan(`${card.name} · ${card.wholesale ? dt(locale, "wh.tag") : `${card.pct} %`}`);
       setDiscounts((now) => (now.customers.some((c) => c.id === card.id) ? now : { ...now, customers: [...now.customers, card] }));
     }
-    void persistCart(cart, card);
+    void persistCart(cartNow.current, card);
   };
 
   // владелец изменил скидки, пока чек открыт: кассир видит новую сумму до оплаты
   useEffect(() => {
-    if (cart.length > 0 && !printingRef.current) void persistCart(cart);
+    if (cartNow.current.length > 0 && !printingRef.current) void persistCart(cartNow.current);
   }, [discounts]);
 
   const addProduct = useCallback(
     async (product: ProductRecord, qty = 1, mark?: string) => {
+      const cart = cartNow.current;
       const place = mark ? placeMark(cart, product.id, mark) : null;
       if (place === "duplicate") return;
       const existing = cart.find((l) => l.productId === product.id && qty === 1 && !product.weightPlu);
@@ -420,7 +427,7 @@ export function App() {
       }
       await persistCart(next);
     },
-    [cart, persistCart]
+    [persistCart]
   );
 
   /** Выбор товара пальцем, по названию или коду: объявлен ниже, вместе с весами. */
@@ -436,7 +443,7 @@ export function App() {
         setQuery("");
         const refused = match.markSoldAt
           ? `${dt(locale, "emark.sold")} ${productName(locale, match.product)} …${emarkTail(match.mark!)}, ${formatDate(match.markSoldAt)}`
-          : match.mark && cart.some((line) => line.marks?.includes(match.mark!))
+          : match.mark && cartNow.current.some((line) => line.marks?.includes(match.mark!))
             ? `${dt(locale, "emark.inCart")} ${productName(locale, match.product)} …${emarkTail(match.mark)}`
             : null;
         if (refused) {
@@ -491,7 +498,7 @@ export function App() {
         if (isCode) setQuery("");
       }
     },
-    [addProduct, api, cart, discounts, locale, payFailed, products, user]
+    [addProduct, api, discounts, locale, payFailed, products, user]
   );
 
   // добавленный товар всегда на виду, даже когда чек длиннее экрана
@@ -535,7 +542,7 @@ export function App() {
   }, [busyScreen, gate, tab]);
 
   const switchQueue = async (nextSlot: number) => {
-    await api.saveQueue(slot, cart);
+    await api.saveQueue(slot, cartNow.current);
     const loaded = (await api.listQueues()).find((q) => q.slot === nextSlot);
     setSlot(nextSlot);
     const nextCart = loaded?.items ?? [];
@@ -560,7 +567,7 @@ export function App() {
     });
     const target = cart.length === 0 ? slot : freeSlot;
     if (lines.length < o.lines.length || target === undefined) return setError(dt(locale, target === undefined ? "co.cartBusy" : "error.productMissing"));
-    if (target !== slot) await api.saveQueue(slot, cart);
+    if (target !== slot) await api.saveQueue(slot, cartNow.current);
     await api.saveQueue(target, lines);
     setSlot(target);
     setCart(lines);
@@ -583,6 +590,8 @@ export function App() {
     const method = (prepaid > 0 && due === 0) || (chosen === "credit" && cardDue === 0) ? "cash" : chosen;
     // повторное нажатие во время печати отправило бы второй чек на ту же корзину
     if (printingRef.current || cart.length === 0) return;
+    // товар уже отсканирован, а на экране ещё старая сумма: платить по ней нельзя
+    if (cartNow.current !== cart) return;
     setError(null);
     setSuccessNote(null);
     // забытый код виден до печати: после неё добавить его в чек уже нельзя
@@ -747,16 +756,16 @@ export function App() {
 
   const setQty = (idx: number, value: number) => {
     const qty = Math.max(0.001, Number(value.toFixed(3)));
-    void persistCart(cart.map((l, i) => (i === idx ? { ...l, qty, marks: trimMarks(l.marks, qty), lineTotalAmd: lineTotalAmd(qty, l.unitPriceAmd, l.discountPct) } : l)));
+    void persistCart(cartNow.current.map((l, i) => (i === idx ? { ...l, qty, marks: trimMarks(l.marks, qty), lineTotalAmd: lineTotalAmd(qty, l.unitPriceAmd, l.discountPct) } : l)));
   };
 
-  const removeMark = (idx: number, code: string) => void persistCart(cart.map((l, i) => (i === idx ? { ...l, marks: l.marks?.filter((mark) => mark !== code) } : l)));
+  const removeMark = (idx: number, code: string) => void persistCart(cartNow.current.map((l, i) => (i === idx ? { ...l, marks: l.marks?.filter((mark) => mark !== code) } : l)));
 
   const maxDiscount = user?.role === "cashier" ? discounts.cashierMax : 100;
   const savedAmd = sumMoney(cart.map((l) => roundMoney(l.qty * l.unitPriceAmd) - l.lineTotalAmd));
   /** Пустое поле возвращает скидку по правилам. */
   const setDiscount = (idx: number, discountPct: number) =>
-    void persistCart(cart.map((l, i) => (i === idx ? { ...l, discountPct, discountBy: discountPct > 0 ? "manual" : undefined } : l)));
+    void persistCart(cartNow.current.map((l, i) => (i === idx ? { ...l, discountPct, discountBy: discountPct > 0 ? "manual" : undefined } : l)));
 
   const lowNote = (line: CartLine) => {
     const product = products.find((p) => p.id === line.productId);
@@ -976,7 +985,7 @@ export function App() {
                     maxDiscount={maxDiscount}
                     onQty={(qty) => setQty(idx, qty)}
                     onDiscount={(percent) => setDiscount(idx, percent)}
-                    onRemove={() => void persistCart(cart.filter((_, i) => i !== idx))}
+                    onRemove={() => void persistCart(cartNow.current.filter((_, i) => i !== idx))}
                     onRemoveMark={(code) => removeMark(idx, code)}
                   />
                 ))
