@@ -235,6 +235,14 @@ export class MarketProDb {
     return row ? this.mapUser(row) : null;
   }
 
+  /** Сотрудник, если его не убрали. Спрашиваем перед каждым действием, поэтому одним запросом. */
+  activeUser(userId: string): UserRecord | null {
+    const row = this.sqlite
+      .prepare("SELECT id, name_hy, name_ru, role, pin, pin_hash FROM users WHERE id = ? AND is_active = 1")
+      .get(userId) as { id: string; name_hy: string; name_ru: string; role: Role; pin: string; pin_hash: string | null } | undefined;
+    return row ? this.mapUser(row) : null;
+  }
+
   setUserPin(userId: string, pin: string): UserRecord {
     if (!isValidCashierPin(pin)) throw new Error("INVALID_PIN");
     const user = this.getUser(userId);
@@ -358,6 +366,21 @@ export class MarketProDb {
   getProduct(id: string): ProductRecord | null {
     const row = this.sqlite.prepare("SELECT * FROM products WHERE id = ?").get(id) as ProductRow | undefined;
     return row ? this.hydrateProduct(row) : null;
+  }
+
+  /** Товары, у которых есть хотя бы один из этих штрихкодов. */
+  productsWithBarcodes(codes: readonly string[]): ProductRecord[] {
+    if (codes.length === 0) return [];
+    const rows = this.sqlite
+      .prepare(`SELECT DISTINCT p.* FROM products p JOIN product_barcodes b ON b.product_id = p.id WHERE p.is_active = 1 AND b.barcode IN (${codes.map(() => "?").join(", ")}) ORDER BY p.name_hy`)
+      .all(...codes) as ProductRow[];
+    return rows.map((row) => this.hydrateProduct(row));
+  }
+
+  /** Товары с номером на весах: их этикетку узнают по этому номеру. */
+  weighedProducts(): ProductRecord[] {
+    const rows = this.sqlite.prepare("SELECT * FROM products WHERE is_active = 1 AND weight_plu IS NOT NULL AND weight_plu <> '' ORDER BY name_hy").all() as ProductRow[];
+    return rows.map((row) => this.hydrateProduct(row));
   }
 
   findProductByBarcode(barcode: string): ProductRecord | null {
@@ -875,11 +898,12 @@ export class MarketProDb {
   }
 
   listHeldQueues(): HeldQueueRecord[] {
-    const result: HeldQueueRecord[] = [];
-    for (let slot = 1; slot <= 9; slot++) {
-      result.push(this.loadHeldQueue(slot) ?? { slot, label: String(slot), items: [], updatedAt: "" });
-    }
-    return result;
+    const rows = this.sqlite.prepare("SELECT id, label, items_json, created_at FROM held_queues").all() as Array<{ id: string; label: string; items_json: string; created_at: string }>;
+    const saved = new Map(rows.map((row) => [row.id, row]));
+    return Array.from({ length: 9 }, (_, i) => {
+      const row = saved.get(`queue-${i + 1}`);
+      return { slot: i + 1, label: row?.label ?? String(i + 1), items: row ? (JSON.parse(row.items_json) as CartLine[]) : [], updatedAt: row?.created_at ?? "" };
+    });
   }
 
   checkoutSale(input: {
