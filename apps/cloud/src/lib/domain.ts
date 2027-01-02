@@ -261,12 +261,19 @@ export async function getStore(storeId: string): Promise<Store | undefined> {
   return (await readDb({ store: storeId })).stores.find((s) => s.id === storeId);
 }
 
-export async function getStoreByToken(token: string): Promise<Store | undefined> {
+async function storeOfToken(token: string): Promise<Store | undefined> {
   if (!token) return undefined;
-  const store = prismaEnabled() ? await findStoreByToken(token) : (await readDb({ who: { token } })).stores.find((s) => s.syncToken === token);
+  return (prismaEnabled() ? await findStoreByToken(token) : (await readDb({ who: { token } })).stores.find((s) => s.syncToken === token)) ?? undefined;
+}
+
+export async function getStoreByToken(token: string): Promise<Store | undefined> {
+  const store = await storeOfToken(token);
   if (store) assertStoreActive(store);
   return store;
 }
+
+/** Это касса какого-то нашего магазина, даже если он сейчас приостановлен. */
+export const isTillToken = async (token: string): Promise<boolean> => Boolean(await storeOfToken(token));
 
 /** Проверка кассы (.exe): токен магазина + касса, привязанная именно к этому устройству. */
 export async function terminalForDevice(token: string, terminalId: string, deviceId: string): Promise<Terminal | null> {

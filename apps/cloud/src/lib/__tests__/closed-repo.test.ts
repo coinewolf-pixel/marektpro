@@ -7,6 +7,7 @@ import { POST, PUT } from "../../app/api/releases/route";
 import { GET as DATA } from "../../app/data/[file]/route";
 import { handleUpdateFeed } from "../desktop-updates";
 import { GITHUB_AUDIENCE, readGithubToken, resetGithubKeysForTests } from "../github-token";
+import { signSession } from "../session";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const stranger = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -53,7 +54,8 @@ const put = (file: string, offset: number, body: string | Buffer, auth = token()
 const publish = (files: Record<string, string>, auth = token()) => POST(new Request(site, { method: "POST", body: JSON.stringify({ files }), headers: { authorization: auth } }));
 const sum = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 const yml = (exe: Buffer, name = "MarketPro-POS-Setup.exe") => `version: 0.1.61\nfiles:\n  - url: ${name}\n    sha512: x\n    size: ${exe.length}\npath: ${name}\nsha512: ${createHash("sha512").update(exe).digest("base64")}\nreleaseDate: '2026-12-31'\n`;
-const feed = (file: string, headers: Record<string, string> = {}) => handleUpdateFeed(new Request(`https://marketpro.am/api/desktop/updates/${file}`, { headers }), file);
+const entry = () => signSession({ userId: "u", organizationId: "o", storeId: "s", role: "owner", name: "Owner", exp: Date.now() + 60_000 });
+const feed = (file: string, headers: Record<string, string> = {}) => handleUpdateFeed(new Request(`https://marketpro.am/api/desktop/updates/${file}`, { headers: { authorization: `Bearer ${entry()}`, ...headers } }), file);
 
 describe("who may put a new version on the site", () => {
   it("only our build from main, signed by GitHub", async () => {
@@ -103,7 +105,8 @@ describe("a new version", () => {
   };
 
   it("arrives in parts, survives a break, and tills download it from the site", async () => {
-    expect(await (await feed("latest.yml")).text()).toBe("upstream");
+    // версии ещё нет: GitHub её не заменит
+    expect((await feed("latest.yml")).status).toBe(404);
     expect(await (await put("MarketPro-POS-Setup.exe", 0, exe.subarray(0, 3000))).json()).toEqual({ size: 3000 });
     // связь оборвалась посреди второй части: сборка повторяет её с того же места
     await put("MarketPro-POS-Setup.exe", 3000, exe.subarray(3000, 3500));

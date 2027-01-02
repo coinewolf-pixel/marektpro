@@ -25,7 +25,7 @@ async function boot(): Promise<void> {
   addFile("/res/classifiers/adgt_services_official.json", adgt);
 
   const runtime = await createRuntime("/data/marketpro.sqlite");
-  const updater = new AppUpdater(() => runtime.db.getSettings().cloudUrl);
+  const updater = new AppUpdater(() => runtime.db.getSettings());
   registerIpc(runtime, updater);
   updater.start();
   await import("../../desktop/src/renderer/main");

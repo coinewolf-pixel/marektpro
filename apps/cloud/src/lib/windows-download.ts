@@ -32,14 +32,8 @@ export function resolveWindowsInstallerPath(
   return null;
 }
 
-/** Если адрес не задан в настройках сервера, установщик берётся из последнего релиза проекта на GitHub. */
-export const DEFAULT_WINDOWS_INSTALLER_URL =
-  "https://github.com/coinewolf-pixel/marektpro/releases/latest/download/MarketPro-POS-Setup.exe";
-
-export function windowsInstallerProxyUrl(env: NodeJS.ProcessEnv = process.env): string | null {
-  const url = env.WINDOWS_INSTALLER_URL?.trim();
-  return url ? url : DEFAULT_WINDOWS_INSTALLER_URL;
-}
+/** Запасной источник есть, только если его вписали в настройки сервера. В открытом доступе установщика нет. */
+export const windowsInstallerProxyUrl = (env: NodeJS.ProcessEnv = process.env): string | null => env.WINDOWS_INSTALLER_URL?.trim() || null;
 
 function installerHeaders(source: "server-local" | "server-proxy", size?: number): Headers {
   const headers = new Headers({

@@ -1,13 +1,11 @@
 name: Build Windows
 
+# Установщик не публикуется на GitHub: его отдаёт только marketpro.am и только своим (apps/cloud/src/lib/program-access.ts).
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
 
 permissions:
-  contents: write
+  contents: read
   # пропуск, по которому сайт узнаёт нашу сборку
   id-token: write
 
@@ -62,24 +60,6 @@ jobs:
             test -f "apps/desktop/release-accountant/$f" || { echo "Missing $f"; exit 1; }
           done
           cat apps/desktop/release-accountant/accountant.yml
-
-      - name: Publish GitHub Release
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            TAG="${GITHUB_REF_NAME}"
-          else
-            TAG="v0.1.0"
-          fi
-          ASSETS="apps/desktop/release/MarketPro-POS-Setup.exe apps/desktop/release/MarketPro-POS-Setup.exe.blockmap apps/desktop/release/latest.yml apps/desktop/release-accountant/MarketPro-Accountant-Setup.exe apps/desktop/release-accountant/MarketPro-Accountant-Setup.exe.blockmap apps/desktop/release-accountant/accountant.yml"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" $ASSETS --clobber
-            gh release edit "$TAG" --latest
-          else
-            gh release create "$TAG" $ASSETS --title "MarketPro POS ${TAG}" --latest --generate-notes
-          fi
 
       - name: Put the new version on marketpro.am
         if: github.ref == 'refs/heads/main'

@@ -58,7 +58,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view store-packages >/dev/null 2>&1 || gh release create store-packages --prerelease --latest=false --title "Пакеты для Microsoft Store" --notes "Загружаются вручную в Partner Center."
+          gh release view store-packages >/dev/null 2>&1 || gh release create store-packages --draft --title "Пакеты для Microsoft Store" --notes "Загружаются вручную в Partner Center."
           gh release upload store-packages apps/desktop/release-store/*/*.appx --clobber
       - name: Keep what Windows showed
         if: failure()

@@ -1,4 +1,4 @@
-import { updateFeedUrl, type UpdateState } from "../../../desktop/src/shared/update-feed";
+import { NOT_CONNECTED, updateFeedUrl, updateHeaders, updateProblem, type UpdateState } from "../../../desktop/src/shared/update-feed";
 import { native, nativeInfo } from "../native";
 import { BrowserWindow } from "./electron";
 
@@ -15,7 +15,7 @@ const newer = (a: string, b: string) => {
 export class AppUpdater {
   private state: UpdateState = { status: "idle", version: null, percent: 0, current: nativeInfo().version, error: null, checked: false };
 
-  constructor(private readonly getCloudUrl: () => string | undefined) {}
+  constructor(private readonly getSettings: () => { cloudUrl?: string; apiToken?: string }) {}
 
   getState(): UpdateState {
     return this.state;
@@ -28,22 +28,34 @@ export class AppUpdater {
 
   async check(): Promise<UpdateState> {
     if (nativeInfo().fromPlay) return this.state;
+    if (!this.getSettings().apiToken) {
+      this.set({ error: NOT_CONNECTED });
+      return this.state;
+    }
     this.set({ status: "checking", error: null });
     try {
-      const res = await fetch(`${updateFeedUrl(this.getCloudUrl())}/latest-android.json`, { signal: AbortSignal.timeout(10_000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const { version } = (await res.json()) as { version: string };
+      const { version } = await this.latest();
       const ready = newer(version, this.state.current);
       this.set({ status: ready ? "ready" : "idle", version: ready ? version : null, percent: ready ? 100 : 0, checked: true });
     } catch (err) {
-      this.set({ status: "idle", error: String((err as Error)?.message ?? err).slice(0, 160) });
+      this.set({ status: "idle", error: updateProblem(err) });
     }
     return this.state;
   }
 
-  /** Телефон скачивает установщик браузером и ставит поверх: чеки и настройки остаются. */
+  /** Телефон скачивает установщик браузером и ставит поверх: чеки и настройки остаются. Ссылка действует 15 минут, берём её перед самым скачиванием. */
   install(): void {
-    native().openUrl(`${updateFeedUrl(this.getCloudUrl())}/MarketPro-POS.apk`);
+    void this.latest().then(
+      ({ apk }) => native().openUrl(`${updateFeedUrl(this.getSettings().cloudUrl)}/${apk ?? "MarketPro-POS.apk"}`),
+      (err) => this.set({ status: "idle", error: updateProblem(err) })
+    );
+  }
+
+  private async latest(): Promise<{ version: string; apk?: string }> {
+    const { cloudUrl, apiToken } = this.getSettings();
+    const res = await fetch(`${updateFeedUrl(cloudUrl)}/latest-android.json`, { headers: updateHeaders(apiToken) ?? {}, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as { version: string; apk?: string };
   }
 
   private set(patch: Partial<UpdateState>): void {
