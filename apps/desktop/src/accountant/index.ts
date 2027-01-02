@@ -2,13 +2,13 @@
  * MarketPro Accountant: программа бухгалтера для Windows. Все магазины бухгалтера в одном окне, без кассы и её базы.
  * Сами разделы приходят с сайта, поэтому обновлять программу ради них не нужно.
  */
-import { BrowserWindow, app } from "electron";
+import { BrowserWindow, app, type Session } from "electron";
 import { autoUpdater } from "electron-updater";
 import { cabinetSession, guardCabinet } from "../main/cabinet.js";
 import { dt } from "../renderer/i18n.js";
 import { cloudOrigin } from "../shared/cloud-url.js";
 import { dataFolder, storeBuild } from "../shared/store-build.js";
-import { updateFeedUrl } from "../shared/update-feed.js";
+import { updateFeedUrl, updateHeaders } from "../shared/update-feed.js";
 import { AccountantTunnel } from "./tunnel.js";
 
 const RETRY_MS = 10_000;
@@ -57,14 +57,22 @@ function openWindow(): BrowserWindow {
 }
 
 /** Новая версия качается в фоне и ставится, когда программу закрыли. */
-function keepUpdated(): void {
+function keepUpdated(session: Session): void {
   if (!app.isPackaged || storeBuild()) return;
   autoUpdater.setFeedURL({ provider: "generic", url: updateFeedUrl(origin), channel: "accountant" });
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on("error", () => undefined);
-  const check = () => void autoUpdater.checkForUpdates().catch(() => undefined);
-  setTimeout(check, 20_000);
-  setInterval(check, UPDATE_EVERY_MS);
+  // новую версию сайт отдаёт только вошедшему бухгалтеру: передаём тот же вход, что у окна
+  const check = async () => {
+    const [entry] = await session.cookies.get({ url: origin, name: "mp_accountant" });
+    const headers = updateHeaders(entry && decodeURIComponent(entry.value));
+    if (!headers) return;
+    autoUpdater.requestHeaders = headers;
+    await autoUpdater.checkForUpdates();
+  };
+  const quietly = () => void check().catch(() => undefined);
+  setTimeout(quietly, 20_000);
+  setInterval(quietly, UPDATE_EVERY_MS);
 }
 
 app.setPath("userData", dataFolder(app.getPath("userData")));
@@ -80,6 +88,6 @@ else {
   app.on("window-all-closed", () => app.quit());
   void app.whenReady().then(() => {
     window = openWindow();
-    keepUpdated();
+    keepUpdated(window.webContents.session);
   });
 }

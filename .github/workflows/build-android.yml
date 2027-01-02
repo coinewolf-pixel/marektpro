@@ -100,7 +100,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view android >/dev/null 2>&1 || gh release create android --prerelease --latest=false --title "MarketPro POS для Google Play" --notes "Последняя сборка. В Google Play загружают .aab."
+          gh release view android >/dev/null 2>&1 || gh release create android --draft --title "MarketPro POS для Google Play" --notes "Последняя сборка. В Google Play загружают .aab."
           gh release upload android out/MarketPro-POS.aab out/MarketPro-POS.apk out/latest-android.json --clobber
 
       # без постоянного ключа новую версию нельзя поставить поверх старой, поэтому на сайт такая сборка не идёт

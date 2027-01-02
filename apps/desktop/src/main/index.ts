@@ -44,7 +44,7 @@ app.on("second-instance", () => {
 
 void app.whenReady().then(async () => {
   const runtime = await createRuntime();
-  const updater = new AppUpdater(() => runtime.db.getSettings().cloudUrl);
+  const updater = new AppUpdater(() => runtime.db.getSettings());
   registerIpc(runtime, updater);
   createWindow();
   updater.start();

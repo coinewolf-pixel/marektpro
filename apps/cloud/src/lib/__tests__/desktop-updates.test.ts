@@ -11,8 +11,8 @@ describe("desktop update feed", () => {
     expect(updateUpstreamUrl("other.exe", env)).toBeNull();
     expect(updateUpstreamUrl("MarketPro-POS.apk", env)).toMatch(/\/MarketPro-POS\.apk$/);
   });
-  it("prefers an explicit base url and is off when nothing is configured", () => {
+  it("prefers an explicit base url and never falls back to an open address", () => {
     expect(updateUpstreamUrl("latest.yml", { WINDOWS_UPDATE_BASE_URL: "https://x.test/u/" })).toBe("https://x.test/u/latest.yml");
-    expect(updateUpstreamUrl("latest.yml", {})).toBe("https://github.com/coinewolf-pixel/marektpro/releases/latest/download/latest.yml");
+    expect(updateUpstreamUrl("latest.yml", {})).toBeNull();
   });
 });

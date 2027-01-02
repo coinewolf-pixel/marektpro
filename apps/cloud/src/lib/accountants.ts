@@ -53,7 +53,9 @@ export function accountantToken(accountant: Accountant): string {
 
 export async function readAccountant(request: Request): Promise<Accountant | null> {
   const found = new RegExp(`(?:^|; )${ACCOUNTANT_COOKIE}=([^;]+)`).exec(request.headers.get("cookie") ?? "")?.[1];
-  const [body = "", sign = ""] = (found ? decodeURIComponent(found) : "").split(".");
+  // программа бухгалтера качает обновление мимо окна сайта и передаёт тот же вход заголовком
+  const header = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+  const [body = "", sign = ""] = (found ? decodeURIComponent(found) : (header ?? "")).split(".");
   let id = "";
   try {
     const data = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { accountantId?: string; exp?: number };

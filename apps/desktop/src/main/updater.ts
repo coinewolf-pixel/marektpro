@@ -1,7 +1,7 @@
 import { app, BrowserWindow } from "electron";
 import { autoUpdater } from "electron-updater";
 import { storeBuild } from "../shared/store-build.js";
-import { updateFeedUrl, type UpdateState } from "../shared/update-feed.js";
+import { NOT_CONNECTED, updateFeedUrl, updateHeaders, updateProblem, type UpdateState } from "../shared/update-feed.js";
 
 const CHECK_EVERY_MS = 30 * 60 * 1000;
 const FIRST_CHECK_DELAY_MS = 20_000;
@@ -15,7 +15,7 @@ export class AppUpdater {
   private state: UpdateState = { status: "idle", version: null, percent: 0, current: app.getVersion(), error: null, checked: false, store: storeBuild() };
   private timer: NodeJS.Timeout | null = null;
 
-  constructor(private readonly getCloudUrl: () => string | undefined) {
+  constructor(private readonly getSettings: () => { cloudUrl?: string; apiToken?: string }) {
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.allowPrerelease = false;
@@ -25,7 +25,7 @@ export class AppUpdater {
     autoUpdater.on("download-progress", (p) => this.set({ status: "downloading", percent: Math.round(p.percent) }));
     autoUpdater.on("update-downloaded", (info) => this.set({ status: "ready", version: info.version, percent: 100 }));
     autoUpdater.on("error", (err) =>
-      this.set(this.state.status === "ready" ? {} : { status: "idle", error: String(err?.message ?? err).slice(0, 160) })
+      this.set(this.state.status === "ready" ? {} : { status: "idle", error: updateProblem(err) })
     );
   }
 
@@ -46,12 +46,19 @@ export class AppUpdater {
 
   async check(): Promise<UpdateState> {
     if (!app.isPackaged || this.state.store || this.state.status === "downloading" || this.state.status === "ready") return this.state;
+    const { cloudUrl, apiToken } = this.getSettings();
+    const headers = updateHeaders(apiToken);
+    if (!headers) {
+      this.set({ error: NOT_CONNECTED });
+      return this.state;
+    }
     this.set({ error: null });
     try {
-      autoUpdater.setFeedURL({ provider: "generic", url: updateFeedUrl(this.getCloudUrl()) });
+      autoUpdater.setFeedURL({ provider: "generic", url: updateFeedUrl(cloudUrl) });
+      autoUpdater.requestHeaders = headers;
       await autoUpdater.checkForUpdates();
     } catch (err) {
-      this.set({ status: "idle", error: String((err as Error)?.message ?? err).slice(0, 160) });
+      this.set({ status: "idle", error: updateProblem(err) });
     }
     return this.state;
   }
