@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { byDue, cleanOrder, NO_ORDERS, orderPaid, type OrderAdvance, type OrderDraft, type ShopOrder, type TillOrders } from "@marketpro/shared";
+import { byDue, cleanOrder, orderPaid, type OrderAdvance, type OrderDraft, type ShopOrder, type TillOrders } from "@marketpro/shared";
 import { operationalBranchId, overlayProduct } from "./chain";
 import { DomainError } from "./domain-error";
 import { newId, nowIso } from "./ids";
@@ -38,12 +38,12 @@ function advancesOf(advances: readonly Advance[], orderId: string): OrderAdvance
 
 const withAdvances = ({ storeId: _store, branchId: _branch, ...order }: StoredOrder, advances: readonly Advance[]): ShopOrder => ({ ...order, advances: advancesOf(advances, order.id) });
 
-/** Список для кассы её точки; `null`: у кассы он уже такой. */
-export function tillOrders(db: Pick<DatabaseShape, "recipes" | "orders" | "advances">, store: Store | undefined, branchId: string | undefined, known: string): TillOrders | null {
+/** Список для кассы её точки и долги всего магазина; `null`: у кассы он уже такой. */
+export function tillOrders(db: Pick<DatabaseShape, "recipes" | "orders" | "advances">, store: Store | undefined, branchId: string | undefined, known: string, debts: Record<string, number>): TillOrders | null {
   const enabled = takesOrders(db, store);
   const list = enabled ? db.orders.filter((o) => o.branchId === branchId).map((o) => withAdvances(o, db.advances)).sort((a, b) => a.id.localeCompare(b.id)) : [];
-  const version = createHash("sha256").update(JSON.stringify([enabled, list])).digest("hex").slice(0, 16);
-  return version === known ? null : { ...NO_ORDERS, enabled, list, version };
+  const version = createHash("sha256").update(JSON.stringify([enabled, list, debts])).digest("hex").slice(0, 16);
+  return version === known ? null : { enabled, list, version, debts };
 }
 
 export interface OrderRow extends ShopOrder {

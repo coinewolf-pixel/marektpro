@@ -12,6 +12,7 @@ export async function printSlip(locale: Locale, { receipt, tenderedAmd, changeAm
     ...receipt.items.flatMap((item) => [{ left: item.productName }, { left: `${item.qty} × ${amount(item.unitPriceAmd)}`, right: amount(item.lineTotalAmd) }]),
     { left: t(locale, "slip.total"), right: amount(receipt.totalAmd), size: 30, bold: true },
     ...(receipt.prepaidAmd > 0 ? [{ left: dt(locale, "co.advance"), right: amount(receipt.prepaidAmd) }] : []),
+    ...(receipt.creditAmd > 0 ? [{ left: dt(locale, "cr.method"), right: amount(receipt.creditAmd) }] : []),
     ...(receipt.cashAmd > 0
       ? [
           { left: t(locale, "pos.cash"), right: amount(receipt.cashAmd) },

@@ -18,6 +18,10 @@ const CLOUD_ERRORS: Record<string, DesktopI18nKey> = {
 };
 
 const ORDER_ERRORS: Record<string, DesktopI18nKey> = {
+  CREDIT_OFF: "cr.err.off",
+  CREDIT_LIMIT: "cr.err.limit",
+  CREDIT_AMOUNT: "cr.err.amount",
+  CREDIT_RETURNED: "cr.err.returned",
   ORDER_CLOSED: "co.err.closed",
   ORDER_OVERPAID: "co.err.overpaid",
   ORDER_HAS_ADVANCE: "co.err.hasAdvance",
@@ -46,7 +50,7 @@ export function deviceErrorText(locale: Locale, raw: string): string {
   if (text.startsWith("CABINET_OFFLINE")) return dt(locale, "cabinet.offline");
   if (text.includes("DISCOUNT_TOBACCO")) return dt(locale, "disc.tobacco");
   if (text.includes("DISCOUNT_LIMIT")) return dt(locale, "disc.limit");
-  const order = /^(ORDER_\w+|ADVANCE_AMOUNT|RETURN_WHOLE_ONLY)/.exec(text)?.[1];
+  const order = /^(ORDER_\w+|CREDIT_\w+|ADVANCE_AMOUNT|RETURN_WHOLE_ONLY)/.exec(text)?.[1];
   if (order && ORDER_ERRORS[order]) return dt(locale, ORDER_ERRORS[order]!);
   if (text.startsWith("CARD_EMPTY")) return dt(locale, "disc.cardEmpty");
   if (text.startsWith("CARD_TAKEN")) return `${dt(locale, "disc.cardTaken")} ${text.slice("CARD_TAKEN ".length)}`;

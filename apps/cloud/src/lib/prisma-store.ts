@@ -188,7 +188,7 @@ async function loadOrders(client: Tx, scope: DbScope, counted: string[]) {
   const orders = !asked
     ? []
     : await client.customerOrder.findMany({ where: { storeId, ...(asked === true ? { OR: [{ status: "open" }, { updatedAt: { gte: new Date(Date.now() - ORDER_SHOWN_MS) } }] } : { id: { in: asked.ids } }) } });
-  const or: Prisma.AdvanceWhereInput[] = [];
+  const or: Prisma.AdvanceWhereInput[] = scope.advances ? [{}] : [];
   const orderIds = asked === true ? orders.map((row) => row.id) : (asked?.ids ?? []);
   const fiscal = scope.sales?.fiscal ?? [];
   if (orderIds.length) or.push({ orderId: { in: orderIds } });
@@ -519,6 +519,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     hdmFiscal: row.hdmFiscal,
     customerId: row.customerId,
     prepaidAmd: num(row.prepaidAmd),
+    creditAmd: num(row.creditAmd),
     orderId: row.orderId,
     createdAt: isoReq(row.createdAt),
     items: (itemsByReceipt.get(row.id) ?? [])
@@ -1076,6 +1077,7 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
         hdmFiscal: row.hdmFiscal,
         customerId: row.customerId ?? null,
         prepaidAmd: row.prepaidAmd ?? 0,
+        creditAmd: row.creditAmd ?? 0,
         orderId: row.orderId ?? null,
         createdAt: new Date(row.createdAt),
       },

@@ -1,5 +1,6 @@
 import { journaled, withoutJournal, type Actor } from "./audit";
 import { applyAdvanceEvent, applyOrderEvent, orderIdsIn, settleOrder, takesOrders, tillOrders } from "./customer-orders";
+import { customerDebts } from "./customer-debts";
 import { applyCustomerEvent, tillDiscounts } from "./discounts";
 import { pushBatch } from "./expiry";
 import { createHash, randomInt } from "node:crypto";
@@ -2175,6 +2176,7 @@ function applyOperationalSyncEvent(
         hdmFiscal: fiscal.fiscal == null ? null : String(fiscal.fiscal),
         customerId: typeof p.customerId === "string" && p.customerId ? p.customerId.slice(0, 64) : null,
         prepaidAmd: num(p.prepaidAmd),
+        creditAmd: num(p.creditAmd),
         orderId: typeof p.orderId === "string" && p.orderId ? p.orderId.slice(0, 64) : null,
         createdAt: at,
         items,
@@ -2241,6 +2243,7 @@ function applyOperationalSyncEvent(
         hdmFiscal: fiscal.fiscal == null ? null : String(fiscal.fiscal),
         customerId: original?.customerId ?? null,
         prepaidAmd: num(p.prepaidAmd),
+        creditAmd: num(p.creditAmd),
         orderId: original?.orderId ?? null,
         createdAt: at,
         items,
@@ -2418,7 +2421,7 @@ export async function pullCatalog(
     /** Правила скидок и карты. Старая касса о них не спрашивает, новая получает их, только когда что-то изменилось. */
     discounts: meta?.discountsVersion === undefined ? null : await tillDiscounts(storeId, meta.discountsVersion),
     /** Заказы точки с авансами: как и скидки, только когда что-то изменилось. */
-    orders: meta?.ordersVersion === undefined ? null : tillOrders(db, owner, branchId, meta.ordersVersion),
+    orders: meta?.ordersVersion === undefined ? null : tillOrders(db, owner, branchId, meta.ordersVersion, await customerDebts(storeId)),
     device: terminal ? deviceAnswer(db, terminal, meta?.deviceAsk ?? []) : null,
     serverTime,
   };

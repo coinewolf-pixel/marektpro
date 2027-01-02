@@ -34,7 +34,7 @@ const STORE_FIELDS = ["name", "address", "taxRegime", "defaultDep", "cashierDisc
 const BRANCH_FIELDS = ["name", "address", "phone", "hdmHost", "hdmPort", "hdmCrn", "useExtPOS"] as const satisfies readonly ActionField[];
 
 const RULE_FIELDS = ["pct", "name", "isActive"] as const satisfies readonly ActionField[];
-const CARD_FIELDS = ["pct", "wholesale", "name", "phone", "code"] as const satisfies readonly ActionField[];
+const CARD_FIELDS = ["pct", "wholesale", "creditLimitAmd", "name", "phone", "code"] as const satisfies readonly ActionField[];
 
 /** Столько новых товаров за раз это уже загрузка списка: одной строкой. */
 const BULK = 20;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { cardByCode, findCustomers, type CustomerCard, type Locale } from "@marketpro/shared";
+import { cardByCode, findCustomers, formatAmdAmount, type CustomerCard, type Locale } from "@marketpro/shared";
 import { listenForScans } from "../devices/scanner";
 import { onPhone } from "./Camera";
 import { dt } from "./i18n";
@@ -9,8 +9,9 @@ import { useDeviceAction } from "./useDeviceAction";
 const SHOWN = 30;
 
 /** Покупатель на кассе: найти по телефону, имени или карте, а если владелец разрешил, выдать новую карту. Работает без интернета. */
-export function CustomerPicker({ locale, customers, newCardPct, onPick, onClose }: {
+export function CustomerPicker({ locale, customers, newCardPct, debts, onPick, onClose }: {
   locale: Locale;
+  debts: Record<string, number>;
   customers: CustomerCard[];
   newCardPct: number;
   onPick: (card: CustomerCard) => void;
@@ -20,7 +21,8 @@ export function CustomerPicker({ locale, customers, newCardPct, onPick, onClose 
   const [form, setForm] = useState<{ name: string; phone: string; code: string } | null>(null);
   const { busy, error, run } = useDeviceAction(locale);
   const input = useRef<HTMLInputElement>(null);
-  const found = findCustomers(customers, find).slice(0, SHOWN);
+  // пока ничего не набрали, на виду те, кому отпускают в долг: их немного, и приходят они часто
+  const found = (find.trim() ? findCustomers(customers, find) : customers.filter((c) => c.creditLimitAmd || (debts[c.id] ?? 0) > 0)).slice(0, SHOWN);
   useEffect(() => {
     if (!onPhone()) input.current?.focus();
   }, []);
@@ -79,7 +81,7 @@ export function CustomerPicker({ locale, customers, newCardPct, onPick, onClose 
             {found.map((card) => (
               <button key={card.id} className="customer" onClick={() => onPick(card)}>
                 <b>{card.name}</b>
-                <span>{[card.phone, card.code].filter(Boolean).join(", ")}</span>
+                <span>{[card.phone, card.code, (debts[card.id] ?? 0) > 0 ? `${dt(locale, "cr.debt")}: ${formatAmdAmount(debts[card.id]!)} ֏` : ""].filter(Boolean).join(", ")}</span>
                 <strong>{card.wholesale ? dt(locale, "wh.tag") : `${card.pct} %`}</strong>
               </button>
             ))}

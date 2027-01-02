@@ -10,7 +10,7 @@ const TAX_KEYS: Record<string, CloudI18nKey> = { turnover: "auth.taxTurnover", v
 export const signed = (n: number) => formatAmdAmount(n).replace("-", "−");
 
 function valueText({ field }: ActionChange, value: NonNullable<ActionChange["from"]>, t: Translate): string {
-  if (field === "salePriceAmd" || field === "costPriceAmd" || field === "wholesalePriceAmd") return `${signed(Number(value))} ${t("common.amd")}`;
+  if (field === "salePriceAmd" || field === "costPriceAmd" || field === "wholesalePriceAmd" || field === "creditLimitAmd") return `${signed(Number(value))} ${t("common.amd")}`;
   if (field === "role") return t(`staff.${value as Role}`);
   if (field === "taxRegime") return t(TAX_KEYS[String(value)] ?? "auth.taxTurnover");
   if (field === "useExtPOS") return t(value ? "settings.useExtPosExternal" : "settings.useExtPosBuiltin");

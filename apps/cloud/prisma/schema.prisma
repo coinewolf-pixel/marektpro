@@ -346,6 +346,8 @@ model Receipt {
   customerId        String?
   /// Закрыто авансом, за который чек уже пробили раньше.
   prepaidAmd        Decimal       @default(0) @db.Decimal(14, 2)
+  /// Отпущено в долг покупателю.
+  creditAmd         Decimal       @default(0) @db.Decimal(14, 2)
   orderId           String?
   createdAt         DateTime
   items             ReceiptItem[]
@@ -355,6 +357,7 @@ model Receipt {
   @@index([storeId, createdAt])
   @@index([storeId, hdmRseq])
   @@index([storeId, customerId])
+  @@index([storeId, creditAmd])
   @@index([shiftId])
 }
 
@@ -616,6 +619,8 @@ model Customer {
   pct       Decimal  @default(0) @db.Decimal(5, 2)
   /// Покупает по оптовым ценам с первой штуки.
   wholesale Boolean  @default(false)
+  /// До какой суммы ему дают товар в долг; 0: не дают.
+  creditLimitAmd Int @default(0)
   note      String   @default("")
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())

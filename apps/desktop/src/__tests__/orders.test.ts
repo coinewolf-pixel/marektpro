@@ -161,14 +161,14 @@ describe("orders on the till", () => {
   it("takes the list of the cabinet but keeps its own changes until they are sent", () => {
     const mine = db.saveOrder(draft(), "Աննա");
     const theirs: ShopOrder = { ...mine, id: "other", name: "Կարեն" };
-    db.applyOrders({ enabled: true, version: "v1", list: [theirs, { ...mine, name: "старое" }] });
+    db.applyOrders({ debts: {}, enabled: true, version: "v1", list: [theirs, { ...mine, name: "старое" }] });
     expect(db.orders()).toMatchObject({ enabled: true, version: "" });
     expect(db.orders().list.map((o) => o.name).sort()).toEqual(["Անի", "Կարեն"]);
     db.markOutboxSynced(db.listPendingOutbox(50).map((e) => e.idempotency_key));
-    db.applyOrders({ enabled: true, version: "v2", list: [theirs, { ...mine, name: "новое" }, { ...theirs, id: "old", status: "done", updatedAt: "2026-01-01T00:00:00.000Z" }] });
+    db.applyOrders({ debts: {}, enabled: true, version: "v2", list: [theirs, { ...mine, name: "новое" }, { ...theirs, id: "old", status: "done", updatedAt: "2026-01-01T00:00:00.000Z" }] });
     expect([db.orders().version, db.orders().list.map((o) => o.name).sort()]).toEqual(["v2", ["новое", "Կարեն"]]);
-    db.applyOrders({ enabled: false, version: "v3", list: [] });
-    expect(db.orders()).toEqual({ enabled: false, version: "v3", list: [] });
+    db.applyOrders({ debts: {}, enabled: false, version: "v3", list: [] });
+    expect(db.orders()).toEqual({ debts: {}, enabled: false, version: "v3", list: [] });
   });
 
   it("opens a base of the previous version and keeps its receipts", async () => {

@@ -204,6 +204,7 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
   db.discountRules ??= [];
   db.customers ??= [];
   db.productBatches ??= [];
+  for (const customer of db.customers ?? []) customer.creditLimitAmd ??= 0;
   db.recipes ??= [];
   db.orders ??= [];
   db.advances ??= [];

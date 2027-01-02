@@ -200,6 +200,7 @@ export class FakeHdm {
     if (sale.partial > 0 && !whole) return 179;
     let total = sale.total;
     let { cash, card } = sale;
+    let prepaid = sale.prepaid ?? 0;
     if (!whole) {
       total = 0;
       for (const row of body.returnItemList) {
@@ -209,13 +210,15 @@ export class FakeHdm {
       }
       cash = body.cashAmountForReturn;
       card = body.cardAmountForReturn;
-      const back = (key: "cash" | "card") => before.reduce((sum, r) => sum + r[key], 0);
+      prepaid = body.prePaymentAmountForReturn ?? 0;
+      const back = (key: "cash" | "card" | "prepaid") => before.reduce((sum, r) => sum + (r[key] ?? 0), 0);
+      if (prepaid > roundMoney((sale.prepaid ?? 0) - back("prepaid"))) return 184;
       if (cash > roundMoney(sale.cash - back("cash")) || card > roundMoney(sale.card - back("card"))) return 180;
       // последняя часть забирает накопленные сотые
-      if (Math.abs(cash + card - total) > 0.011 * body.returnItemList.length + 1e-9) return 178;
-      total = roundMoney(cash + card);
+      if (Math.abs(cash + card + prepaid - total) > 0.011 * body.returnItemList.length + 1e-9) return 178;
+      total = roundMoney(cash + card + prepaid);
     }
-    const receipt: FakeReceipt = { rseq: this.next(), type: "return", total, cash, card, partial: 0, items: [], returnOf: sale.rseq };
+    const receipt: FakeReceipt = { rseq: this.next(), type: "return", total, cash, card, prepaid, partial: 0, items: [], returnOf: sale.rseq };
     this.receipts.push(receipt);
     return { rseq: receipt.rseq, crn: FAKE_CRN, fiscal: String(90000000 + receipt.rseq), total, change: 0 };
   }

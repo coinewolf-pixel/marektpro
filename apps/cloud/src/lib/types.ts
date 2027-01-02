@@ -204,6 +204,8 @@ export interface Receipt {
   customerId?: string | null;
   /** Закрыто авансом: наличные + карта + аванс = сумма чека. */
   prepaidAmd?: number;
+  /** Отпущено в долг этому покупателю. */
+  creditAmd?: number;
   orderId?: string | null;
   createdAt: string;
   items: ReceiptItem[];

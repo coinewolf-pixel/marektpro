@@ -8,7 +8,7 @@ import { listWindowsPrinters, printLabels } from "../devices/label-printer.js";
 import { SerialScales, listSerialPorts } from "../devices/scales.js";
 import { EscPosPrinter } from "../devices/thermal-printer.js";
 import { customReportPeriod, shiftReportPeriod } from "./report-period.js";
-import { TEST_RECEIPT_AMD, executeAdvance, executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnAdvances, returnTestReceipt, saveOrder } from "./checkout.js";
+import { TEST_RECEIPT_AMD, executeAdvance, executeFiscalReturn, payDebt, returnDebtPayment, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnAdvances, returnTestReceipt, saveOrder } from "./checkout.js";
 import { DeviceSales, deviceSalesStart } from "./device-sales.js";
 import { recheckPending, resolvePending } from "./fiscal.js";
 import { closeCabinet, openCabinet } from "./cabinet.js";
@@ -18,7 +18,7 @@ import { HELP_LINKS, remoteTools, startTool, supportContacts } from "./remote-he
 import { cloudPageUrl, type CabinetPage } from "../shared/cloud-url.js";
 import { cartTotalAmd } from "../shared/money.js";
 import { canOpenCabinet, isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
-import type { AdvanceInput, BarcodeAnswer, CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, PrintImage, RegisterInput, RemoteTool, ReturnInput, ScanMatch, SlipTag, StockReceiveInput, UserRecord } from "../shared/types.js";
+import type { AdvanceInput, DebtPayment, BarcodeAnswer, CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, PrintImage, RegisterInput, RemoteTool, ReturnInput, ScanMatch, SlipTag, StockReceiveInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
 let pendingLoginUserId: string | null = null;
@@ -59,7 +59,7 @@ function requireAny(...permissions: Permission[]): UserRecord {
 }
 
 /** Это не поломка: кассир не то нажал или ему сюда нельзя. */
-const NOT_A_PROBLEM = /^(Forbidden|DISCOUNT_|ORDER_|ADVANCE_|RETURN_WHOLE|Not authenticated|MIXED_SPLIT|PAYMENT|EMPTY_CART|SHIFT_CLOSED|ACCESS_CLOSED|No open shift|CLOSING_CASH|REPORT_PERIOD|Return quantity|RECEIPT_NUMBER)/;
+const NOT_A_PROBLEM = /^(Forbidden|DISCOUNT_|CREDIT_|ORDER_|ADVANCE_|RETURN_WHOLE|Not authenticated|MIXED_SPLIT|PAYMENT|EMPTY_CART|SHIFT_CLOSED|ACCESS_CLOSED|No open shift|CLOSING_CASH|REPORT_PERIOD|Return quantity|RECEIPT_NUMBER)/;
 
 /** Действие, ошибка которого должна попасть в журнал владельца. */
 async function watched<T>(runtime: DesktopRuntime, area: ProblemArea, action: () => Promise<T>, amountAmd?: number): Promise<T> {
@@ -454,6 +454,21 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     const answer = await watched(runtime, "return", () => returnAdvances({ db, orderId: String(orderId), hdm: runtime.getHdm() }));
     void runtime.sync.syncNow();
     return answer;
+  });
+
+  ipcMain.handle("debts:pay", async (_e, input: DebtPayment) => {
+    const user = requirePerm("pos");
+    const receipt = await watched(runtime, "sale", () => payDebt({ db, cashierId: user.id, input, hdm: runtime.getHdm() }), input.amountAmd);
+    openDrawer(runtime, { receipt });
+    void runtime.sync.syncNow();
+    return receipt;
+  });
+
+  ipcMain.handle("debts:returnPayment", async (_e, receiptId: string) => {
+    requirePerm("pos_return");
+    const receipt = await watched(runtime, "return", () => returnDebtPayment({ db, receiptId: String(receiptId), hdm: runtime.getHdm() }));
+    void runtime.sync.syncNow();
+    return receipt;
   });
 
   ipcMain.handle("checkout:sale", async (_e, input: CheckoutInput) => {

@@ -134,6 +134,14 @@ Decision N 1976-Ն: a receipt with the word `Կանխավճար` is printed at t
 - In Op `10` answers an advance has `saleType: 3`: after a lost answer a sale of the same sum is never taken for it.
 - An advance larger than the sale is refused before printing (`ORDER_OVERPAID`), and more than the rest of the order is never taken (`ADVANCE_AMOUNT`).
 
+### Goods on credit («Հետվճար»)
+
+The sale is printed in full when the goods leave; the part that is not paid goes into `prePaymentAmount`, and a `Կանխավճար` receipt (`mode: 3`) is printed when the customer pays. This is how accountants describe deferred payment on a ՀԴՄ; the decision itself has no separate rule for it, so the feature is off until the owner sets a limit in the card of the customer.
+
+- Limit and debt are checked before printing: `CREDIT_OFF`, `CREDIT_LIMIT`, `CREDIT_AMOUNT`.
+- Returned goods reduce the debt first (`prePaymentAmountForReturn`), money is given back only for the part that was paid.
+- A payment taken by mistake is returned whole with Op `6`, and the debt is as it was.
+
 ### When the device does not answer
 A lost connection after Op 4 or Op 6 does not mean the receipt was not printed. The till writes `fiscal_pending` before printing and removes it in the same transaction that stores the receipt. On silence it reads the next receipt number with Op 10: found with the same total → recorded; the last known receipt is readable and the next is not → not printed (cash only); otherwise the cashier answers from the paper.
 

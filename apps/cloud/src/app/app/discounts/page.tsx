@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
 import { findCustomers, formatAmdAmount, type DiscountRule } from "@marketpro/shared";
 import { ConfirmButton } from "@/components/ConfirmButton";
+import { DebtHistory } from "@/components/DebtHistory";
 import { DiscountRuleForm, type RuleProduct } from "@/components/DiscountRuleForm";
 import { Icon } from "@/components/Icon";
 import { useLocale } from "@/components/LocaleProvider";
@@ -121,7 +122,12 @@ function Cards({ data, person, onPerson, send, act, cost, money }: {
   const { t } = useLocale();
   const [query, setQuery] = useState("");
   const [newPct, setNewPct] = useState(String(data.newCardPct || ""));
-  const rows = query.trim() ? data.customers.filter((c) => findCustomers([c], query).length > 0) : data.customers;
+  const [onlyDebtors, setOnlyDebtors] = useState(false);
+  /** Чей долг раскрыт. */
+  const [open, setOpen] = useState("");
+  const debtors = data.customers.filter((c) => c.debtAmd !== 0);
+  const withDebt = debtors.length > 0 || data.customers.some((c) => c.creditLimitAmd);
+  const rows = (onlyDebtors ? debtors : data.customers).filter((c) => !query.trim() || findCustomers([c], query).length > 0);
   const { visible, left, more } = useMoreRows(rows, query);
   const saveNewPct = () => {
     const pct = Number(newPct.replace(",", ".") || 0);
@@ -146,6 +152,12 @@ function Cards({ data, person, onPerson, send, act, cost, money }: {
             <Icon name="search" />
             <input placeholder={t("disc.findCustomer")} aria-label={t("disc.findCustomer")} value={query} onChange={(e: any) => setQuery(e.target.value)} />
           </label>
+          {debtors.length > 0 ? (
+            <div className="plan-bar">
+              <div className="chips"><button type="button" className={onlyDebtors ? "active" : ""} aria-pressed={onlyDebtors} onClick={() => setOnlyDebtors(!onlyDebtors)}>{t("cr.debtors")}: {debtors.filter((c) => c.debtAmd > 0).length}</button></div>
+              <span>{t("cr.total")}: <b>{money(debtors.reduce((sum, c) => sum + Math.max(0, c.debtAmd), 0))}</b></span>
+            </div>
+          ) : null}
           <div className="table-wrap">
             <table className="table stack report">
               <thead>
@@ -156,23 +168,33 @@ function Cards({ data, person, onPerson, send, act, cost, money }: {
                   <th className="num">{t("disc.pct")}</th>
                   <th className="num">{t("disc.receipts")}</th>
                   <th className="num">{t("disc.bought")}</th>
+                  {withDebt ? <th className="num">{t("cr.debt")}</th> : null}
                   <th aria-label={t("disc.editRule")} />
                 </tr>
               </thead>
               <tbody>
                 {visible.map((row) => (
-                  <tr key={row.id}>
+                  <Fragment key={row.id}>
+                  <tr>
                     <td><b>{row.name}</b>{row.note ? <div className="muted small">{row.note}</div> : null}</td>
                     <td data-label={t("disc.phone")}>{row.phone || "—"}</td>
                     <td data-label={t("disc.code")}>{row.code || "—"}</td>
                     <td data-label={t("disc.pct")} className="num">{row.wholesale ? <span className="tag">{t("wh.tag")}</span> : null} {row.pct || !row.wholesale ? `${row.pct} %` : null}</td>
                     <td data-label={t("disc.receipts")} className="num">{row.receipts}{row.lastAt ? <div className="muted small">{formatDate(row.lastAt)}</div> : null}</td>
                     <td data-label={t("disc.bought")} className="num">{money(row.totalAmd)}</td>
+                    {withDebt ? (
+                      <td data-label={t("cr.debt")} className="num">
+                        {row.debtAmd || row.creditLimitAmd ? <button type="button" className="link-btn" aria-expanded={open === row.id} title={t("cr.history")} onClick={() => setOpen(open === row.id ? "" : row.id)}>{money(Math.abs(row.debtAmd))}</button> : "—"}
+                        {row.debtAmd < 0 ? <div className="muted small">{t("cr.ahead")}</div> : row.creditLimitAmd ? <div className="muted small">/ {money(row.creditLimitAmd)}</div> : null}
+                      </td>
+                    ) : null}
                     <td className="actions">
                       <button type="button" className="icon-btn" aria-label={`${t("disc.editCard")}: ${row.name}`} onClick={() => onPerson(row)}><Icon name="edit" size={18} /></button>
                       <ConfirmButton label={`${t("disc.delete")}: ${row.name}`} sure={t("disc.deleteSure")} onConfirm={() => act({ action: "deleteCustomer", id: row.id })}><Icon name="trash" size={18} /></ConfirmButton>
                     </td>
                   </tr>
+                  {open === row.id ? <tr className="debt-row"><td colSpan={8}><DebtHistory id={row.id} money={money} /></td></tr> : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -188,12 +210,13 @@ function CardForm({ person, pct, send, onClose }: { person?: CustomerRow; pct: n
   const { t } = useLocale();
   const [form, setForm] = useState({ name: person?.name ?? "", phone: person?.phone ?? "", code: person?.code ?? "", note: person?.note ?? "", pct: String(person?.pct ?? (pct || "")) });
   const [wholesale, setWholesale] = useState(Boolean(person?.wholesale));
+  const [limit, setLimit] = useState(String(person?.creditLimitAmd || ""));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    const problem = await send({ action: "customer", customer: { ...form, wholesale, id: person?.id, pct: Number(form.pct.replace(",", ".") || 0) } });
+    const problem = await send({ action: "customer", customer: { ...form, wholesale, creditLimitAmd: Number(limit.replace(/\D/g, "") || 0), id: person?.id, pct: Number(form.pct.replace(",", ".") || 0) } });
     setBusy(false);
     setError(problem);
     if (!problem) onClose();
@@ -213,7 +236,12 @@ function CardForm({ person, pct, send, onClose }: { person?: CustomerRow; pct: n
         {input("code", t("disc.code"), { maxLength: 60, placeholder: t("disc.codePlaceholder"), onKeyDown: (e: any) => { if (e.key === "Enter") e.preventDefault(); } })}
         {input("pct", t("disc.pct"), { required: !wholesale, inputMode: "decimal" })}
         {input("note", t("sup.note"), { maxLength: 300 })}
+        <label className="field">
+          {t("cr.limit")}
+          <input inputMode="numeric" placeholder="0" value={limit} onChange={(e: any) => setLimit(e.target.value.replace(/\D/g, "").slice(0, 9))} />
+        </label>
       </div>
+      <p className="hint">{t("cr.limitHint")}</p>
       <label className="check">
         <input type="checkbox" checked={wholesale} onChange={(e: any) => setWholesale(e.target.checked)} />
         <span>{t("wh.customer")}</span>

@@ -16,7 +16,8 @@ This file defines mandatory rules for **Claude Code**, **Cursor**, and all human
 
 ## 3. Armenia 2027 ՀԴՄ Law (Government Decision N 1727-Լ of 26.11.2026)
 - Every fiscal sale receipt MUST be **itemized** (`mode: 2`). Never print a single-line "Products / Ապրանքներ" summary receipt (`mode: 1`) for retail sales.
-- `mode: 3` is allowed for one thing only: the `Կանխավճար` receipt for an advance on an order. It has no items. The advance is **not** revenue: it lives in `Advance` (cloud) and in `receipts` with type `advance` (till), and the sale that closes the order carries it in `prePaymentAmount`. Cash in the drawer always includes advances.
+- `mode: 3` is allowed only for the `Կանխավճար` receipt: an advance on an order, or a customer paying a debt. It has no items. The advance is **not** revenue: it lives in `Advance` (cloud) and in `receipts` with type `advance` (till), and the sale that closes the order carries it in `prePaymentAmount`. Cash in the drawer always includes advances.
+- Goods on credit are sold only to a customer with `creditLimitAmd > 0` (default 0, set in the cabinet). The sale is an ordinary itemized receipt printed when the goods leave; the unpaid part goes into `prePaymentAmount`, and the later payment is a `mode: 3` receipt without an order.
 - Every fiscal receipt line MUST include:
   - A valid **4-digit `ԱՏԳ ԱԱ`** code (goods) from `data/classifiers/atg_aa_2026_official.json` (1,228 official headings) **OR** a valid **`ԱԴԳՏ`** service code (`NN.NN`, `kind: "service"`) from `data/classifiers/adgt_services_official.json` (322 official service classes).
   - A valid positive integer **tax department (`dep`)** configured on the ՀԴՄ device.
