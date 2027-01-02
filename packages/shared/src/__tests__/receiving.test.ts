@@ -51,6 +51,28 @@ describe("attachScanner", () => {
     expect(listener).toBeNull();
   });
 
+  it("puts a late key back in its place, in a barcode and in a marking code", () => {
+    let listener: ((e: ScanEvent) => void) | null = null;
+    const codes: string[] = [];
+    attachScanner({ addEventListener: (_t, l) => void (listener = l), removeEventListener: () => undefined }, (code) => codes.push(code), () => false);
+    /** Клавиша `late` нажата вовремя, а пришла после шести следующих. */
+    const scan = (text: string, late: number, start: number) => {
+      const keys = [...text, "Enter"].map((char, i) => ({ char, at: start + i * 4 }));
+      keys.splice(late + 6, 0, ...keys.splice(late, 1));
+      for (const { char, at } of keys) {
+        const gs = char === "\u001d";
+        const code = gs ? "BracketRight" : /\d/.test(char) ? `Digit${char}` : char === "Enter" ? char : `Key${char.toUpperCase()}`;
+        listener?.({ key: gs ? "]" : char, code, shiftKey: /^[A-Z]$/.test(char), ctrlKey: gs, altKey: false, metaKey: false, timeStamp: at, preventDefault: () => undefined, stopPropagation: () => undefined });
+      }
+    };
+    const mark = "0104850001000013215AbC12\u001d93dGVz";
+    scan("4850001000037", 0, 1_000);
+    scan("4850001000037", 5, 3_000);
+    scan(mark, 0, 5_000);
+    scan(mark, 19, 7_000);
+    expect(codes).toEqual(["4850001000037", "4850001000037", mark, mark]);
+  });
+
   it("reads the whole code on a phone that handles every key slower than the scanner types", () => {
     vi.useFakeTimers();
     let listener: ((e: ScanEvent) => void) | null = null;

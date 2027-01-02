@@ -56,6 +56,35 @@ export function pressedAt(event: { timeStamp?: number }): number {
   return event.timeStamp || Date.now();
 }
 
+/**
+ * Знаки кода по времени нажатия. Занятый телефон отдаёт первую цифру позже следующих: в порядке прихода
+ * из 4850001… выходило 8500014…, и скан пропадал. Сканер жмёт по порядку, поэтому верим времени.
+ */
+export class TimedText {
+  private chars: Array<{ at: number; char: string }> = [];
+
+  get length(): number {
+    return this.chars.length;
+  }
+
+  add(char: string, at = this.chars.at(-1)?.at ?? 0): void {
+    let place = this.chars.length;
+    while (place > 0 && this.chars[place - 1]!.at > at) place -= 1;
+    this.chars.splice(place, 0, { at, char });
+  }
+
+  clear(): void {
+    this.chars = [];
+  }
+
+  toString(): string {
+    return this.chars.map(({ char }) => char).join("");
+  }
+}
+
+/** Это нажатие не продолжает начатый код: прошло больше `pauseMs`, или часы события другие. */
+export const isNewScan = (nowMs: number, lastAt: number, pauseMs: number): boolean => Math.abs(nowMs - lastAt) > pauseMs;
+
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "CapsLock"]);
 
 /**
@@ -63,22 +92,22 @@ const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "CapsLock"]);
  * сканеры передают по-разному: Ctrl+], F8 или Alt и цифрами 029.
  */
 export class EmarkKeys {
-  private text = "";
+  private readonly text = new TimedText();
   private alt = "";
 
   reset(): void {
-    this.text = "";
+    this.text.clear();
     this.alt = "";
   }
 
   private flushAlt(): void {
     const value = Number(this.alt);
-    if (this.alt && value > 0 && value < 128) this.text += String.fromCharCode(value);
+    if (this.alt && value > 0 && value < 128) this.text.add(String.fromCharCode(value));
     this.alt = "";
   }
 
   /** true: нажатие принадлежит сканеру, программе его отдавать не нужно (Ctrl+], F8, Alt+цифры). */
-  feed(event: ScanKey): boolean {
+  feed(event: ScanKey, at?: number): boolean {
     if (MODIFIERS.has(event.key)) {
       if (event.key === "Alt") this.flushAlt();
       return false;
@@ -91,18 +120,21 @@ export class EmarkKeys {
     this.flushAlt();
     if (event.key === GS || event.key === "F8" || (event.ctrlKey && (event.code === "BracketRight" || event.key === "]"))) {
       // без начатого кода это обычное нажатие человека
-      if (!this.text) return false;
-      this.text += GS;
+      if (!this.text.length) return false;
+      this.text.add(GS, at);
       return true;
     }
-    if (event.key.length === 1 || event.key === "Dead") this.text += physicalChar(event.code, event.shiftKey) ?? (event.key.length === 1 ? event.key : "");
+    if (event.key.length === 1 || event.key === "Dead") {
+      const char = physicalChar(event.code, event.shiftKey) ?? (event.key.length === 1 ? event.key : "");
+      if (char) this.text.add(char, at);
+    }
     return false;
   }
 
   /** Enter: код маркировки, если это он. */
   take(): string | null {
     this.flushAlt();
-    const mark = parseEmark(this.text);
+    const mark = parseEmark(this.text.toString());
     this.reset();
     return mark?.code ?? null;
   }
@@ -110,7 +142,7 @@ export class EmarkKeys {
 
 /** Собирает код, пока сканер «печатает» в поле, и отдаёт его по Enter: цифрами или целиком, если это код маркировки. */
 export class ScanBuffer {
-  private digits = "";
+  private readonly digits = new TimedText();
   private onlyDigits = true;
   private lastAt = 0;
   private readonly mark = new EmarkKeys();
@@ -121,7 +153,7 @@ export class ScanBuffer {
   ) {}
 
   reset(): void {
-    this.digits = "";
+    this.digits.clear();
     this.onlyDigits = true;
     this.lastAt = 0;
     this.mark.reset();
@@ -129,26 +161,26 @@ export class ScanBuffer {
 
   /** Следующий символ начнёт новый код: после паузы или Enter. */
   startsAt(nowMs: number): boolean {
-    return nowMs - this.lastAt > this.maxPauseMs;
+    return isNewScan(nowMs, this.lastAt, this.maxPauseMs);
   }
 
   /** Возвращает код после Enter, если всё введено цифровыми клавишами или это код маркировки; иначе null, и поле читается как текст. */
   feed(event: ScanKey, nowMs: number): string | null {
     if (this.startsAt(nowMs)) this.reset();
-    this.lastAt = nowMs;
+    this.lastAt = Math.max(this.lastAt, nowMs);
     if (event.key === "Enter") {
-      const code = this.mark.take() ?? (this.onlyDigits && this.digits.length >= this.minLength ? this.digits : null);
+      const code = this.mark.take() ?? (this.onlyDigits && this.digits.length >= this.minLength ? this.digits.toString() : null);
       this.reset();
       return code;
     }
-    this.mark.feed(event);
+    this.mark.feed(event, nowMs);
     if (event.key.length !== 1 || event.ctrlKey || event.altKey) {
       if (!MODIFIERS.has(event.key)) this.onlyDigits = false;
       return null;
     }
     const digit = physicalDigit(event.code, event.shiftKey) ?? (/^\d$/.test(event.key) ? event.key : null);
     if (digit === null) this.onlyDigits = false;
-    else this.digits += digit;
+    else this.digits.add(digit, nowMs);
     return null;
   }
 }
