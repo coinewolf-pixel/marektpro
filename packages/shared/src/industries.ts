@@ -1,5 +1,6 @@
 export const RETAIL_INDUSTRY_IDS = [
   "grocery",
+  "bakery",
   "household",
   "cosmetics",
   "auto_parts",
@@ -28,6 +29,7 @@ export interface RetailIndustryDef {
 /** Canonical bilingual retail verticals for MarketPro stores and the shared Master Catalog. */
 export const RETAIL_INDUSTRIES: readonly RetailIndustryDef[] = [
   { id: "grocery", nameHy: "Մթերային / Սուպերմարկետ", nameRu: "Продукты / Супермаркет" },
+  { id: "bakery", nameHy: "Հացի փուռ / Հրուշակեղեն", nameRu: "Пекарня / Кондитерская" },
   { id: "household", nameHy: "Տնտեսական և տան համար", nameRu: "Хозтовары и для дома" },
   { id: "cosmetics", nameHy: "Կոսմետիկա և հիգիենա", nameRu: "Косметика и гигиена" },
   { id: "auto_parts", nameHy: "Ավտոպահեստամասեր", nameRu: "Автозапчасти" },
@@ -67,6 +69,8 @@ export function normalizeIndustries(values: unknown): RetailIndustry[] {
       .replace(/[\s-]+/g, "_");
     if (isRetailIndustry(id) && !out.includes(id)) out.push(id);
   }
+  // хлеб, мука и напитки лежат в общей базе среди продуктов: без них пекарня свой товар не найдёт
+  if (out.includes("bakery") && !out.includes("grocery")) out.push("grocery");
   return out;
 }
 

@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { UNITS, cleanUnit, discountBanned, generateInternalBarcode, needsTillCode, plainBarcode, suggestQuickTile } from "@marketpro/shared";
 import { AtgField } from "@/components/AtgField";
 import { useLocale } from "@/components/LocaleProvider";
+import { useMakesOwn } from "@/components/MakesOwn";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
 import { Icon } from "@/components/Icon";
 import { unitLabel } from "@/lib/units";
@@ -22,6 +23,7 @@ export interface CabinetProduct {
   minStockQty: number;
   wholesalePriceAmd?: number | null;
   wholesaleFromQty?: number;
+  isMaterial?: boolean;
   barcodes: string[];
   weightPlu?: string | null;
   tillCode?: string | null;
@@ -61,6 +63,7 @@ export const EMPTY_PRODUCT = {
   minStockQty: 0,
   wholesalePriceAmd: null as number | null,
   wholesaleFromQty: 0,
+  isMaterial: false,
   barcodes: "",
   weightPlu: "",
   tillCode: "",
@@ -84,6 +87,7 @@ export function productToForm(product: CabinetProduct): ProductForm {
     minStockQty: product.minStockQty,
     wholesalePriceAmd: product.wholesalePriceAmd ?? null,
     wholesaleFromQty: product.wholesaleFromQty ?? 0,
+    isMaterial: Boolean(product.isMaterial),
     barcodes: product.barcodes.join(", "),
     weightPlu: product.weightPlu ?? "",
     tillCode: product.tillCode ?? "",
@@ -119,6 +123,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
   onSaved: (product: CabinetProduct) => Promise<void> | void;
 }) {
   const { t, locale } = useLocale();
+  const makesOwn = useMakesOwn();
   const [form, setForm] = useState(initial);
   const [camera, setCamera] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -319,6 +324,13 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
               <input value={form.brand} maxLength={80} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, brand: e.target.value })} />
             </label>
             <AtgField value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
+            {makesOwn || form.isMaterial ? (
+              <label className="check wide">
+                <input type="checkbox" checked={form.isMaterial} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, isMaterial: e.target.checked, isQuickTile: false })} />
+                {t("prod.isMaterial")}
+              </label>
+            ) : null}
+            {form.isMaterial ? null : (
             <label className="field">
               {t("products.price")}
               <input
@@ -329,6 +341,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                 onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, salePriceAmd: Number(e.target.value) })}
               />
             </label>
+            )}
             {canCost ? (
               <label className="field">
                 {t("products.cost")}
@@ -341,7 +354,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                 />
               </label>
             ) : null}
-            {discountBanned(form.adgCode) ? null : (
+            {form.isMaterial || discountBanned(form.adgCode) ? null : (
               <>
                 <label className="field">
                   {t("wh.price")}
@@ -372,6 +385,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                 ) : null}
               </>
             )}
+            {form.isMaterial ? null : (
             <label className="field" title={t("codes.fieldHint")}>
               {t("codes.field")}
               <input
@@ -382,6 +396,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                 onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, tillCode: e.target.value.replace(/\D/g, "") })}
               />
             </label>
+            )}
             <label className="field">
               {t("products.sku")}
               <input value={form.sku} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, sku: e.target.value })} />
@@ -397,7 +412,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
                 value={form.minStockQty || ""}
                 onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, minStockQty: Math.max(0, Number(e.target.value) || 0) })}
               />
-              <span className="muted small">{t("products.minStockHint")}</span>
+              {form.isMaterial ? null : <span className="muted small">{t("products.minStockHint")}</span>}
             </label>
             <label className="field">
               {t("products.unit")}
@@ -417,26 +432,30 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
               />
               {t("products.searchAllVerticals")}
             </label>
-            <label className="field">
-              {t("products.plu")}
-              <input value={form.weightPlu} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, weightPlu: e.target.value })} />
-            </label>
-            <label className="field">
-              {t("products.dep")}
-              <input
-                type="number"
-                value={form.dep}
-                onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, dep: Number(e.target.value) })}
-              />
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.isQuickTile}
-                onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, isQuickTile: e.target.checked })}
-              />
-              {t("products.quickTile")}
-            </label>
+            {form.isMaterial ? null : (
+              <>
+                <label className="field">
+                  {t("products.plu")}
+                  <input value={form.weightPlu} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, weightPlu: e.target.value })} />
+                </label>
+                <label className="field">
+                  {t("products.dep")}
+                  <input
+                    type="number"
+                    value={form.dep}
+                    onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, dep: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={form.isQuickTile}
+                    onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, isQuickTile: e.target.checked })}
+                  />
+                  {t("products.quickTile")}
+                </label>
+              </>
+            )}
           </div>
           {catalogHits.length > 0 ? (
             <div className="hits">

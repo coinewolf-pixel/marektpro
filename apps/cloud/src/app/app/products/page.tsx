@@ -149,7 +149,7 @@ export default function ProductsPage() {
                     {doubts.has(p.id) ? <span className="tag warn">{p.adgCode}</span> : p.adgCode} / {p.dep}
                   </td>
                   <td data-label={t("products.price")} className="num strong">
-                    {money(p.salePriceAmd)}
+                    {p.isMaterial ? <span className="tag">{t("prod.materialTag")}</span> : money(p.salePriceAmd)}
                     {p.wholesalePriceAmd ? <div className="muted small">{t("wh.tag")} {money(p.wholesalePriceAmd)}{p.wholesaleFromQty ? ` · ${p.wholesaleFromQty}+` : ""}</div> : null}
                   </td>
                   {canCost ? (

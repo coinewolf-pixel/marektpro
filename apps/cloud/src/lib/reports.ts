@@ -133,6 +133,8 @@ export interface StockRow {
   writtenOffQty: number;
   /** Перемещения между филиалами: плюс пришло, минус ушло. */
   movedQty: number;
+  /** Своё производство: плюс это приготовили, минус это ушло на другое. */
+  madeQty: number;
   /** Излишек или недостача по пересчётам. */
   countedQty: number;
   closingQty: number;
@@ -259,7 +261,7 @@ async function stockFacts(where: Where, fromIso: string, toIso: string): Promise
         .filter((m) => m.createdAt >= fromIso)
         .map((m): StockFact => {
           const blind = m.type === "inventory" && m.beforeQty == null;
-          return { productId: m.productId, kind: m.id.includes(":cancel:") ? "cancel" : m.type, after: m.createdAt >= toIso, qty: blind ? 0 : m.type === "inventory" ? m.qty - m.beforeQty! : m.qty, unknown: blind ? 1 : 0 };
+          return { productId: m.productId, kind: m.type === "writeoff" && m.id.includes(":cancel:") ? "cancel" : m.type, after: m.createdAt >= toIso, qty: blind ? 0 : m.type === "inventory" ? m.qty - m.beforeQty! : m.qty, unknown: blind ? 1 : 0 };
         }),
     ];
     return addUp(rows, ["productId", "kind", "after"], ["qty", "unknown"]);
@@ -274,7 +276,7 @@ async function stockFacts(where: Where, fromIso: string, toIso: string): Promise
       WHERE r."storeId" = ${where.storeId} AND r."createdAt" >= ${from} ${where.branchId ? Prisma.sql`AND r."branchId" = ${where.branchId}` : Prisma.empty}
       GROUP BY i."productId", r."type", 3`,
     client.$queryRaw<StockFact[]>`
-      SELECT m."productId", CASE WHEN m."id" LIKE '%:cancel:%' THEN 'cancel' ELSE m."type"::text END AS "kind", m."createdAt" >= ${to} AS "after",
+      SELECT m."productId", CASE WHEN m."type"::text = 'writeoff' AND m."id" LIKE '%:cancel:%' THEN 'cancel' ELSE m."type"::text END AS "kind", m."createdAt" >= ${to} AS "after",
         COALESCE(SUM(CASE WHEN m."type" = 'inventory' THEN m."qty" - m."beforeQty" ELSE m."qty" END), 0)::float8 AS "qty",
         (COUNT(*) FILTER (WHERE m."type" = 'inventory' AND m."beforeQty" IS NULL))::int AS "unknown"
       FROM "StockMove" m
@@ -372,7 +374,7 @@ export async function salesReport(storeId: string, period: Period, branchId?: st
   };
 }
 
-const EFFECT: Record<StockFact["kind"], 1 | -1> = { receive: 1, return: 1, transfer_in: 1, inventory: 1, sale: -1, writeoff: -1, transfer_out: -1, supplier_return: -1, cancel: -1 };
+const EFFECT: Record<StockFact["kind"], 1 | -1> = { receive: 1, return: 1, transfer_in: 1, inventory: 1, sale: -1, writeoff: -1, transfer_out: -1, supplier_return: -1, cancel: -1, produce_in: 1, produce_out: -1 };
 
 export async function stockReport(storeId: string, period: Period, branchId?: string | null): Promise<StockRow[]> {
   const { where } = await placeOf(storeId, branchId);
@@ -405,6 +407,7 @@ export async function stockReport(storeId: string, period: Period, branchId?: st
         soldQty: roundQty(inside("sale")),
         writtenOffQty: roundQty(inside("writeoff")),
         movedQty: roundQty(inside("transfer_in") - inside("transfer_out")),
+        madeQty: roundQty(inside("produce_in") - inside("produce_out")),
         countedQty: roundQty(inside("inventory")),
         closingQty: closing,
         salePriceAmd,

@@ -29,6 +29,7 @@ export interface DbScope {
   discounts?: boolean;
   /** Партии, за сроком которых ещё следим. Пустой объект: операция только добавляет новые. */
   batches?: true | { deliveries?: string[] };
+  recipes?: true;
   /** Записи журнала действий за этот срок. Дописать новую можно и без этого. */
   actions?: { from: string; to: string };
   /** События касс. */
@@ -80,7 +81,7 @@ export interface SalesPick {
   cashOps?: string[];
 }
 
-type Heavy = "products" | "branchStock" | "shifts" | "receipts" | "cashOps" | "stockMoves" | "deliveries" | "suppliers" | "supplierPayments" | "supplierItems" | "expenses" | "moneyLines" | "taxQuarters" | "discountRules" | "customers" | "productBatches" | "syncEvents" | "queues" | "masterCatalog" | "emailOtps" | "consents";
+type Heavy = "products" | "branchStock" | "shifts" | "receipts" | "cashOps" | "stockMoves" | "deliveries" | "suppliers" | "supplierPayments" | "supplierItems" | "expenses" | "moneyLines" | "taxQuarters" | "discountRules" | "customers" | "productBatches" | "recipes" | "syncEvents" | "queues" | "masterCatalog" | "emailOtps" | "consents";
 
 /** Таблицы, которых нет в запросе операции. */
 export function absentTables(scope: DbScope): Set<Heavy> {
@@ -96,6 +97,7 @@ export function absentTables(scope: DbScope): Set<Heavy> {
   need(scope.money, "expenses", "moneyLines", "taxQuarters");
   need(scope.discounts, "discountRules", "customers");
   need(scope.batches, "productBatches");
+  need(scope.recipes, "recipes");
   need(scope.events, "syncEvents");
   need(scope.queues, "queues");
   need(scope.catalog, "masterCatalog");
@@ -240,6 +242,7 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
     taxQuarters: scope.money ? db.taxQuarters.filter(own) : [],
     discountRules: scope.discounts ? db.discountRules.filter(own) : [],
     customers: scope.discounts ? db.customers.filter(own) : [],
+    recipes: scope.recipes ? db.recipes.filter(own) : [],
     productBatches: db.productBatches.filter((b) => own(b) && !b.closedAt && (scope.batches === true || Boolean(b.deliveryId && has(scope.batches?.deliveries, b.deliveryId)))),
     actions: scope.actions ? db.actions.filter((a) => own(a) && a.at >= scope.actions!.from && a.at < scope.actions!.to) : [],
     syncEvents: events,

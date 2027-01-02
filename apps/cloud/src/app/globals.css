@@ -1056,3 +1056,17 @@ a.stat:hover { border-color: var(--blue); }
 .order-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .order-head h2 { margin: 0 0 2px; }
 .dash-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+
+/* своё производство */
+.recipe-form h3 { margin: 18px 0 10px; }
+.recipe-form .plan-add + .hint { margin-top: 10px; max-width: none; }
+.recipe-form .scanbox { margin-top: 10px; }
+.recipe-form .scanbox .search-box { min-height: 46px; border-width: 1px; }
+.recipe-form .scanbox .search-box input { min-height: 42px; font-size: 16px; }
+.recipe-form .plan-add .field .row input, .recipe-form .plan-add > .field > input { width: 110px; }
+.recipe-cost { margin-top: 14px; }
+.recipe .order-head { margin-bottom: 6px; }
+label.tax-kind { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
+.tax-kind select { flex: none; width: 190px; min-height: 42px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--well); color: var(--text); font: inherit; font-size: 15px; }
+@media (max-width: 720px) { label.tax-kind { flex-wrap: wrap; } .tax-kind select { order: 3; width: 100%; } }
+.delivery-lines ul + p { margin-top: 14px; }

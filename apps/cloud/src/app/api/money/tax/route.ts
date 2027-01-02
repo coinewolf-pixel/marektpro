@@ -17,9 +17,12 @@ export async function GET(request: Request) {
     const store = await getStore(session.storeId);
     const regime = store?.taxRegime ?? "turnover";
     if (regime !== "turnover" && params.get("format") === "xlsx") return jsonError("invalid_action", 400);
-    if (regime !== "turnover") return ok({ regime, report: null, leftBeforeAmd: 0 });
+    if (regime !== "turnover") return ok({ regime, report: null, leftBeforeAmd: 0, makeLeftBeforeAmd: 0 });
     const report = await quarterTax(session.storeId, quarter);
-    if (params.get("format") !== "xlsx") return ok({ regime, report, leftBeforeAmd: await leftBefore(session.storeId, quarter) });
+    if (params.get("format") !== "xlsx") {
+      const left = await leftBefore(session.storeId, quarter);
+      return ok({ regime, report, leftBeforeAmd: left.trade, makeLeftBeforeAmd: left.make });
+    }
     const asked = params.get("locale");
     const locale: Locale = isLocale(asked) ? asked : "hy";
     const t = (key: CloudI18nKey) => ct(locale, key);
