@@ -487,6 +487,8 @@ model Recipe {
   lines     Json
   /// Сколько дней готовый товар годен; пусто: за сроком не следим.
   shelfDays Int?
+  /// Что напечатать на упаковке: { composition, netto, note, maker }.
+  label     Json?
   deletedAt DateTime?
   updatedAt DateTime  @default(now())
 

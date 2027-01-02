@@ -6,11 +6,13 @@ import { BranchFilter, branchQuery, readStoredBranch, type BranchOption } from "
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Icon } from "@/components/Icon";
 import { useLocale } from "@/components/LocaleProvider";
+import { LabelPanel } from "@/components/LabelPanel";
 import { NumberInput } from "@/components/NumberInput";
 import type { CabinetProduct } from "@/components/ProductDrawer";
 import { RecipeForm } from "@/components/RecipeForm";
 import { useAutoRefresh } from "@/components/useAutoRefresh";
 import { formatDateTime } from "@/lib/format";
+import { dayOf } from "@/lib/period";
 import type { ProductionLine, ProductionRow, RecipeRow } from "@/lib/production";
 import { unitLabel } from "@/lib/units";
 
@@ -30,6 +32,9 @@ export default function ProductionPage() {
   const [branchId, setBranchId] = useState("all");
   const [tomorrow, setTomorrow] = useState(false);
   const [recipes, setRecipes] = useState<RecipeRow[] | null>(null);
+  const [maker, setMaker] = useState("");
+  /** Рецепт, для которого открыта печать этикетки. */
+  const [labelFor, setLabelFor] = useState("");
   const [products, setProducts] = useState<CabinetProduct[]>([]);
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [log, setLog] = useState<ProductionRow[] | null>(null);
@@ -53,8 +58,11 @@ export default function ProductionPage() {
     const query = branchQuery(branchId);
     const join = query ? "&" : "?";
     const [list, docs] = await Promise.all([fetch(`/api/production${query}${join}day=${tomorrow ? "tomorrow" : "today"}`).catch(() => null), fetch(`/api/production${query}${join}list=1`).catch(() => null)]);
-    if (list?.ok) setRecipes(((await list.json()) as { recipes: RecipeRow[] }).recipes);
-    else setMessage({ bad: true, text: t("error.network") });
+    if (list?.ok) {
+      const data = (await list.json()) as { recipes: RecipeRow[]; maker: string };
+      setRecipes(data.recipes);
+      setMaker(data.maker);
+    } else setMessage({ bad: true, text: t("error.network") });
     if (docs?.ok) setLog(((await docs.json()) as { documents: ProductionRow[] }).documents);
   }, [branchId, tomorrow, t]);
   const loadGoods = useCallback(async () => {
@@ -222,6 +230,9 @@ export default function ProductionPage() {
                   </p>
                 </div>
                 <span className="row">
+                  <button type="button" className="icon-btn" aria-expanded={labelFor === row.id} aria-label={`${t("pack.title")}: ${name(row)}`} title={t("pack.title")} onClick={() => setLabelFor(labelFor === row.id ? "" : row.id)}>
+                    <Icon name="printer" size={18} />
+                  </button>
                   <button type="button" className="icon-btn" aria-label={`${t("prod.editRecipe")}: ${name(row)}`} onClick={() => setEditing(row)}>
                     <Icon name="edit" size={18} />
                   </button>
@@ -231,22 +242,25 @@ export default function ProductionPage() {
                 </span>
               </div>
               <p>{row.lines.map((line) => `${name(line)} ${many(line.qty, line.unit)}`).join(", ")}</p>
+              {labelFor === row.id ? <LabelPanel recipe={row} maker={maker} madeOn={dayOf(Date.now())} copies={row.unit === "հատ" ? row.yieldQty : 1} onSave={send} onClose={() => setLabelFor("")} /> : null}
             </article>
           ))}
         </section>
       ) : null}
 
-      {log && tab === "log" ? <Log rows={log} canCost={canCost} onCancel={async () => void (await Promise.all([load(), loadGoods()]))} /> : null}
+      {log && tab === "log" ? <Log rows={log} canCost={canCost} recipes={recipes ?? []} maker={maker} onSave={send} onCancel={async () => void (await Promise.all([load(), loadGoods()]))} /> : null}
     </div>
   );
 }
 
-function Log({ rows, canCost, onCancel }: { rows: ProductionRow[]; canCost: boolean; onCancel: () => Promise<void> }) {
+function Log({ rows, canCost, recipes, maker, onSave, onCancel }: { rows: ProductionRow[]; canCost: boolean; recipes: RecipeRow[]; maker: string; onSave: (body: object) => Promise<string>; onCancel: () => Promise<void> }) {
   const { t, locale } = useLocale();
   const [open, setOpen] = useState<{ id: string; made: ProductionLine[]; used: ProductionLine[] } | null>(null);
   const [error, setError] = useState("");
+  const [labelFor, setLabelFor] = useState("");
   const url = (id: string) => `/api/production/${encodeURIComponent(id)}`;
   async function show(id: string) {
+    setLabelFor("");
     if (open?.id === id) return setOpen(null);
     const res = await fetch(url(id)).catch(() => null);
     setError(res?.ok ? "" : t("error.network"));
@@ -258,16 +272,27 @@ function Log({ rows, canCost, onCancel }: { rows: ProductionRow[]; canCost: bool
     setOpen(null);
     await onCancel();
   }
-  const lines = (title: string, list: ProductionLine[]) => (
+  /** Кнопка есть только у готового, у которого рецепт ещё живой. */
+  const lines = (title: string, list: ProductionLine[], madeOn?: string) => (
     <>
       <p className="muted small">{title}</p>
       <ul>
-        {list.map((line) => (
-          <li key={line.productId}>
-            <span className="grow">{(locale === "hy" ? line.nameHy : line.nameRu) || line.nameHy}</span>
-            <span>{line.qty} {unitLabel(line.unit, t)}</span>
-          </li>
-        ))}
+        {list.map((line) => {
+          const recipe = madeOn ? recipes.find((r) => r.productId === line.productId) : undefined;
+          const title = (locale === "hy" ? line.nameHy : line.nameRu) || line.nameHy;
+          return (
+            <li key={line.productId} className={recipe ? "with-label" : ""}>
+              <span className="grow">{title}</span>
+              <span>{line.qty} {unitLabel(line.unit, t)}</span>
+              {recipe ? (
+                <button type="button" className="icon-btn" aria-expanded={labelFor === recipe.id} aria-label={`${t("pack.title")}: ${title}`} title={t("pack.title")} onClick={() => setLabelFor(labelFor === recipe.id ? "" : recipe.id)}>
+                  <Icon name="printer" size={18} />
+                </button>
+              ) : null}
+              {recipe && labelFor === recipe.id ? <LabelPanel recipe={recipe} maker={maker} madeOn={madeOn!} copies={line.unit === "հատ" ? line.qty : 1} onSave={onSave} onClose={() => setLabelFor("")} /> : null}
+            </li>
+          );
+        })}
       </ul>
     </>
   );
@@ -287,7 +312,7 @@ function Log({ rows, canCost, onCancel }: { rows: ProductionRow[]; canCost: bool
           </button>
           {open?.id === row.id ? (
             <div className="delivery-lines">
-              {lines(t("prod.made"), open.made)}
+              {lines(t("prod.made"), open.made, row.canceledAt ? undefined : dayOf(Date.parse(row.createdAt)))}
               {lines(t("prod.used"), open.used)}
               {row.canceledAt ? null : (
                 <div className="delivery-cancel">

@@ -9,7 +9,7 @@ import { addDays, dayOf, dayStartIso } from "./period";
 import { mutateDb, readDb } from "./persistence";
 import { getPrismaClient } from "./prisma-client";
 import { recipeCost } from "./recipe-cost";
-import type { DatabaseShape, Delivery, Product, Recipe, StockMoveType } from "./types";
+import type { DatabaseShape, Delivery, Product, Recipe, RecipeLabel, StockMoveType } from "./types";
 
 const LINES_MAX = 60;
 const QTY_MAX = 1_000_000;
@@ -30,6 +30,9 @@ export interface RecipeRow {
   unit: string;
   yieldQty: number;
   shelfDays: number | null;
+  label: RecipeLabel | null;
+  barcode: string;
+  tillCode: string;
   lines: Array<{ productId: string; nameHy: string; nameRu: string; unit: string; qty: number; stockQty: number; costPriceAmd: number | null }>;
   /** Себестоимость единицы; null: у какого-то продукта нет закупочной цены. */
   unitCostAmd: number | null;
@@ -86,7 +89,7 @@ export async function listRecipes(storeId: string, branchId: string | null, day 
       const card = cards.get(r.productId);
       if (!card?.isActive) return [];
       return [{
-        id: r.id, productId: r.productId, nameHy: card.nameHy, nameRu: card.nameRu, unit: card.unit, yieldQty: r.yieldQty, shelfDays: r.shelfDays, salePriceAmd: card.salePriceAmd, stockQty: roundQty(card.stockQty),
+        id: r.id, productId: r.productId, nameHy: card.nameHy, nameRu: card.nameRu, unit: card.unit, yieldQty: r.yieldQty, shelfDays: r.shelfDays, label: r.label, barcode: card.barcodes[0] ?? "", tillCode: card.tillCode ?? "", salePriceAmd: card.salePriceAmd, stockQty: roundQty(card.stockQty),
         usualQty: usual.get(r.productId) ?? null, unitCostAmd: recipeCost(r, (id) => cards.get(id)?.costPriceAmd ?? null),
         lines: r.lines.map((line) => {
           const item = cards.get(line.productId);
@@ -126,8 +129,29 @@ export async function saveRecipe(storeId: string, input: RecipeInput): Promise<v
     const fresh = { yieldQty, shelfDays, lines: [...merged].map(([id, qty]) => ({ productId: id, qty })), deletedAt: null, updatedAt: nowIso() };
     const old = db.recipes.find((r) => r.productId === productId);
     if (old) Object.assign(old, fresh);
-    else db.recipes.push({ id: newId(), storeId, productId, ...fresh });
+    else db.recipes.push({ id: newId(), storeId, productId, label: null, ...fresh });
   });
+}
+
+const LABEL_MAX = { composition: 1200, netto: 40, note: 800, maker: 240 } as const;
+
+/** Тексты этикетки: вписали один раз, дальше печатаются сами. */
+export async function saveLabel(storeId: string, id: string, input: Partial<Record<keyof RecipeLabel, unknown>>): Promise<void> {
+  const text = (key: keyof RecipeLabel) => String(input[key] ?? "").trim().slice(0, LABEL_MAX[key]);
+  const label: RecipeLabel = { composition: text("composition"), netto: text("netto"), note: text("note"), maker: text("maker") };
+  await mutateDb({ store: storeId, recipes: true }, (db) => {
+    const recipe = db.recipes.find((r) => r.id === id && live(r));
+    if (!recipe) throw new DomainError("not_found", 404);
+    Object.assign(recipe, { label, updatedAt: nowIso() });
+  });
+}
+
+/** Кто и где делает: название фирмы и адрес магазина. Адрес производства может быть другим, его правят на этикетке. */
+export async function makerOf(storeId: string, branchId: string | null): Promise<string> {
+  const db = await readDb({ store: storeId });
+  const store = db.stores.find((s) => s.id === storeId);
+  const branch = db.branches.find((b) => b.id === branchId) ?? db.branches[0];
+  return [db.organizations.find((o) => o.id === store?.organizationId)?.name || store?.name, branch?.address || store?.address].filter(Boolean).join(", ");
 }
 
 export async function deleteRecipe(storeId: string, id: string): Promise<void> {

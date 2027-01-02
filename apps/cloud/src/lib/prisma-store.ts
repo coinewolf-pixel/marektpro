@@ -588,7 +588,7 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
   }));
   db.customers = customers.map((row) => ({ ...row, pct: num(row.pct), createdAt: isoReq(row.createdAt), updatedAt: isoReq(row.updatedAt) }));
   db.productBatches = productBatches.map((row) => ({ ...row, qty: num(row.qty), closedAt: iso(row.closedAt), createdAt: isoReq(row.createdAt) }));
-  db.recipes = recipes.map((row) => ({ ...row, yieldQty: num(row.yieldQty), lines: row.lines as unknown as Recipe["lines"], deletedAt: iso(row.deletedAt), updatedAt: isoReq(row.updatedAt) }));
+  db.recipes = recipes.map((row) => ({ ...row, yieldQty: num(row.yieldQty), lines: row.lines as unknown as Recipe["lines"], label: row.label as unknown as Recipe["label"], deletedAt: iso(row.deletedAt), updatedAt: isoReq(row.updatedAt) }));
   db.syncEvents = syncEvents.map((row) => ({
     id: row.id,
     idempotencyKey: row.idempotencyKey,
@@ -1156,7 +1156,7 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
   }
   for (const row of snapshot.recipes) {
     const { id, storeId, productId, deletedAt, ...rest } = row;
-    const fresh = { ...rest, lines: row.lines as unknown as Prisma.InputJsonValue, deletedAt: deletedAt ? new Date(deletedAt) : null, updatedAt: new Date(row.updatedAt) };
+    const fresh = { ...rest, lines: row.lines as unknown as Prisma.InputJsonValue, label: row.label ? (row.label as unknown as Prisma.InputJsonValue) : Prisma.DbNull, deletedAt: deletedAt ? new Date(deletedAt) : null, updatedAt: new Date(row.updatedAt) };
     await client.recipe.upsert({ where: { id }, create: { id, storeId, productId, ...fresh }, update: fresh });
   }
   for (const row of snapshot.customers) {

@@ -346,6 +346,14 @@ export interface Customer extends CustomerCard {
 }
 
 /** Что уходит на свой товар. */
+/** Что напечатать на упаковке. Пустой состав: берём из рецепта. */
+export interface RecipeLabel {
+  composition: string;
+  netto: string;
+  note: string;
+  maker: string;
+}
+
 export interface Recipe {
   id: string;
   storeId: string;
@@ -355,6 +363,7 @@ export interface Recipe {
   lines: Array<{ productId: string; qty: number }>;
   /** Сколько дней годен готовый товар; null: за сроком не следим. */
   shelfDays: number | null;
+  label: RecipeLabel | null;
   deletedAt: string | null;
   updatedAt: string;
 }

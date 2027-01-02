@@ -1,7 +1,7 @@
 import { hasPermission } from "@marketpro/shared";
 import { branchParam, handleDomain, ok, readJson } from "@/lib/api";
 import { addDays, dayOf } from "@/lib/period";
-import { deleteRecipe, listProduction, listRecipes, produce, saveRecipe, type ProduceInput, type RecipeInput } from "@/lib/production";
+import { deleteRecipe, listProduction, listRecipes, makerOf, produce, saveLabel, saveRecipe, type ProduceInput, type RecipeInput } from "@/lib/production";
 import { jsonError, requirePermission, scopedBranchId } from "@/lib/rbac-http";
 
 /** Закупочные цены и себестоимость видит не каждый, кто работает со складом. */
@@ -18,13 +18,14 @@ export async function GET(request: Request) {
     }
     const day = addDays(dayOf(Date.now()), url.searchParams.get("day") === "tomorrow" ? 1 : 0);
     const recipes = await listRecipes(session.storeId, branchId, day);
-    return ok({ recipes: canCost ? recipes : recipes.map((r) => ({ ...r, unitCostAmd: null, lines: r.lines.map((line) => ({ ...line, costPriceAmd: null })) })) });
+    const maker = await makerOf(session.storeId, branchId);
+    return ok({ maker, recipes: canCost ? recipes : recipes.map((r) => ({ ...r, unitCostAmd: null, lines: r.lines.map((line) => ({ ...line, costPriceAmd: null })) })) });
   } catch (error) {
     return handleDomain(error);
   }
 }
 
-type Body = ({ action: "recipe" } & RecipeInput) | { action: "deleteRecipe"; id?: string } | ({ action: "produce" } & ProduceInput);
+type Body = ({ action: "recipe" } & RecipeInput) | { action: "deleteRecipe"; id?: string } | { action: "label"; id?: string; label?: Record<string, unknown> } | ({ action: "produce" } & ProduceInput);
 
 export async function POST(request: Request) {
   const session = requirePermission(request, "stock");
@@ -33,6 +34,7 @@ export async function POST(request: Request) {
     const body = await readJson<Body>(request);
     if (body.action === "recipe") await saveRecipe(session.storeId, body);
     else if (body.action === "deleteRecipe") await deleteRecipe(session.storeId, String(body.id ?? ""));
+    else if (body.action === "label") await saveLabel(session.storeId, String(body.id ?? ""), body.label ?? {});
     else if (body.action === "produce") {
       const doc = await produce(session.storeId, { ...body, branchId: scopedBranchId(session, body.branchId), author: session.name });
       return ok({ id: doc.id, number: doc.number });
