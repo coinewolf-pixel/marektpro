@@ -51,6 +51,12 @@ jobs:
       - name: Build the base
         run: node --no-warnings --max-old-space-size=6000 tools/barcodes/build.ts src barcodes.db
 
+      # марка → вид товара и латинские слова-марки: нужны те же правила, что у сайта, поэтому шаг идёт с пакетами проекта
+      - name: Learn from the base
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx tsx tools/barcodes/kinds.ts barcodes.db
+
       - name: Pack
         run: |
           FILE=barcodes.db.gz

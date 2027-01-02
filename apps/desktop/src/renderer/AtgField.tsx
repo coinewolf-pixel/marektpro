@@ -7,11 +7,15 @@ import { dt } from "./i18n";
  * Код ԱՏԳ товара: подбирается по названию одним нажатием, ищется по цифрам и обычным словам,
  * а выбранный код сразу показывает своё официальное название. Работает без интернета.
  */
-export function AtgField({ locale, value, nameHy, nameRu, onChange, onValid }: {
+const NOTHING: readonly ClassifierHit[] = [];
+
+export function AtgField({ locale, value, nameHy, nameRu, near = NOTHING, onChange, onValid }: {
   locale: Locale;
   value: string;
   nameHy: string;
   nameRu: string;
+  /** Коды других товаров этой фирмы: показываем, если название ничего не подсказало. */
+  near?: readonly ClassifierHit[];
   onChange: (code: string) => void;
   /** Код есть в официальном списке: без этого товар не сохраняется. */
   onValid: (valid: boolean) => void;
@@ -82,9 +86,10 @@ export function AtgField({ locale, value, nameHy, nameRu, onChange, onValid }: {
     setHits([]);
     onChange(hit.code);
   };
-  const list = (items: ClassifierHit[], className: string) => (
+  const list = (items: readonly ClassifierHit[], className: string) => (
     <div className={className}>
       {items === suggested && <span className="muted">{dt(locale, "atg.suggested")}</span>}
+      {items === near && <span className="muted">{dt(locale, "atg.near")}</span>}
       {items.map((hit) => (
         <button key={hit.code} type="button" onClick={() => pick(hit)}><b>{hit.code}</b> {title(hit)}</button>
       ))}
@@ -106,6 +111,7 @@ export function AtgField({ locale, value, nameHy, nameRu, onChange, onValid }: {
         </div>
       )}
       {suggested.length > 0 && hits.length === 0 && list(suggested, "atg-list")}
+      {!code && suggested.length === 0 && near.length > 0 && hits.length === 0 && list(near, "atg-list")}
       {hits.length > 0 && list(hits, "atg-list scroll")}
       {!code && (
         <>

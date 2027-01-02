@@ -16,15 +16,19 @@ const fetchHits = (source: string, query: string) =>
     .then((d: { items: AtgHit[] }) => d.items)
     .catch(() => [] as AtgHit[]);
 
+const NOTHING: readonly AtgHit[] = [];
+
 /**
  * Код ԱՏԳ товара: подбирается по названию одним нажатием, ищется по цифрам и обычным словам,
  * а выбранный код сразу показывает своё официальное название.
  */
-export function AtgField({ value, nameHy, nameRu, onChange, source = "/api/classifiers" }: {
+export function AtgField({ value, nameHy, nameRu, onChange, near = NOTHING, source = "/api/classifiers" }: {
   value: string;
   nameHy: string;
   nameRu: string;
   onChange: (code: string) => void;
+  /** Коды других товаров этой фирмы: показываем, если название ничего не подсказало. */
+  near?: readonly AtgHit[];
   /** Администратор ищет через свой адрес: у него нет магазина. */
   source?: string;
 }) {
@@ -41,6 +45,7 @@ export function AtgField({ value, nameHy, nameRu, onChange, source = "/api/class
   const title = (hit: AtgHit) => (locale === "hy" ? hit.nameHy : hit.nameRu) || hit.nameHy;
   const code = value.trim();
   const full = /^\d{4}$|^\d{2}\.\d{2}$/.test(code);
+  const offered = suggested.length > 0 || code ? suggested : near;
 
   // подсказка по названию: пока код не выбран
   useEffect(() => {
@@ -132,10 +137,10 @@ export function AtgField({ value, nameHy, nameRu, onChange, source = "/api/class
           </button>
         </div>
       ) : null}
-      {suggested.length > 0 && hits.length === 0 ? (
+      {offered.length > 0 && hits.length === 0 ? (
         <div className="atg-list">
-          <span className="muted small">{t("atg.suggested")}</span>
-          {suggested.map((hit) => (
+          <span className="muted small">{t(suggested.length > 0 ? "atg.suggested" : "atg.near")}</span>
+          {offered.map((hit) => (
             <button key={hit.code} type="button" onClick={() => pick(hit)}>
               <b>{hit.code}</b> {title(hit)}
             </button>

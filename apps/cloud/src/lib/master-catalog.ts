@@ -10,7 +10,7 @@ import {
   translateName,
   type RetailIndustry,
 } from "@marketpro/shared";
-import { isOfficialAtgGoodsCode, sureForName, sureForRussian, sureForShelf } from "./classifiers";
+import { isOfficialAtgGoodsCode, sureForName, sureForRussian, sureForShelf, suggestForName } from "./classifiers";
 import {
   catalogTemplateCsv,
   parseCatalogCsv,
@@ -27,8 +27,9 @@ import { DomainError } from "./domain-error";
 import { newId, nowIso } from "./ids";
 import { getPrismaClient } from "./prisma-client";
 import { catalogStamp } from "./prisma-store";
+import { armenian, cardNames, latinOnly } from "./card-name";
 import { checkedCode, completed, vague } from "./catalog-check";
-import { brandInName, inArmenian, isFreeSource, lookupOpenCatalog, wholeInArmenian, type OpenProduct } from "./open-catalog";
+import { atgForBrand, brandInName, guessBrand, inArmenian, isFreeSource, lookupOpenCatalog, wholeInArmenian, type OpenProduct } from "./open-catalog";
 import { mutateDb, readDb } from "./persistence";
 import type { StoreIndustryProfile } from "@marketpro/shared";
 import type { DatabaseShape, MasterCatalogItem, Product, PublicMasterCatalogItem, Store } from "./types";
@@ -96,23 +97,29 @@ export function toPublicCatalogItem(item: MasterCatalogItem): PublicMasterCatalo
   };
 }
 
-const armenian = (name: string) => /[ա-և]/i.test(name);
-/** Название, которое в Армении прочтёт не каждый продавец: только латиница. */
-const latinOnly = (name: string) => !/[\p{Script=Cyrillic}\p{Script=Armenian}]/u.test(name);
+/** По марке код ставим, только если само название не говорит о другом: «Карниз Dance» не косметика Dance Legend. */
+function codeOfBrand(name: string, brand: string): string {
+  const code = atgForBrand(brand);
+  const hints = code ? suggestForName(name, name, 40) : [];
+  return hints.length === 0 || hints.some((hit) => hit.code === code) ? code : "";
+}
 
 /** Товар из открытой базы в том же виде, что и из общей: экрану всё равно, откуда он пришёл. */
 export function openToPublicItem(item: OpenProduct): PublicMasterCatalogItem {
   const name = cleanName(item.name) || item.name;
-  const brand = cleanBrand(item.brand) || brandInName(name, item.barcode);
+  const brand = cleanBrand(item.brand) || brandInName(name, item.barcode) || guessBrand(name);
   const translated = item.nameHy ? null : translateName(name, brand);
-  const names = translated ?? { nameHy: item.nameHy || inArmenian(name, brand), nameRu: name };
+  const own = translated ?? { nameHy: item.nameHy || inArmenian(name, brand), nameRu: name };
+  // код выбираем по названию источника: армянский перевод ради кода не проверяли
+  const named = item.nameHy ? sureForShelf(item.nameHy, name, item.section) : sureForRussian(name, item.category) || (translated ? sureForName(own.nameHy, own.nameRu) : "");
+  const atgCode = item.atgCode || named || codeOfBrand(name, brand);
+  const names = item.nameHy || translated ? own : cardNames(name, brand, atgCode, item.category);
   return {
     id: `open:${item.barcode}`,
     barcode: item.barcode,
     ...names,
     unit: "հատ",
-    // код выбираем по названию источника: армянский перевод ради кода не проверяли
-    atgCode: item.atgCode || (item.nameHy ? sureForShelf(item.nameHy, name, item.section) : translated ? sureForName(names.nameHy, `${names.nameRu} ${name}`) : sureForRussian(name)),
+    atgCode,
     category: item.category,
     categoryHy: item.category,
     categoryRu: item.category,

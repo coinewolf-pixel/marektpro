@@ -1,5 +1,6 @@
 import { RETAIL_BRANDS, RETAIL_WORDS } from "./classifier-words.js";
 import { FOREIGN_WORDS } from "./foreign-words.js";
+import { BY_MATERIAL, goodsRows } from "./goods-words.js";
 import { SECTIONS, tillGroup, type TillGroup } from "./till-codes.js";
 
 export interface ClassifierItem {
@@ -20,7 +21,10 @@ interface Phrase {
 type Indexed = Map<string, Array<{ at: number; word: string }>>;
 
 /** Меры, проценты и служебные слова не говорят, что это за товар. */
-const NOISE = new Set("л мл г гр кг мг шт штук уп см мм м м2 լ մլ գ գր կգ հատ մ սմ l ml g gr kg pcs x х и с в на из для без по от или և ու կամ համար առանց".split(" "));
+const NOISE = new Set("л мл г гр кг мг шт штук уп см мм м м2 լ մլ գ գր կգ հատ մ սմ l ml cl g gr kg mg oz fl lb ct pk pc pcs pack pet x х и с в на из для без по от или և ու կամ համար առանց цвет цвета".split(" "));
+/** Окончания, по которым разные формы русского слова всё ещё одно слово. «Фруктис» и «фруктоза» начинаются одинаково, но слова разные. */
+const CASES = new Set(["", ..."а я о е ы и у ю ь й ов ев ей ам ям ом ем ой ами ями ах ях ый ий ая яя ое ее ые ие ого его ых их ым им ую".split(" "), ..."ա ի ը ն ս դ ու ով ից ում եր ներ երի ները յ".split(" ")]);
+const ENDINGS = new Set([...CASES, ..."а я о е ы и у ю ь й ов ев ей ам ям ом ем ой ою ёй ами ями ах ях ый ий ая яя ое ее ые ие ого его ых их ому ему ым им ую юю ыми ими ь ья ье ьи ьев ец цы цев н на но ны ен".split(" "), ..."եր ներ երի ներով երով այ ային յա եա ական ե".split(" ")]);
 
 /** Одна запись для разных написаний: регистр, ё, слитная և, знаки препинания. */
 export function searchWords(text: string): string[] {
@@ -40,10 +44,18 @@ export function sameWord(a: string, b: string): number {
   if (short < 3 || long - short > 3) return 0;
   let common = 0;
   while (common < short && a[common] === b[common]) common += 1;
-  // короткие слова: только окончание сверху («сок» → «соки») или последняя буква («пиво» → «пива»)
-  if (short === 3) return common === 3 && long <= 5 ? 0.7 : 0;
-  if (short === 4) return (common === 4 && long <= 6) || (common === 3 && long === 4) ? 0.7 : 0;
-  return common >= Math.max(4, long - 3, short - (short >= 7 ? 2 : 1)) ? 0.7 : 0;
+  const russian = /[а-яա-և]/.test(a);
+  const ending = (word: string) => ENDINGS.has(word.slice(common));
+  // короткие слова: только окончание сверху («сок» → «соки») или последняя буква («пиво» → «пива»). «Лес» не «леска», «пена» не «пенал»
+  if (short === 3) return common === 3 && long <= 5 && (!russian || CASES.has(a.slice(3) + b.slice(3))) ? 0.7 : 0;
+  if (short === 4) {
+    const close = (common === 4 && long <= 6) || (common === 3 && long === 4);
+    return close && (!russian || (CASES.has(a.slice(common)) && CASES.has(b.slice(common)))) ? 0.7 : 0;
+  }
+  if (common < Math.max(4, long - 3, short - (short >= 7 ? 2 : 1))) return 0;
+  // «йогурт» → «йогуртный», но не «гвозди» → «гвоздика»
+  const derived = common === short && /^(н|ов|ев|ск|ян|ан|ин|оч|еч|ած|ակ|եղեն)/.test(a.slice(short) + b.slice(short));
+  return !russian || derived || (ending(a) && ending(b)) ? 0.7 : 0;
 }
 
 /** Похожие слова (sameWord) всегда начинаются с одних трёх букв: остальные можно не сравнивать. */
@@ -75,8 +87,20 @@ function parsePhrases(source: string, brand: boolean): Phrase[] {
     });
 }
 
+/** Товары из goods-words.ts. Если слово уже есть в проверенном списке, верен он. */
+function goodsPhrases(known: readonly Phrase[]): Phrase[] {
+  const seen = new Set(known.map((phrase) => phrase.words.join(" ")));
+  const fresh = ({ words }: Phrase) => words.length > 0 && !seen.has(words.join(" "));
+  const rows = goodsRows().filter((row) => row.codes.length > 0);
+  const named = rows.flatMap((row) => [...row.ru, ...row.hy].map((phrase) => ({ codes: row.codes, words: searchWords(phrase), weight: 10 })));
+  const made = BY_MATERIAL.goods.flatMap((goods) =>
+    Object.entries(BY_MATERIAL.materials).map(([material, code]) => ({ codes: [code], words: searchWords(`${goods} ${material}`), weight: 10 }))
+  );
+  return [...named, ...made].filter(fresh);
+}
+
 interface ForeignPhrase {
-  code: string;
+  codes: string[];
   words: string[];
   /** Главное слово в конце («apple juice») или в начале («jus de pomme»). */
   tail: boolean;
@@ -87,9 +111,13 @@ interface ForeignPhrase {
 const LINKS = new Set("de la le les du des di del della dei the of and et und en for pour per za para da do el los las il lo".split(" "));
 const CUTS = new Set("with in avec mit con sin sans aux au alla al alle all od sa bez ze ohne without from on w na".split(" "));
 
+/** «Cookies» это cookie, а «candies» candy. */
+export const IE = /^(cook|brown|smooth|vegg|hood)ies$/;
+
 /** «Pâtes», «PATES» и «pate» одно слово: без знаков над буквами и без множественного числа. */
 function foreignWord(word: string): string {
   if (word.length < 4) return word;
+  if (IE.test(word)) return word.slice(0, -1);
   if (word.endsWith("ies") && word.length > 4) return `${word.slice(0, -3)}y`;
   if (/(ss|x|z|ch|sh|o)es$/.test(word)) return word.slice(0, -2);
   return word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
@@ -109,11 +137,14 @@ export function foldLatin(text: string): string {
     .replace(/\p{M}/gu, "");
 }
 
+/** «Low sugar», «gluten free», «sans sucre»: названо то, чего в товаре нет. «Thé» не английское «the». */
+const WITHOUT = /\b(low|no|zero|less|reduced|added|without|sans|senza|sin|ohne|bez)[\s-]+((added|ajoute|ajoutes)\s+)?(sugar|sugars|salt|sodium|fat|milk|sucre|sucres|sel|zucchero|azucar|sal|zucker|secera|cukru)\b|\b(sugar|salt|fat|gluten|lactose|dairy|milk|egg|nut|caffeine|alcohol)[\s-]?free\b|\b(zucker|laktose|gluten)frei\b/g;
+
 /** Слова латиницей и место, после которого название говорит уже о добавках. */
 export function foreignWords(text: string): { words: string[]; main: number } {
   const words: string[] = [];
   let main = Infinity;
-  for (const raw of foldLatin(text).match(/[a-z]{2,}/g) ?? []) {
+  for (const raw of foldLatin(text.replace(/(?<!\p{L})thés?(?!\p{L})/giu, "tea")).replace(WITHOUT, " ").match(/[a-z]{2,}/g) ?? []) {
     if (CUTS.has(raw)) main = Math.min(main, words.length || Infinity);
     else if (!LINKS.has(raw) && !NOISE.has(raw)) words.push(foreignWord(raw));
   }
@@ -132,18 +163,37 @@ function foreignIndex(): Map<string, ForeignPhrase[]> {
         const { words } = foreignWords(phrase);
         if (words.length === 0) continue;
         const known = foreign.get(words[0]!) ?? [];
-        known.push({ code: head.replace("~", ""), words, tail: isTail, weight: head.startsWith("~") ? 5 : 10 });
+        known.push({ codes: [head.replace("~", "")], words, tail: isTail, weight: head.startsWith("~") ? 5 : 10 });
         foreign.set(words[0]!, known);
       }
+    }
+  }
+  const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((word, i) => word === b[i]);
+  for (const row of goodsRows()) {
+    for (const phrase of row.codes.length > 0 ? row.en : []) {
+      const { words } = foreignWords(phrase);
+      const known = foreign.get(words[0] ?? "") ?? [];
+      if (words.length === 0 || known.some((other) => same(other.words, words))) continue;
+      known.push({ codes: row.codes, words, tail: true, weight: 10 });
+      foreign.set(words[0]!, known);
     }
   }
   return foreign;
 }
 
+/** Сырьё и вкусы: «Digestive avena chocolate» это печенье, «Honey & milk soap» мыло. Товаром они бывают, только если другого не названо. */
+const TASTES = new Set("0401 0405 0407 0409 0801 0802 0803 0804 0805 0806 0807 0808 0809 0810 0811 0813 0904 0905 0906 0908 0910 1001 1006 1008 1101 1207 1509 1511 1513 1515 1701 1702 1805 1806 2209 2501".split(" "));
+
+/** Больше набирает только сочетание из двух слов. */
+const ONE_WORD = 20;
+
 function foreignScores(text: string): Map<string, number> {
   const scores = new Map<string, number>();
   if (!/\p{Script=Latin}{3}/u.test(text)) return scores;
   const { words, main } = foreignWords(text);
+  /** Товар назван последним словом, как принято по-английски: «milk chocolate cookies». */
+  let named = false;
+  let strongest = 0;
   for (let at = 0; at < words.length; at += 1) {
     for (const phrase of foreignIndex().get(words[at]!) ?? []) {
       const end = at + phrase.words.length;
@@ -152,10 +202,23 @@ function foreignScores(text: string): Map<string, number> {
       const base = phrase.weight * phrase.words.length + (phrase.words.length - 1) * 5 + Math.max(0, 4 - away) * 0.8;
       // «cookies with chocolate»: шоколад здесь не товар
       const score = at < main ? base : base * 0.4;
-      scores.set(phrase.code, Math.max(scores.get(phrase.code) ?? 0, score));
+      phrase.codes.forEach((code, i) => scores.set(code, Math.max(scores.get(code) ?? 0, score - i)));
+      if (end === main && score > Math.max(strongest, SURE)) {
+        strongest = score;
+        named = !TASTES.has(phrase.codes[0]!);
+      }
     }
   }
+  if ([...scores].some(([code, score]) => score >= SURE && !TASTES.has(code))) {
+    // «maple syrup», «pâte à tartiner» из двух слов уже сам товар
+    for (const [code, score] of scores) if (TASTES.has(code) && (named || score < ONE_WORD)) scores.set(code, score * 0.3);
+  }
   return scores;
+}
+
+function allPhrases(): Phrase[] {
+  const checked = parsePhrases(RETAIL_WORDS, false);
+  return [...checked, ...goodsPhrases(checked), ...parsePhrases(RETAIL_BRANDS, true)];
 }
 
 let phrases: Map<string, Phrase[]> | null = null;
@@ -186,7 +249,7 @@ export function rankClassifiers(items: readonly ClassifierItem[], query: string,
   }
   const words = searchWords(text);
   if (words.length === 0) return [];
-  phrases ??= group([...parsePhrases(RETAIL_WORDS, false), ...parsePhrases(RETAIL_BRANDS, true)], (phrase) => beginning(phrase.words[0]!));
+  phrases ??= group(allPhrases(), (phrase) => beginning(phrase.words[0]!));
   const armenian = /[ա-և]/i.test(text);
 
   const everyday = foreignScores(text);
@@ -269,8 +332,15 @@ export function sureClassifier(items: readonly ClassifierItem[], nameHy: string,
 
 const withoutLatin = (name: string) => name.replace(/[a-z][a-z'’]*/gi, " ").replace(/\s+/g, " ").trim();
 
-function clearWinner(items: readonly ClassifierItem[], nameHy: string, nameRu: string): string {
-  const [best, ...rest] = suggestClassifiers(items, nameHy, nameRu, 40);
+/** То же, но выбирать только из этих кодов: «Чашка» бывает любой, а «Чашка с блюдцем фарфоровая» одна, и блюдце с фарфором других кодов не добавят. */
+export function sureAmong(items: readonly ClassifierItem[], name: string, codes: ReadonlySet<string>): string {
+  return clearWinner(items, name, name, codes);
+}
+
+function clearWinner(items: readonly ClassifierItem[], nameHy: string, nameRu: string, codes?: ReadonlySet<string>): string {
+  // от «crd 9307c» осталось «9307»: это артикул, а не набранный код
+  if (!/\p{L}{2}/u.test(nameHy + nameRu)) return "";
+  const [best, ...rest] = suggestClassifiers(items, nameHy, nameRu, 40).filter((hit) => !codes || codes.has(hit.code));
   if (!best || best.score < SURE + 1 || best.kind !== "goods") return "";
   return rest.some((hit) => hit.score > best.score * 0.72) ? "" : best.code;
 }

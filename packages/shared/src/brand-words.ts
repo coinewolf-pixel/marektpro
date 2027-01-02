@@ -17,10 +17,11 @@ const SPELLED = new Map(Object.entries({
   aktimel: "actimel", aktivia: "activia", aktiviya: "activia", akhmad: "ahmad", baunti: "bounty", bondyuel: "bonduelle", danon: "danone", dzhakobs: "jacobs", jakobs: "jacobs", yakobs: "jacobs",
   feyri: "fairy", grinfild: "greenfield", kamel: "camel", kemel: "camel", khaggis: "huggies", khuggis: "huggies", khaynts: "heinz", kheynts: "heinz", khayneken: "heineken", kheyneken: "heineken",
   kolgeyt: "colgate", leys: "lays", leyz: "lays", neskafe: "nescafe", niveya: "nivea", parlament: "parliament", rafaello: "raffaello", rafayelo: "raffaello", redbul: "red bull", redbull: "red bull",
-  shveps: "schweppes", sigaron: "cigaronne", snikers: "snickers", sprayt: "sprite", starbaks: "starbucks", tayd: "tide", tviks: "twix", vinston: "winston", zhillett: "gillette",
+  fruktis: "fructis", garner: "garnier", garnyer: "garnier", panten: "pantene", dav: "dove", rekson: "rexona", pempers: "pampers", lakalyut: "lacalut", sensodayn: "sensodyne", olveys: "always", oldspays: "old spice", lavatstsa: "lavazza", makkofe: "maccoffee", chibo: "tchibo",
+  milki: "milky", chupachups: "chupa chups", pringls: "pringles", chitos: "cheetos", kheynz: "heinz", khaynz: "heinz", shveps: "schweppes", sigaron: "cigaronne", snikers: "snickers", sprayt: "sprite", starbaks: "starbucks", tayd: "tide", tviks: "twix", vinston: "winston", zhillett: "gillette",
 }));
 /** То же для марок из двух слов. */
-const SPELLED_PAIRS = new Map([["koka kola", "coca cola"], ["kit kat", "kitkat"], ["old spays", "old spice"], ["red bul", "red bull"]]);
+const SPELLED_PAIRS = new Map([["koka kola", "coca cola"], ["kit kat", "kitkat"], ["old spays", "old spice"], ["red bul", "red bull"], ["tik tak", "tic tac"], ["khed sholders", "head shoulders"], ["khed shoulders", "head shoulders"]]);
 
 /** Слова названия в одной записи для трёх алфавитов: «Арарат», «ARARAT» и «Արարատ» одно и то же. */
 export function brandWords(text: string): string[] {
@@ -66,14 +67,23 @@ export function brandCandidates(name: string): string[] {
   return [...found];
 }
 
+/** Латинские слова русского названия, похожие на имя: «Щетка crmix 2892» → crmix. Артикулы («prgl-12s») и короткие сокращения не в счёт. */
+export function latinNames(name: string): string[] {
+  return /[а-яё]/i.test(name) ? [...new Set(name.match(/(?<![\p{L}\d.-])[A-Za-z]{4,}(?![\p{L}\d.-])/gu) ?? [])] : [];
+}
+
 /**
  * Марки с обычным для других товаров словом: «camel» ещё и цвет, «fairy» фея, «corona» корона. По статистике их не узнать,
  * поэтому марка засчитывается, только если сам товар из той же группы ԱՏԳ: сигареты Camel, а не сумка цвета camel.
  */
 const FAMOUS = new Map(
-  "24|Camel,Kent,Bond|34|Fairy,Ariel,Vanish,Finish,Losk|18|Kinder,Mars,Ferrero Rocher|19|Oreo|17|Orbit|22|Heineken,Corona,Amstel"
+  "24|Camel,Kent,Bond|34|Fairy,Ariel,Vanish,Finish,Losk|18|Kinder,Mars,Ferrero Rocher|19|Oreo|17|Orbit|22|Heineken,Corona,Amstel|33|Fructis=Garnier Fructis,Elseve=L'Oréal Elseve,Schauma,Timotei"
     .split("|")
-    .flatMap((part, at, all) => (at % 2 ? part.split(",").map((name): [string, { name: string; group: string }] => [brandKey(name), { name, group: all[at - 1]! }]) : []))
+    .flatMap((part, at, all) => (at % 2 ? part.split(",").map((entry): [string, { name: string; group: string }] => {
+      // «Fructis=Garnier Fructis»: в названии стоит линейка, а марка длиннее
+      const [word = "", name = word] = entry.split("=");
+      return [brandKey(word), { name, group: all[at - 1]! }];
+    }) : []))
 );
 
 /** Известная марка в названии. Код ԱՏԳ узнаём, только когда такое слово встретилось. Пусто, если товар из другой группы. */
