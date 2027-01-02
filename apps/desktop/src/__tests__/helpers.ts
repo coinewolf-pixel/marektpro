@@ -1,3 +1,4 @@
+import { NO_DISCOUNTS } from "@marketpro/shared";
 import type { MarketProDb } from "../main/db";
 
 export function seedTillFixture(db: MarketProDb): void {
@@ -41,3 +42,6 @@ export function seedTillFixture(db: MarketProDb): void {
     branchId: "br-1",
   });
 }
+
+/** Владелец разрешил кассиру ставить любую скидку: нужно там, где проверяют чек со скидкой, а не права. */
+export const allowCashierDiscount = (db: MarketProDb): void => db.saveDiscounts({ ...NO_DISCOUNTS, cashierMax: 100, version: "test" });

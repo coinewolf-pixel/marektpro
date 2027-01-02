@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
-import { findCustomers, formatAmdAmount, type DiscountRule } from "@marketpro/shared";
+import { findCustomers, formatAmdAmount, newCustomerCode, type DiscountRule } from "@marketpro/shared";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { DebtHistory } from "@/components/DebtHistory";
 import { DiscountRuleForm, type RuleProduct } from "@/components/DiscountRuleForm";
@@ -69,6 +69,7 @@ export default function DiscountsView() {
 
       {data && tab === "rules" ? (
         <>
+          <p className="hint">{t("disc.promoHint")}</p>
           {rule ? <DiscountRuleForm key={rule === "new" ? "new" : rule.id} rule={rule === "new" ? undefined : rule} products={products} onSave={(next: Partial<DiscountRule>) => send({ action: "rule", rule: next })} onClose={() => setRule(null)} /> : null}
           {data.rules.length === 0 && !rule ? <div className="card empty">{t("disc.noRules")}</div> : null}
           {data.rules.map((row) => (
@@ -140,10 +141,10 @@ function Cards({ data, person, onPerson, send, act, cost, money }: {
           {t("disc.newCardPct")}
           <input inputMode="decimal" placeholder="0" value={newPct} onChange={(e: any) => setNewPct(e.target.value.replace(/[^\d.,]/g, "").slice(0, 5))} onBlur={saveNewPct} onKeyDown={(e: any) => e.key === "Enter" && e.currentTarget.blur()} />
         </label>
-        <p className="hint">{t("disc.newCardHint")}</p>
+        <p className="hint">{t("disc.newCardHint")} {t("disc.cardHint")}</p>
         {data.other.card.receipts > 0 ? <p className="muted">{cost(data.other.card)}</p> : null}
       </section>
-      {person ? <CardForm key={person === "new" ? "new" : person.id} person={person === "new" ? undefined : person} pct={data.newCardPct} send={send} onClose={() => onPerson(null)} /> : null}
+      {person ? <CardForm key={person === "new" ? "new" : person.id} person={person === "new" ? undefined : person} customers={data.customers} pct={data.newCardPct} send={send} onClose={() => onPerson(null)} /> : null}
       {data.customers.length === 0 ? (
         person ? null : <div className="card empty">{t("disc.noCards")}</div>
       ) : (
@@ -206,7 +207,7 @@ function Cards({ data, person, onPerson, send, act, cost, money }: {
   );
 }
 
-function CardForm({ person, pct, send, onClose }: { person?: CustomerRow; pct: number; send: Send; onClose: () => void }) {
+function CardForm({ person, customers, pct, send, onClose }: { person?: CustomerRow; customers: CustomerRow[]; pct: number; send: Send; onClose: () => void }) {
   const { t } = useLocale();
   const [form, setForm] = useState({ name: person?.name ?? "", phone: person?.phone ?? "", code: person?.code ?? "", note: person?.note ?? "", pct: String(person?.pct ?? (pct || "")) });
   const [wholesale, setWholesale] = useState(Boolean(person?.wholesale));
@@ -241,6 +242,7 @@ function CardForm({ person, pct, send, onClose }: { person?: CustomerRow; pct: n
           <input inputMode="numeric" placeholder="0" value={limit} onChange={(e: any) => setLimit(e.target.value.replace(/\D/g, "").slice(0, 9))} />
         </label>
       </div>
+      <p className="hint">{t("disc.codeHint")} {form.code.trim() ? null : <button type="button" className="link-btn" onClick={() => setForm({ ...form, code: newCustomerCode(customers) })}>{t("disc.makeCode")}</button>}</p>
       <p className="hint">{t("cr.limitHint")}</p>
       <label className="check">
         <input type="checkbox" checked={wholesale} onChange={(e: any) => setWholesale(e.target.checked)} />

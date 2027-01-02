@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyDiscounts, bestDiscount, cardByCode, discountProblem, findCustomers, NO_DISCOUNTS, phoneKey, ruleIsOn, type CustomerCard, type DiscountContext, type DiscountRule } from "../discounts";
+import { applyDiscounts, bestDiscount, cardByCode, discountProblem, findCustomers, newCustomerCode, NO_DISCOUNTS, phoneKey, promoOverCard, ruleIsOn, type CustomerCard, type DiscountContext, type DiscountLine, type DiscountRule } from "../discounts";
 import { lineMoney } from "../money";
 
 const rule = (more: Partial<DiscountRule> = {}): DiscountRule => ({ id: "r1", name: "Вечер", pct: 10, target: "all", targetIds: [], from: null, to: null, days: [], timeFrom: null, timeTo: null, minQty: 1, cardOnly: false, isActive: true, ...more });
@@ -46,6 +46,27 @@ describe("discounts by rules and cards", () => {
     expect(same[0]).toBe(applied[0]);
   });
 
+  it("lets the card work only where there is no promotion, even when the card gives more", () => {
+    const gold: CustomerCard = { ...card, pct: 20 };
+    const promo = [rule({ target: "products", targetIds: ["milk"] })];
+    const lines = (context: DiscountContext) => applyDiscounts([line("milk"), line("bread")], context).map((l) => [l.discountPct, (l as { discountBy?: string }).discountBy]);
+    expect(lines(ctx(promo, { card: gold }))).toEqual([[10, "rule:r1"], [20, "card"]]);
+    // без карты цена по акции та же
+    expect(lines(ctx(promo))).toEqual([[10, "rule:r1"], [0, undefined]]);
+    // акция ещё не началась, выключена или взяли меньше, чем нужно: действует карта
+    for (const off of [{ from: "2027-01-03" }, { isActive: false }, { minQty: 3 }, { timeFrom: "20:00" }]) expect(lines(ctx([{ ...promo[0]!, ...off }], { card: gold }))[0], JSON.stringify(off)).toEqual([20, "card"]);
+    // две акции на один товар: большая, карта по-прежнему ни при чём
+    expect(lines(ctx([...promo, rule({ id: "r2", pct: 12 })], { card: gold }))).toEqual([[12, "rule:r2"], [12, "rule:r2"]]);
+    // карту приложили позже, когда товар уже в чеке
+    const before = applyDiscounts([line("milk")], ctx(promo));
+    expect(applyDiscounts(before, ctx(promo, { card: gold }))[0]).toBe(before[0]);
+    // кассир видит, почему карта не сработала; без карты или с картой без процента говорить не о чем
+    const marks = (c: CustomerCard | null) => applyDiscounts<DiscountLine>([line("milk"), line("bread")], ctx(promo, { card: c })).map((l) => promoOverCard(l, c));
+    expect([marks(gold), marks(null), marks({ ...card, pct: 0 })]).toEqual([[true, false], [false, false], [false, false]]);
+    // табак: ни акции, ни карты
+    expect(bestDiscount(line("camel"), ctx([rule()], { card: gold }))).toBeNull();
+  });
+
   it("never discounts tobacco, even when a person typed it", () => {
     expect(applyDiscounts([line("camel"), line("camel", 1, { discountPct: 10, discountBy: "manual" })], ctx([rule({ pct: 50 })], { card }))).toEqual([line("camel"), line("camel")]);
     expect(discountProblem(line("camel", 1, { discountPct: 1, discountBy: "card" }), "2402", { cashier: false, cashierMax: 100 })).toBe("DISCOUNT_TOBACCO");
@@ -64,6 +85,17 @@ describe("discounts by rules and cards", () => {
     expect(cardByCode([card, { ...card, id: "c2", code: "" }], " card-7 ")?.id).toBe("c1");
     expect(cardByCode([{ ...card, code: "" }], "")).toBeUndefined();
     expect(["анн", "077 1234", "CARD", "99"].map((q) => findCustomers([card], q).length)).toEqual([1, 1, 1, 0]);
+  });
+
+  it("makes a customer code that is free and never looks like a code of goods", () => {
+    const turn = [0, 0, 0.5];
+    expect(newCustomerCode([{ code: "100000" }], () => turn.shift()!)).toBe("550000");
+    expect(newCustomerCode([], () => 0.9999999)).toBe("999999");
+  });
+
+  it("does not let a cashier type a discount until the owner allows it", () => {
+    const typed = line("milk", 1, { discountPct: 1, discountBy: "manual" });
+    expect(discountProblem(typed, "0401", { cashier: true, cashierMax: NO_DISCOUNTS.cashierMax })).toBe("DISCOUNT_LIMIT");
   });
 
   it("gives an amount that the ՀԴՄ counts the same way", () => {

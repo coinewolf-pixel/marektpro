@@ -1,4 +1,4 @@
-import { applyDiscounts, cardByCode, DISCOUNT_TARGETS, discountProblem, phoneKey, roundMoney, roundQuantity, TILL_GROUPS, type CustomerCard, type DiscountRule, type Discounts, type Role } from "@marketpro/shared";
+import { applyDiscounts, cardByCode, DISCOUNT_TARGETS, discountProblem, findByTillCode, matchProductByBarcode, phoneKey, roundMoney, roundQuantity, TILL_GROUPS, type CustomerCard, type DiscountRule, type Discounts, type Role } from "@marketpro/shared";
 import { overlayProduct } from "./chain";
 import { customerDebts } from "./customer-debts";
 import { prismaEnabled } from "./db-mode";
@@ -22,7 +22,7 @@ const cardOf = ({ id, name, phone, code, pct, wholesale, creditLimitAmd }: Custo
 
 /** Меняется вместе с любым правилом или картой: касса скачивает список, только когда он новый. */
 function versionOf(store: Pick<Store, "cashierDiscountMax" | "newCardPct"> | undefined, rules: { count: number; last: string }, cards: { count: number; last: string }, wholesale: string): string {
-  return [store?.cashierDiscountMax ?? 100, store?.newCardPct ?? 0, rules.count, rules.last, cards.count, cards.last, wholesale].join("|");
+  return [store?.cashierDiscountMax ?? 0, store?.newCardPct ?? 0, rules.count, rules.last, cards.count, cards.last, wholesale].join("|");
 }
 
 const newest = (rows: Array<{ updatedAt: string }>) => ({ count: rows.length, last: rows.reduce((last, row) => (row.updatedAt > last ? row.updatedAt : last), "") });
@@ -55,7 +55,7 @@ function discountsIn(db: DatabaseShape, storeId: string, wholesale: Discounts["w
     // прошедшая акция кассе не нужна
     rules: db.discountRules.filter((r) => r.isActive && !r.deletedAt && (!r.to || r.to >= today)).map(ruleOf),
     customers: db.customers.filter((c) => c.isActive).map(cardOf),
-    cashierMax: store?.cashierDiscountMax ?? 100,
+    cashierMax: store?.cashierDiscountMax ?? 0,
     newCardPct: store?.newCardPct ?? 0,
     wholesale,
     version,
@@ -174,7 +174,7 @@ export async function discountsPage(storeId: string): Promise<DiscountsPage> {
       const row = people.get(c.id);
       return { ...cardOf(c), note: c.note, receipts: row?.receipts ?? 0, totalAmd: roundMoney(row?.totalAmd ?? 0), lastAt: row?.lastAt ?? null, debtAmd: debts[c.id] ?? 0 };
     }),
-    cashierMax: store?.cashierDiscountMax ?? 100, newCardPct: store?.newCardPct ?? 0, days: STATS_DAYS,
+    cashierMax: store?.cashierDiscountMax ?? 0, newCardPct: store?.newCardPct ?? 0, days: STATS_DAYS,
     other: { manual: cost((by) => by === null || by === "manual"), card: cost((by) => by === "card") },
   };
 }
@@ -266,10 +266,19 @@ function putCustomer(db: DatabaseShape, storeId: string, input: CustomerInput, p
   return customer;
 }
 
+/** Код покупателя и код товара кассир набирает в одной строке: одинаковых быть не должно. */
+async function refuseProductCode(storeId: string, code: string): Promise<void> {
+  if (!/^\d+$/.test(code)) return;
+  const products = (await readDb({ store: storeId, products: "all" })).products.filter((p) => p.isActive);
+  const product = findByTillCode(code, products)[0] ?? products.find((p) => p.sku === code) ?? matchProductByBarcode(code, products)?.product;
+  if (product) throw new DomainError("code_taken", 409, `Այս կոդն արդեն ունի «${product.nameHy || product.nameRu}» ապրանքը`, `Этот код уже у товара «${product.nameRu || product.nameHy}»`);
+}
+
 export async function saveCustomer(storeId: string, input: CustomerInput): Promise<CustomerCard> {
   const pct = percent(input.pct, 0, 99);
   const limit = input.creditLimitAmd;
   if (limit !== undefined && !(Number.isInteger(limit) && limit >= 0 && limit <= CREDIT_MAX)) throw wrong("invalid_limit", "Ստուգեք պարտքի սահմանը", "Проверьте лимит долга");
+  await refuseProductCode(storeId, text(input.code, 60));
   return mutateDb({ store: storeId, discounts: true }, (db) => {
     if (input.id && !db.customers.some((c) => c.id === input.id && c.isActive)) throw new DomainError("not_found", 404);
     return cardOf(putCustomer(db, storeId, input, pct));

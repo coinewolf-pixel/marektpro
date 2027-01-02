@@ -583,6 +583,7 @@ a.stat:hover { border-color: var(--blue); }
 .till-cart { flex: 1 1 46%; min-height: 170px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--radius); }
 .till-cart .empty { height: 100%; align-content: center; }
 .cart-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 92px 118px 42px; align-items: center; gap: 14px; padding: 11px 10px 11px 18px; border-bottom: 1px solid var(--line-soft); }
+.cart-row.fixed-price { grid-template-columns: minmax(0, 1fr) auto 118px 42px; }
 .cart-name b { display: block; font-size: 16px; overflow-wrap: anywhere; }
 .cart-name span { color: var(--muted); font-size: 13px; }
 .cart-sum { text-align: right; font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -857,7 +858,7 @@ a.stat:hover { border-color: var(--blue); }
   .sidebar .brand span:last-child, .sidebar a span { display: none; }
   .sidebar a { width: 52px; height: 52px; justify-content: center; padding: 0; }
   .till { grid-template-columns: minmax(0, 1fr) 350px; gap: 14px; }
-  .cart-row { grid-template-columns: minmax(0, 1fr) auto 104px 38px; gap: 10px; }
+  .cart-row, .cart-row.fixed-price { grid-template-columns: minmax(0, 1fr) auto 104px 38px; gap: 10px; }
   .cart-discount { display: none; }
   .till-bar .search-box { flex-basis: 100%; }
   .till-slots { flex: 1 1 300px; min-width: 0; }
@@ -946,7 +947,7 @@ a.stat:hover { border-color: var(--blue); }
   .till-cart { flex: none; min-height: 0; overflow: visible; }
   .till-cart .empty { padding: 20px; }
   .till-goods { flex: none; overflow: visible; }
-  .cart-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name name x" "step sum sum"; gap: 8px 10px; padding: 12px 8px 12px 14px; }
+  .cart-row, .cart-row.fixed-price { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name name x" "step sum sum"; gap: 8px 10px; padding: 12px 8px 12px 14px; }
   .cart-name { grid-area: name; }
   .stepper { grid-area: step; justify-self: start; }
   .cart-sum { grid-area: sum; }

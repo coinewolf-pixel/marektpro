@@ -13,6 +13,7 @@ import {
   cashDueForPayment,
   discountBanned,
   discountName,
+  promoOverCard,
   effectiveTenderedAmd,
   filterQuickTileProducts,
   findTyped,
@@ -610,7 +611,7 @@ export default function PosPage() {
             cart.map(({ line, product, price, total: sum }) => {
               const low = cartStockNote({ stockQty: product.stockQty, qty: line.qty, alert: alerts[product.id] });
               return (
-                <div className="cart-row" key={product.id}>
+                <div className={maxDiscount > 0 || isManualDiscount(line) ? "cart-row" : "cart-row fixed-price"} key={product.id}>
                   <div className="cart-name">
                     <b>{name(product)}</b>
                     <span>
@@ -618,7 +619,7 @@ export default function PosPage() {
                     </span>
                     {line.wholesaleAmd === undefined ? null : <em className="auto-discount">{t("wh.tag")}</em>}
                     {line.discountBy === "card" || discountName(line.discountBy, discounts.rules) ? (
-                      <em className="auto-discount">−{line.discountPct} % {line.discountBy === "card" ? t("disc.byCard") : discountName(line.discountBy, discounts.rules)}</em>
+                      <em className="auto-discount">−{line.discountPct} % {line.discountBy === "card" ? t("disc.byCard") : [discountName(line.discountBy, discounts.rules), promoOverCard(line, customer) ? t("disc.cardOff") : null].filter(Boolean).join(", ")}</em>
                     ) : null}
                     {low ? <em className={`low ${low.level}`}>{stockLeft(t, product, low)}</em> : null}
                     {waitsMarks(line, product.adgCode) ? (
@@ -651,14 +652,14 @@ export default function PosPage() {
                       <Icon name="plus" size={18} />
                     </button>
                   </div>
-                  <label className="cart-discount">
+                  {maxDiscount > 0 || isManualDiscount(line) ? <label className="cart-discount">
                     <span>{t("pos.discount")}</span>
                     <input
                       type="number"
                       inputMode="numeric"
                       min="0"
                       max={maxDiscount}
-                      disabled={maxDiscount === 0 || discountBanned(product.adgCode)}
+                      disabled={discountBanned(product.adgCode)}
                       title={discountBanned(product.adgCode) ? t("disc.tobacco") : undefined}
                       value={isManualDiscount(line) ? line.discountPct : ""}
                       placeholder={String(line.discountPct || 0)}
@@ -666,7 +667,7 @@ export default function PosPage() {
                         typeDiscount(product.id, Number((e.target as HTMLInputElement).value) || 0)
                       }
                     />
-                  </label>
+                  </label> : null}
                   {isMeasured(product.unit) && price > 0 ? (
                     <SumField value={sum} onCommit={(amount) => change(product.id, { qty: qtyForAmount(amount, price, line.discountPct) })} />
                   ) : (

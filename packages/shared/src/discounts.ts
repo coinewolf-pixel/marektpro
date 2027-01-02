@@ -43,7 +43,7 @@ export interface CustomerCard {
 export interface Discounts {
   rules: DiscountRule[];
   customers: CustomerCard[];
-  /** Сколько процентов кассир может поставить сам: 0 — нисколько, 100 — сколько угодно. */
+  /** Сколько процентов кассир может поставить сам: 0 — нисколько (так у всех, пока владелец не разрешил), 100 — сколько угодно. */
   cashierMax: number;
   /** Скидка новой карты, которую выдали на кассе. */
   newCardPct: number;
@@ -52,7 +52,7 @@ export interface Discounts {
   version: string;
 }
 
-export const NO_DISCOUNTS: Discounts = { rules: [], customers: [], cashierMax: 100, newCardPct: 0, version: "" };
+export const NO_DISCOUNTS: Discounts = { rules: [], customers: [], cashierMax: 0, newCardPct: 0, version: "" };
 
 /** Почему у строки такая скидка: поставил человек, карта покупателя или правило. */
 export type DiscountBy = "manual" | "card" | `rule:${string}`;
@@ -119,16 +119,19 @@ export interface DiscountContext {
 /** Строки, отложенные старой программой, причины не знают: скидку в них поставил человек. */
 export const isManualDiscount = (line: Pick<DiscountLine, "discountPct" | "discountBy">): boolean => line.discountPct > 0 && (line.discountBy ?? MANUAL) === MANUAL;
 
-/** Скидки не складываются: действует самая большая. */
+/**
+ * На товар по акции скидка по карте не действует, даже если по карте вышло бы дешевле: так решил владелец.
+ * Акции не складываются, из нескольких действует самая большая.
+ */
 export function bestDiscount(line: Pick<DiscountLine, "productId" | "qty">, context: DiscountContext): { pct: number; by: DiscountBy } | null {
   const goods = context.goods(line.productId);
   if (!goods || discountBanned(goods.adgCode)) return null;
-  let best: { pct: number; by: DiscountBy } | null = context.card && context.card.pct > 0 ? { pct: context.card.pct, by: "card" } : null;
+  let best: { pct: number; by: DiscountBy } | null = null;
   for (const rule of context.discounts.rules) {
     if (rule.pct <= (best?.pct ?? 0) || (rule.cardOnly && !context.card) || line.qty < rule.minQty) continue;
     if (covers(rule, line.productId, goods) && ruleIsOn(rule, context.now)) best = { pct: rule.pct, by: `rule:${rule.id}` };
   }
-  return best;
+  return best ?? (context.card && context.card.pct > 0 ? { pct: context.card.pct, by: "card" } : null);
 }
 
 /** Оптовая цена строки: покупатель оптовый или берёт столько, сколько нужно. На табак цена ниже розничной это скидка, её нет. */
@@ -139,7 +142,7 @@ function wholesaleOf(line: Pick<DiscountLine, "productId" | "qty">, context: Dis
 }
 
 /**
- * Ставит оптовые цены и скидки по правилам и карте. Скидку, что поставил человек, не трогает; на табак скидки нет никогда.
+ * Ставит оптовые цены, акции и скидки по карте. Скидку, что поставил человек, не трогает; на табак скидки нет никогда.
  * Опт со скидкой по правилу не складывается: действует то, что дешевле для покупателя.
  */
 export function applyDiscounts<T extends DiscountLine>(lines: T[], context: DiscountContext): T[] {
@@ -173,6 +176,9 @@ export function discountName(by: string | undefined, rules: readonly Pick<Discou
   return by?.startsWith("rule:") ? (rules.find((rule) => `rule:${rule.id}` === by)?.name ?? null) : null;
 }
 
+/** У покупателя есть скидка по карте, но на этой строке работает акция: кассир должен видеть, почему карта не сработала. */
+export const promoOverCard = (line: Pick<DiscountLine, "discountBy">, card: CustomerCard | null): boolean => Boolean(card && card.pct > 0 && line.discountBy?.startsWith("rule:"));
+
 const digits = (text: string) => text.replace(/\D/g, "");
 /** Армянский номер: +374 77 123456, 077123456 и 77123456 это один телефон. */
 export const phoneKey = (phone: string): string => digits(phone).replace(/^(00)?374/, "").replace(/^0/, "");
@@ -180,6 +186,15 @@ export const phoneKey = (phone: string): string => digits(phone).replace(/^(00)?
 /** Покупатель по номеру карты: целиком, как считал сканер. */
 export const cardByCode = (customers: readonly CustomerCard[], code: string): CustomerCard | undefined =>
   code.trim() ? customers.find((c) => c.code !== "" && c.code.toLowerCase() === code.trim().toLowerCase()) : undefined;
+
+/** Новый код покупателя: шесть цифр. Коды товаров короче, штрихкоды длиннее, так что спутать их нельзя. */
+export function newCustomerCode(customers: readonly Pick<CustomerCard, "code">[], random: () => number = Math.random): string {
+  const taken = new Set(customers.map((c) => c.code.trim()));
+  for (;;) {
+    const code = String(100_000 + Math.floor(random() * 900_000));
+    if (!taken.has(code)) return code;
+  }
+}
 
 /** Поиск на кассе: по имени, телефону или номеру карты. */
 export function findCustomers(customers: readonly CustomerCard[], query: string): CustomerCard[] {

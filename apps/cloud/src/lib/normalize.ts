@@ -113,7 +113,7 @@ function fillStore(store: Store): void {
   if (!store.publicId) store.publicId = store.code || newPublicId("ST");
   if (!store.code) store.code = store.publicId;
   if (!store.taxRegime) store.taxRegime = "turnover";
-  store.cashierDiscountMax ??= 100;
+  store.cashierDiscountMax ??= 0;
   store.newCardPct ??= 0;
   store.takesOrders ??= null;
   if (!store.status) store.status = "active";

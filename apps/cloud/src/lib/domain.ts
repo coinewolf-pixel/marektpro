@@ -166,7 +166,7 @@ export async function registerStore(input: {
       allIndustries: Boolean(input.allIndustries),
       status: "active",
       syncToken: newSyncToken(),
-      cashierDiscountMax: 100,
+      cashierDiscountMax: 0,
       newCardPct: 0,
       takesOrders: null,
       createdAt,

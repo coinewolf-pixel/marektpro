@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GET, POST } from "../../app/api/discounts/route";
 import { GET as posGet, POST as pos } from "../../app/api/pos/route";
 import { addStaff, ingestSyncEvents, listStoreBranches, pullCatalog, registerStore, upsertProduct } from "../domain";
-import { deleteCustomer, deleteRule, discountsPage, discountsVersion, saveCustomer, saveDiscountSettings, saveRule, tillDiscounts } from "../discounts";
+import { deleteCustomer, deleteRule, discountedLines, discountsPage, discountsVersion, saveCustomer, saveDiscountSettings, saveRule, tillDiscounts } from "../discounts";
 import { resetFileStoreForTestsAsync } from "../file-store";
 import { readJournal } from "../journal";
 import { addDays, dayOf } from "../period";
@@ -97,6 +97,22 @@ describe("discount rules and customer cards of a shop", () => {
     expect((await discountsPage(storeId)).customers.map((c) => [c.name, c.pct])).toEqual([["Карен", 3]]);
   });
 
+  it("never gives a customer the code of a product", async () => {
+    const { storeId } = await shop();
+    await upsertProduct(storeId, { sku: "GATA", nameHy: "Գաթա", nameRu: "Гата", adgCode: "1905", unit: "հատ", salePriceAmd: 600, tillCode: "302", barcodes: ["4850001000016"] } as never);
+    for (const code of ["302", "0302", "4850001000016"]) await expect(saveCustomer(storeId, { name: "Карен", code, pct: 5 }), code).rejects.toThrow("code_taken");
+    expect(await saveCustomer(storeId, { name: "Карен", code: "550000", pct: 5 })).toMatchObject({ code: "550000", pct: 5 });
+    expect(await saveCustomer(storeId, { name: "Анна", code: "303", pct: 5 })).toMatchObject({ code: "303" });
+  });
+
+  it("does not let a cashier of a new shop take anything off", async () => {
+    const s = await shop();
+    expect((await tillDiscounts(s.storeId))!.cashierMax).toBe(0);
+    const typed = { productId: s.milk.id, qty: 1, discountPct: 1, discountBy: "manual" };
+    await expect(discountedLines(s.storeId, "cashier", [typed] as never, null)).rejects.toThrow("DISCOUNT_LIMIT");
+    expect((await discountedLines(s.storeId, "owner", [typed] as never, null)).lines[0]).toMatchObject({ discountPct: 1 });
+  });
+
   it("counts the sale on the server: rule, card and the cashier's limit", async () => {
     const s = await shop();
     await saveRule(s.storeId, all);
@@ -112,7 +128,11 @@ describe("discount rules and customer cards of a shop", () => {
     const line = { productId: s.milk.id, qty: 2, discountPct: 0 };
     const [rule] = (await tillDiscounts(s.storeId))!.rules;
     expect((await sell(owner, { lines: [line], totalAmd: 900 })).payload).toMatchObject({ lines: [{ discountPct: 10, discountBy: `rule:${rule!.id}` }], expectedTotalAmd: 900, customerId: null });
+    // на товар по акции карта не действует, хотя по ней вышло бы дешевле; покупку ей всё равно засчитывают
+    expect((await sell(owner, { lines: [line], customerId: card.id })).payload).toMatchObject({ lines: [{ discountPct: 10, discountBy: `rule:${rule!.id}` }], expectedTotalAmd: 900, customerId: card.id });
+    await saveRule(s.storeId, { ...all, id: rule!.id, isActive: false });
     expect((await sell(owner, { lines: [line], customerId: card.id })).payload).toMatchObject({ lines: [{ discountPct: 15, discountBy: "card" }], expectedTotalAmd: 850, customerId: card.id });
+    await saveRule(s.storeId, { ...all, id: rule!.id });
     // браузер показал старую сумму или прислал свою «скидку по правилу»
     expect(await sell(owner, { lines: [line], totalAmd: 1000 })).toMatchObject({ status: 409, answer: { error: "TOTAL_CHANGED" } });
     expect((await sell(owner, { lines: [{ ...line, discountPct: 90, discountBy: `rule:${rule!.id}` }] })).payload!.expectedTotalAmd).toBe(900);
