@@ -76,6 +76,7 @@ import { LanguageToggle } from "./LanguageToggle";
 import { dt, unitLabel, type DesktopI18nKey } from "./i18n";
 import { CartRow } from "./CartRow";
 import { Icon, type IconName } from "./Icon";
+import { SearchField, createSearchText, type SearchText } from "./SearchField";
 import { EMPTY_PRODUCT, ProductDrawer, productToForm, type ProductForm } from "./ProductDrawer";
 import { CameraButton, CameraScan, onPhone } from "./Camera";
 import { HelpButton } from "./HelpPanel";
@@ -174,7 +175,9 @@ export function App() {
     cartNow.current = lines;
     showCart(lines);
   }, []);
-  const [query, setQuery] = useState("");
+  const search = useRef<SearchText>(null!);
+  search.current ??= createSearchText();
+  const setQuery = search.current.set;
   const [payment, setPayment] = useState<PaymentMethod>("cash");
   const [tenderInput, setTenderInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -183,8 +186,6 @@ export function App() {
   const [payOpen, setPayOpen] = useState(false);
   const [camera, setCamera] = useState(false);
   const [lastScan, setLastScan] = useState("");
-  /** Клавиатура телефона появляется, только когда человек сам нажал на поле поиска. */
-  const [typing, setTyping] = useState(false);
   const [successNote, setSuccessNote] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [hw, setHw] = useState<HardwareStatus | null>(null);
@@ -710,7 +711,7 @@ export function App() {
         if (yielded) return;
         // Enter сразу за символами нажал сканер, а не кассир: чек не отправляем
         if (pressedAt(e) - lastCharAt.current < SCANNER_ENTER_MS) return;
-        if (target?.id === "barcode-input" && query.trim()) return;
+        if (target?.id === "barcode-input" && search.current.get().trim()) return;
         e.preventDefault();
         void checkout();
       }
@@ -722,11 +723,18 @@ export function App() {
   // пока сканер печатает цифры, искать нечего: список под строкой появится, когда кассир остановится
   const [needle, setNeedle] = useState("");
   useEffect(() => {
-    const text = query.trim().toLowerCase();
-    if (!text) return setNeedle("");
-    const id = window.setTimeout(() => setNeedle(text), SEARCH_PAUSE_MS);
-    return () => window.clearTimeout(id);
-  }, [query]);
+    let id = 0;
+    const stop = search.current.subscribe(() => {
+      window.clearTimeout(id);
+      const text = search.current.get().trim().toLowerCase();
+      if (!text) setNeedle("");
+      else id = window.setTimeout(() => setNeedle(text), SEARCH_PAUSE_MS);
+    });
+    return () => {
+      window.clearTimeout(id);
+      stop();
+    };
+  }, []);
   const quickGoods = useMemo(() => filterQuickTileProducts(products), [products]);
   const goods = useMemo(
     () =>
@@ -942,30 +950,7 @@ export function App() {
             <div className="till-bar">
               <label className="search-box">
                 <Icon name="search" />
-                <input
-                  id="barcode-input"
-                  ref={scanRef}
-                  autoComplete="off"
-                  inputMode={onPhone() && !typing ? "none" : "search"}
-                  onPointerDown={() => setTyping(true)}
-                  onBlur={() => setTyping(false)}
-                  value={query}
-                  placeholder={dt(locale, "pos.searchHint")}
-                  aria-label={dt(locale, "pos.searchHint")}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && query.trim()) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      void handleScan(query.trim());
-                    }
-                  }}
-                />
-                {query ? (
-                  <button className="icon-btn" aria-label={dt(locale, "pay.close")} onClick={() => { setQuery(""); scanRef.current?.focus(); }}>
-                    <Icon name="close" size={18} />
-                  </button>
-                ) : null}
+                <SearchField locale={locale} text={search.current} inputRef={scanRef} onEnter={(typed) => void handleScan(typed)} />
                 <CameraButton locale={locale} active={camera} onClick={() => setCamera(!camera)} />
               </label>
               <button className="codes-btn" onClick={() => setCodesOpen(true)}><Icon name="list" />{dt(locale, "codes.title")}</button>
