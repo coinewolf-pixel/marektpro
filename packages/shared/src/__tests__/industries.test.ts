@@ -12,6 +12,7 @@ describe("Retail industries", () => {
     expect(RETAIL_INDUSTRIES).toHaveLength(17);
     expect(RETAIL_INDUSTRIES.map((row) => row.id)).toEqual([
       "grocery",
+      "bakery",
       "household",
       "cosmetics",
       "auto_parts",
