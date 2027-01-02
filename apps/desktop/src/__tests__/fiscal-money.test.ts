@@ -11,7 +11,7 @@ import { recheckPending, resolvePending } from "../main/fiscal";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
 import type { CartLine, CheckoutInput } from "../shared/types";
 import { FAKE_CRN, FakeHdm, type FakeHdmOptions } from "./fake-hdm";
-import { seedTillFixture } from "./helpers";
+import { allowCashierDiscount, seedTillFixture } from "./helpers";
 
 let db: MarketProDb;
 let file: string;
@@ -42,6 +42,7 @@ beforeEach(async () => {
   file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "marketpro-money-")), "till.sqlite");
   db = openDatabase({ dbPath: file, ...paths });
   seedTillFixture(db);
+  allowCashierDiscount(db);
   db.upsertProduct({ id: "cheese", sku: "CH", nameHy: "Պանիր Լոռի", nameRu: "Сыр Лори", adgCode: "0406", dep: 1, unit: "կգ", salePriceAmd: 3990, costPriceAmd: 2900, stockQty: 50, barcodes: [] });
   await connect();
 });

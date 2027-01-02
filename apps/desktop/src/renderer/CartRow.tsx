@@ -67,8 +67,10 @@ export function CartRow({ locale, line, low, auto, maxDiscount, onQty, onDiscoun
 }) {
   const weighed = isMeasured(line.unit);
   const step = weighed ? 0.1 : 1;
+  // скидку раньше поставил тот, кому можно: поле остаётся, чтобы её убрать, иначе чек не напечатать
+  const canDiscount = maxDiscount > 0 || isManualDiscount(line);
   return (
-    <div className="cart-row">
+    <div className={canDiscount ? "cart-row" : "cart-row fixed-price"}>
       <div className="cart-name">
         <b>{locale === "hy" ? line.nameHy : line.nameRu}</b>
         <span>{formatAmdAmount(line.unitPriceAmd)} ֏ / {unitLabel(locale, line.unit)}</span>
@@ -82,19 +84,19 @@ export function CartRow({ locale, line, low, auto, maxDiscount, onQty, onDiscoun
         <QtyField value={line.qty} weighed={weighed} label={dt(locale, "cart.qty")} onCommit={onQty} />
         <button aria-label="+" onClick={() => onQty(line.qty + step)}><Icon name="plus" size={18} /></button>
       </div>
-      <label className="cart-discount">
+      {canDiscount ? <label className="cart-discount">
         <span>{dt(locale, "cart.discount")}</span>
         <input
           type="number"
           min={0}
           max={maxDiscount}
-          disabled={maxDiscount === 0 || discountBanned(line.adgCode)}
+          disabled={discountBanned(line.adgCode)}
           title={discountBanned(line.adgCode) ? dt(locale, "disc.tobacco") : undefined}
           value={isManualDiscount(line) ? line.discountPct : ""}
           placeholder={String(line.discountPct || 0)}
           onChange={(e) => onDiscount(Math.min(maxDiscount, Math.max(0, Number(e.target.value) || 0)))}
         />
-      </label>
+      </label> : null}
       {weighed && line.discountPct < 100 && line.unitPriceAmd > 0 ? (
         <SumField value={line.lineTotalAmd} label={dt(locale, "weigh.sum")} onCommit={(amount) => onQty(qtyForAmount(amount, line.unitPriceAmd, line.discountPct))} />
       ) : (

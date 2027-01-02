@@ -13,6 +13,7 @@ import {
   cashDueForPayment,
   effectiveTenderedAmd,
   filterQuickTileProducts,
+  findByTillCode,
   findTyped,
   formatAmdAmount,
   cartStockNote,
@@ -39,6 +40,7 @@ import {
   applyDiscounts,
   cardByCode,
   discountName,
+  promoOverCard,
   NO_DISCOUNTS,
   NO_ORDERS,
   orderPaid,
@@ -460,7 +462,8 @@ export function App() {
       }
       const mark = parseEmark(barcode)?.code;
       const code = plainBarcode(barcode);
-      const card = mark ? undefined : cardByCode(discounts.customers, barcode) ?? cardByCode(discounts.customers, code);
+      // короткий код товара важнее: иначе вместо товара в чек попал бы покупатель с таким же номером
+      const card = mark || findByTillCode(code, products).length > 0 ? undefined : cardByCode(discounts.customers, barcode) ?? cardByCode(discounts.customers, code);
       if (card) {
         setQuery("");
         return pickCustomer(card);
@@ -981,7 +984,7 @@ export function App() {
                     locale={locale}
                     line={line}
                     low={lowNote(line)}
-                    auto={line.discountBy === "card" ? dt(locale, "disc.byCard") : discountName(line.discountBy, discounts.rules)}
+                    auto={line.discountBy === "card" ? dt(locale, "disc.byCard") : [discountName(line.discountBy, discounts.rules), promoOverCard(line, customer) ? dt(locale, "disc.cardOff") : null].filter(Boolean).join(", ") || null}
                     maxDiscount={maxDiscount}
                     onQty={(qty) => setQty(idx, qty)}
                     onDiscount={(percent) => setDiscount(idx, percent)}

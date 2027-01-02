@@ -96,7 +96,7 @@ model Store {
   status         StoreStatus     @default(active)
   syncToken      String          @unique
   /// Сколько процентов скидки кассир может поставить сам: 0 нисколько, 100 сколько угодно.
-  cashierDiscountMax Int         @default(100)
+  cashierDiscountMax Int         @default(0)
   /// Скидка карты, которую выдали на кассе. 0: на кассе карты не выдают.
   newCardPct     Decimal         @default(0) @db.Decimal(5, 2)
   /// Принимает ли заказы с авансом; пусто: решаем по сфере магазина.

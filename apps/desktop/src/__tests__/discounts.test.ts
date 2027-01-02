@@ -48,6 +48,9 @@ describe("discounts on the till", () => {
   });
 
   it("stops a discount above the cashier's limit and any discount on tobacco before the ՀԴՄ", async () => {
+    // владелец ничего не разрешал: кассир не может поставить и процента, владелец может
+    await expect(sell([line({ discountPct: 1, discountBy: "manual" })])).rejects.toThrow("DISCOUNT_LIMIT");
+    expect((await sell([line({ discountPct: 1, discountBy: "manual" })], "owner-1")).sale.receipt.totalAmd).toBe(990);
     db.saveDiscounts(discounts);
     await expect(sell([line({ discountPct: 6, discountBy: "manual" })])).rejects.toThrow("DISCOUNT_LIMIT");
     await expect(sell([line({ discountPct: 6 })])).rejects.toThrow("DISCOUNT_LIMIT");

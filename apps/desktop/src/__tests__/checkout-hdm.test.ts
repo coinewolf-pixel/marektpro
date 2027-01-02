@@ -15,7 +15,7 @@ import {
 import { lineTotalAmd } from "../shared/money";
 import { cartAfterFiscalCheckout, successBannerAfterCartChange } from "../shared/pos-checkout";
 import type { CartLine } from "../shared/types";
-import { seedTillFixture } from "./helpers";
+import { allowCashierDiscount, seedTillFixture } from "./helpers";
 
 const schemaPath = path.resolve(__dirname, "../../db/schema.sql");
 const classifiersDir = path.resolve(__dirname, "../../../../data/classifiers");
@@ -35,6 +35,7 @@ function tempDb(): MarketProDb {
     schemaPath,
     classifiersDir,
   });
+  allowCashierDiscount(db);
   opened.push(db);
   return db;
 }
