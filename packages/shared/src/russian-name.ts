@@ -1,4 +1,5 @@
 import { brandWords } from "./brand-words.js";
+import { goodsNames } from "./goods-words.js";
 import { russianRoot as root } from "./russian-root.js";
 
 /**
@@ -1345,7 +1346,8 @@ const nominative = new Set<string>();
 function dictionary(): Map<string, Entry> {
   if (entries) return entries;
   entries = new Map();
-  for (const line of WORDS.trim().split("\n")) {
+  const goods = goodsNames().map((name) => `${name.ru.join(",")}|${name.hy}`);
+  for (const line of [...WORDS.trim().split("\n"), ...goods]) {
     const [ru = "", given = "", of = "", by = ""] = line.split("|");
     for (const phrase of ru.split(",")) {
       const hy = given === "=" ? armenianLetters(phrase) : given === "==" ? named(phrase) : given;
@@ -1368,7 +1370,9 @@ const MOST_LATIN = 3;
 /** Слова, которые сами по себе товар не называют: «средство», «набор». Если остальное непонятно, по-армянски не пишем. */
 const GENERIC = new Set("средство,набор,комплект,продукт,изделие,смесь,масса,основа,добавка,напиток,пакет,банка,бутылка,коробка,блок,детали,деталь,элемент,серия,крышка,ручка,вкус,аромат,тон,цвет,размер,машина,система,прибор,аппарат,материал,лист,часть,пара,рулон".split(",").map(root));
 /** Без этих слов название станет неправдой: «икра имитированная», «заменитель сахара». */
-const TURNS = /^(имит|замен|аналог|муляж|игрушеч|кукольн|бутафор|искусств|пустой|пустая|без$|не$|кроме$|вместо$)/i;
+const TURNS = /^(имит|замен|аналог|муляж|игрушеч|кукольн|бутафор|искусств|пустой|пустая|не$|кроме$|вместо$)/i;
+/** «Икра имитированная», «заменитель сахара»: назван не сам товар, и общее слово перед таким названием соврёт. */
+export const turnsMeaning = (name: string): boolean => name.split(/[^а-яё]+/i).some((word) => word && TURNS.test(word));
 const PREPOSITION = new Set("в,во,на,из,от,под,к,о,об,по,при,за,для,с,со,без,и,или".split(","));
 
 /**
@@ -1477,6 +1481,13 @@ function translated(nameRu: string, brand: string, isCommon: (root: string) => b
         put(taste ? `${withWhat.text} ${/^вкусом$/i.test(tokens[at + 1]!) ? "համով" : "բույրով"}` : withWhat.text);
         understood += 1;
         at = withWhat.next;
+        continue;
+      }
+      // «без крышки» → «առանց կափարիչի»; непонятное после «без» в коротком названии опускается: полное есть в русском поле
+      const lack = lower === "без" ? list(at + 1, "of") : null;
+      if (lack) {
+        put(`առանց ${lack.text}`);
+        at = lack.next;
         continue;
       }
       if (lower === "и" && at > 0 && find(at + 1)) {

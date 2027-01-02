@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { UNITS, cleanUnit, generateInternalBarcode, needsTillCode, parsePrice, plainBarcode, suggestQuickTile, type Locale } from "@marketpro/shared";
 import { listenForScans } from "../devices/scanner";
-import type { BarcodeAnswer, MasterCatalogHit, ProductRecord } from "../shared/types";
+import type { BarcodeAnswer, ClassifierHit, MasterCatalogHit, ProductRecord } from "../shared/types";
 import { AtgField } from "./AtgField";
 import { CameraButton, CameraScan } from "./Camera";
 import { dt, unitLabel } from "./i18n";
@@ -85,6 +85,7 @@ export function ProductDrawer({ locale, initial, canCost, note, onClose, onSaved
   const [found, setFound] = useState<(BarcodeAnswer & { busy: boolean }) | null>(null);
   /** Название, которое подставили мы: набранное человеком новый скан не затирает. */
   const filledName = useRef("");
+  const [near, setNear] = useState<ClassifierHit[]>([]);
   const turn = useRef(0);
   const { busy, error, run } = useDeviceAction(locale);
   const ready = Boolean((form.nameHy.trim() || form.nameRu.trim()) && codeOk) && (Boolean(form.id) || form.salePriceAmd > 0);
@@ -96,13 +97,15 @@ export function ProductDrawer({ locale, initial, canCost, note, onClose, onSaved
   /** Новый товар: по штрихкоду название, фирма и ԱՏԳ подставляются сами. Без интернета ищем только на этой кассе. */
   async function fillByBarcode(code: string) {
     const mine = ++turn.current;
+    setNear([]);
     if (!/^\d{8}$|^\d{12,14}$/.test(code)) return setFound(null);
     setFound({ hit: null, asked: true, busy: true });
     // код набирают по цифре: спрашиваем, когда закончили
     await new Promise((done) => setTimeout(done, 200));
     if (mine !== turn.current) return;
-    const { hit, asked } = await window.marketpro.lookupBarcode(code).catch(() => ({ hit: null, asked: false }));
+    const { hit, asked, near: others } = await window.marketpro.lookupBarcode(code).catch((): BarcodeAnswer => ({ hit: null, asked: false }));
     if (mine !== turn.current) return;
+    setNear(others ?? []);
     setFound({ hit, asked, busy: false });
     if (hit) return applyHit(hit, true);
     // данные прошлого кода к новому не относятся
@@ -242,7 +245,7 @@ export function ProductDrawer({ locale, initial, canCost, note, onClose, onSaved
             <label>{dt(locale, "products.nameHy")}<input value={form.nameHy} onChange={(e) => { const nameHy = e.target.value; setForm({ ...form, nameHy }); void lookupCatalog(nameHy); }} /></label>
             <label>{dt(locale, "products.nameRu")}<input value={form.nameRu} onChange={(e) => { const nameRu = e.target.value; setForm({ ...form, nameRu }); void lookupCatalog(nameRu); }} /></label>
             <label>{dt(locale, "products.brand")}<input value={form.brand} maxLength={80} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></label>
-            <AtgField locale={locale} value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} onValid={setCodeOk} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
+            <AtgField locale={locale} value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} near={near} onValid={setCodeOk} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
             <label>{dt(locale, "products.price")}<input type="number" min={0} autoFocus={Boolean(note)} value={form.salePriceAmd || ""} onChange={(e) => setForm({ ...form, salePriceAmd: toInt(e.target.value) })} /></label>
             {canCost && (
               <label>{dt(locale, "products.cost")}<input type="number" min={0} step="0.01" value={form.costPriceAmd ?? ""} onChange={(e) => setForm({ ...form, costPriceAmd: parsePrice(e.target.value) })} /></label>

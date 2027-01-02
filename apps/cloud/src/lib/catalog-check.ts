@@ -1,7 +1,8 @@
 import { cleanBrand, searchWords } from "@marketpro/shared";
 import { doubtForName } from "./classifiers";
 import { nowIso } from "./ids";
-import { brandInName, inArmenian, lookupOpenCatalog, type OpenProduct } from "./open-catalog";
+import { cardNames } from "./card-name";
+import { brandInName, lookupOpenCatalog, type OpenProduct } from "./open-catalog";
 import { mutateDb, readDb } from "./persistence";
 import type { MasterCatalogItem } from "./types";
 
@@ -40,12 +41,13 @@ export function completed<T extends Known>(item: T, barcode: string, open: OpenP
   // готовое армянское название магазина Армении лучше перевода
   if (open?.nameHy && (russian || vague(nameHy))) return { ...item, brand, atgCode: checkedCode(item.atgCode, nameHy, nameRu, open.atgCode), nameRu: known && (russian || vague(nameRu)) ? open.name : nameRu, nameHy: open.nameHy };
   const clearer = russian ? open?.name : open?.brand && `${nameHy} ${open.brand}`;
+  const atgCode = checkedCode(item.atgCode, nameHy, nameRu, open?.atgCode);
   return {
     ...item,
     brand,
-    atgCode: checkedCode(item.atgCode, nameHy, nameRu, open?.atgCode),
+    atgCode,
     nameRu: known && vague(nameRu) ? open.name : nameRu,
-    nameHy: inArmenian((known && vague(nameHy) && clearer) || nameHy, brand),
+    nameHy: cardNames((known && vague(nameHy) && clearer) || nameHy, brand, atgCode, open?.category).nameHy,
   };
 }
 

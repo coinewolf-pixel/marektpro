@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { UNITS, cleanUnit, discountBanned, generateInternalBarcode, needsTillCode, plainBarcode, suggestQuickTile } from "@marketpro/shared";
-import { AtgField } from "@/components/AtgField";
+import { AtgField, type AtgHit } from "@/components/AtgField";
 import { useLocale } from "@/components/LocaleProvider";
 import { useMakesOwn } from "@/components/MakesOwn";
 import { CameraButton, CameraScan, isTouch } from "@/components/CameraScan";
@@ -44,11 +44,14 @@ export interface CatalogHit {
 }
 
 /** Что сайт знает о штрихкоде: база магазинов, затем открытая база. null: такого кода нет, undefined: спросить не удалось. */
-export const findBarcode = (code: string): Promise<CatalogHit | null | undefined> =>
+export const findBarcode = (code: string): Promise<CatalogHit | null | undefined> => askBarcode(code).then(({ hit }) => hit);
+
+/** То же и коды других товаров этой фирмы: они нужны, когда код самого товара неизвестен. */
+const askBarcode = (code: string): Promise<{ hit: CatalogHit | null | undefined; near: AtgHit[] }> =>
   fetch(`/api/catalog/lookup?barcode=${encodeURIComponent(code)}`)
-    .then((r) => (r.ok ? (r.json() as Promise<{ item?: CatalogHit | null }>) : undefined))
-    .then((data) => data && (data.item ?? null))
-    .catch(() => undefined);
+    .then((r) => (r.ok ? (r.json() as Promise<{ item?: CatalogHit | null; near?: AtgHit[] }>) : undefined))
+    .then((data) => ({ hit: data && (data.item ?? null), near: data?.near ?? [] }))
+    .catch(() => ({ hit: undefined, near: [] }));
 
 export const EMPTY_PRODUCT = {
   id: "",
@@ -133,6 +136,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
   const catalogSearchSeq = useRef(0);
   /** Чем закончился поиск последнего штрихкода. */
   const [found, setFound] = useState<{ hit: CatalogHit | null | undefined; busy: boolean } | null>(null);
+  const [near, setNear] = useState<AtgHit[]>([]);
   /** Название, которое подставили мы: набранное человеком новый скан не затирает. */
   const filledName = useRef("");
 
@@ -160,14 +164,17 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
     const seq = ++catalogSearchSeq.current;
     if (!/^\d{8}$|^\d{12,14}$/.test(code)) {
       setFound(null);
+      setNear([]);
       return;
     }
     setFound({ hit: null, busy: true });
     // код набирают по цифре: спрашиваем, когда закончили
     await new Promise((done) => setTimeout(done, 200));
     if (seq !== catalogSearchSeq.current) return;
-    const hit = await findBarcode(code);
+    const answer = await askBarcode(code);
     if (seq !== catalogSearchSeq.current) return;
+    const { hit } = answer;
+    setNear(answer.near);
     setFound({ hit, busy: false });
     if (hit) return applyCatalog(hit, true);
     // данные прошлого кода к новому не относятся
@@ -323,7 +330,7 @@ export function ProductDrawer({ initial, canCost, onClose, onSaved }: {
               {t("products.brand")}
               <input value={form.brand} maxLength={80} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, brand: e.target.value })} />
             </label>
-            <AtgField value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
+            <AtgField value={form.adgCode} nameHy={form.nameHy} nameRu={form.nameRu} near={near} onChange={(adgCode) => setForm((prev) => ({ ...prev, adgCode }))} />
             {makesOwn || form.isMaterial ? (
               <label className="check wide">
                 <input type="checkbox" checked={form.isMaterial} onChange={(e: { target: HTMLInputElement }) => setForm({ ...form, isMaterial: e.target.checked, isQuickTile: false })} />

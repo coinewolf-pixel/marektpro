@@ -20,6 +20,7 @@ export * from "./russian-name.js";
 export * from "./russian-root.js";
 export * from "./sections.js";
 export * from "./translate-name.js";
+export * from "./goods-kind.js";
 export * from "./low-stock.js";
 export * from "./weigh.js";
 export * from "./till-codes.js";

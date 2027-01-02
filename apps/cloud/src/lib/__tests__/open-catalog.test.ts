@@ -268,4 +268,26 @@ describe("загрузка новой базы", () => {
     expect(openCatalogStatus().error).toBeNull();
     writeFileSync(path.join(dir, "note"), "");
   });
+
+  it("незнакомому товару предлагает коды других товаров этой фирмы", async () => {
+    install([
+      [6261209611020, "Sahar sun(milk) 1L", "Sahar Sun", null, 3],
+      [6261209612409, "Sahar sun strawberry milk 1L", "Sahar Sun", null, 3],
+      [6261209612348, "Sahar sun(shyn) 1L", "Sahar Sun", null, 3],
+      [6261209613000, "Молоко 2,5%", "Sahar Sun", "Молоко, сливки", 1],
+      [6261209700000, "Сок яблочный", "Чужая", "Сок", 1],
+    ]);
+    const { store } = await shop();
+    const near = async (barcode: string) => {
+      const res = await lookup(new Request(`https://shop.test/api/catalog/lookup?barcode=${barcode}`, { headers: { authorization: `Bearer ${store.syncToken}` } }));
+      return ((await res.json()) as { near: Array<{ code: string; nameHy: string }> }).near;
+    };
+    const shown = await near("6261209612348");
+    expect(shown.map((hit) => hit.code)).toEqual(["0401", "2202"]);
+    expect(shown[0]!.nameHy).toMatch(/[ա-և]/);
+    // о самом товаре всё известно: чужие коды не нужны
+    expect(await near("6261209613000")).toEqual([]);
+    // в базе нет ни товара, ни соседей
+    expect(await near("4000000000006")).toEqual([]);
+  });
 });

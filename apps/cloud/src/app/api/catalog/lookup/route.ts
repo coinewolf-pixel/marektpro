@@ -1,6 +1,7 @@
-import { searchClassifiers } from "@/lib/classifiers";
+import { searchClassifiers, type ClassifierHit } from "@/lib/classifiers";
 import { getStore } from "@/lib/domain";
 import { lookupBarcode, searchMasterCatalog, toPublicCatalogItem } from "@/lib/master-catalog";
+import { neighbourCodes } from "@/lib/open-catalog";
 import { requireSession } from "@/lib/rbac-http";
 import { storeFromRequest } from "@/lib/store-request";
 import { ok } from "@/lib/api";
@@ -16,7 +17,9 @@ export async function GET(request: Request) {
       if (session instanceof Response) return session;
     }
     const item = await lookupBarcode(barcode);
-    return ok({ item, items: item ? [item] : [], classifiers: item?.atgCode ? searchClassifiers(item.atgCode, 8) : [] });
+    // код неизвестен: подсказываем, что ещё выпускает эта фирма
+    const near = item?.atgCode ? [] : neighbourCodes(barcode).map((code) => searchClassifiers(code, 1)[0]).filter((hit): hit is ClassifierHit => hit !== undefined);
+    return ok({ item, items: item ? [item] : [], near, classifiers: item?.atgCode ? searchClassifiers(item.atgCode, 8) : [] });
   }
   const session = requireSession(request);
   if (session instanceof Response) return session;

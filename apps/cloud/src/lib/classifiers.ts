@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isValidClassifierCode } from "@marketpro/hdm-protocol";
-import { classifierDoubt, rankClassifiers, suggestClassifiers, sureClassifier } from "@marketpro/shared";
+import { classifierDoubt, rankClassifiers, suggestClassifiers, sureAmong, sureClassifier } from "@marketpro/shared";
 import { dataPath } from "./data-path";
 
 export interface ClassifierHit {
@@ -65,7 +65,10 @@ export function sureForName(nameHy: string, nameRu = ""): string {
 }
 
 const DESCRIBES = /(ый|ий|ой|ая|яя|ое|ее|ые|ие)$/;
+/** То же после «для»: «для сыпучих продуктов», «для жирной кожи». */
+const DESCRIBES_WHOM = /(ых|их|ого|его|ой|ей|ую|юю)$/;
 const TOYS = "9503";
+const MEDICINES = "3004";
 const CONTINUES = new Set(["для", "от", "против"]);
 
 /**
@@ -82,10 +85,15 @@ function goodsPart(name: string): string {
       if (named) break;
       continue;
     }
+    // «ДЛЯ ДРУГА Корм для собак»: марка начинается с предлога
+    if (!named && CONTINUES.has(word)) {
+      at += 1;
+      continue;
+    }
     if (named && CONTINUES.has(word)) {
       out.push(word);
       do out.push(words[(at += 1)] ?? "");
-      while (at < words.length - 1 && DESCRIBES.test(words[at]!.toLowerCase()));
+      while (at < words.length - 1 && DESCRIBES_WHOM.test(words[at]!.toLowerCase()));
       break;
     }
     // «тушь водостойкая», «кресло детское»: определение после товара ещё о нём
@@ -96,13 +104,40 @@ function goodsPart(name: string): string {
   return named ? out.join(" ").trim() : "";
 }
 
-/** Код для названия, которое есть только по-русски: сначала по самому товару, потом по всему названию. */
-export function sureForRussian(name: string): string {
+/** «Амлодипин таб. 5 мг №30», «Генитрон р-р для в/м введ»: форма лекарства говорит о товаре больше, чем его имя. */
+const MEDICINE = /(^|[\s,(])((таб|табл|капс|амп|супп|сусп|капл|р-р|р-ра|лиоф|пор)\.?\s.*(\d\s?(мг|мкг|мл|г|ме)|покр|№|n\d|введ|инф|внутр|наруж)|табл? покр|гомеоп)/i;
+/** Витамины и добавки тоже бывают в таблетках, а таблетки и капсулы для мытья не лекарство: тут решает человек. */
+const NOT_MEDICINE = /(^|[^а-яё])(бад|витамин|биодобав|биолог|дрожж|посудом|стирк|спорт|кофе|чист|мыть|протеин|креатин|бассейн|унитаз|пмм)/i;
+/** «Консервы алишан икра кабачковая»: что внутри, сказано дальше, но это точно не свежие кабачки. */
+const TINNED = ["1602", "1604", "2001", "2002", "2003", "2005", "2007", "2008", "2104"];
+const OPENING = 2;
+/** Цветы, овощи, фрукты, мёд и пряности. */
+const TASTES = /^(06|07|08|0409|0904|0905|0906|0907|0908|0909|0910|18)/;
+
+/**
+ * Код для названия, которое есть только по-русски: по самому товару, потом по разделу источника, потом по первым словам.
+ * Дальше не смотрим: «Бульонница манго», «Дезодорант Яркий букет» называют манго и букет, но это рисунок и аромат.
+ */
+export function sureForRussian(name: string, section = ""): string {
   // «Коляска кукольная», «игрушечный пылесос»
-  if (/игрушечн|кукольн/i.test(name)) return TOYS;
+  if (/игрушечн|кукольн|для кукол|для куклы/i.test(name)) return TOYS;
+  if (MEDICINE.test(name) && !NOT_MEDICINE.test(`${name} ${section}`)) return MEDICINES;
   const goods = goodsPart(name);
-  const head = goods && sureForName(goods, goods);
-  return head || sureForName(name, name);
+  const head = goods ? sureForName(goods, goods) : /[а-яё]/i.test(name) ? "" : sureForName(name, name);
+  if (head) return head;
+  // «Чашка» бывает разной, а «Чашка с блюдцем фарфоровая» уже нет
+  const kinds = new Set(/^(консервы|пресервы)/i.test(name) ? TINNED : goods ? suggestForName(goods, goods).map((hit) => hit.code) : []);
+  const exact = kinds.size > 1 ? sureAmong(loadClassifiers(), name, kinds) : "";
+  if (exact) return exact;
+  const shelf = section && sureForName(section, section);
+  if (shelf) return shelf;
+  if (kinds.size > 0) return "";
+  const opening = (name.replace(/\([^)]*\)/g, " ").match(/[а-яё-]{3,}/gi) ?? []).slice(0, OPENING).join(" ");
+  const named = opening && sureForName(opening, opening);
+  // «Минтики лимон», «Starbar тархун»: первое слово непонятно, а второе скорее вкус
+  const first = named && TASTES.test(named) ? "" : named;
+  // «Campina нежный yogurt»: товар назван латиницей
+  return first || sureForName(name.replace(/[а-яё]+/gi, " "));
 }
 
 const firstWord = (name: string) => name.split(/[\s,]/)[0]!;

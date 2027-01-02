@@ -1,4 +1,5 @@
-import { foldLatin } from "./classifier-search.js";
+import { foldLatin, IE } from "./classifier-search.js";
+import { goodsNames } from "./goods-words.js";
 
 /**
  * Простые английские названия («Grapefruit juice», «Sour cream 15%») по-русски и по-армянски: в больших базах импорт
@@ -310,20 +311,29 @@ interface Word {
   extra: boolean;
   /** Одно это слово уже товар: «Honey», «Milk». А «Cherry» может быть и соком, и йогуртом. */
   alone: boolean;
+  /** Слово из goods-words.ts: только сам товар. Рядом с другим товаром («Chicken schnitzel burger») смысл фразы уже не угадать. */
+  own?: boolean;
 }
 
 let words: Map<string, Word> | null = null;
 const single = (word: string): string =>
-  word.length < 4 ? word : word.endsWith("ies") ? `${word.slice(0, -3)}y` : /(ch|sh|x|ss|o)es$/.test(word) ? word.slice(0, -2) : word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
+  word.length < 4 ? word : IE.test(word) ? word.slice(0, -1) : word.endsWith("ies") ? `${word.slice(0, -3)}y` : /(ch|sh|x|ss|o)es$/.test(word) ? word.slice(0, -2) : word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
 const keyOf = (parts: readonly string[]): string => parts.map(single).join(" ");
 
 function dictionary(): Map<string, Word> {
-  words ??= new Map(
+  if (words) return words;
+  words = new Map(
     WORDS.trim().split("\n").map((line) => {
       const [en = "", ru = "", hy = ""] = line.replace(/^[~?]/, "").split("|");
       return [keyOf(en.split(" ")), { ru, hy, extra: /^[~?]/.test(line), alone: !line.startsWith("~") }];
     })
   );
+  for (const { ru, hy, en } of goodsNames()) {
+    for (const name of hy === "==" ? [] : en) {
+      const key = keyOf(name.split(" "));
+      if (!words.has(key)) words.set(key, { ru: ru[0]!, hy, extra: false, alone: true, own: true });
+    }
+  }
   return words;
 }
 
@@ -367,12 +377,132 @@ export function translateName(name: string, brand = ""): { nameHy: string; nameR
     }
   }
   if (goods.length === 0 || goods.length > MOST_PARTS) return null;
-  const main = head ?? (goods.length === 1 && goods[0]!.alone ? goods[0]! : null);
+  // «Strawberry yogurt»: йогурт бывает и вкусом, но здесь он назван последним, а остальное только вкусы
+  const last = goods.at(-1)!;
+  const main = head ?? (last.alone && goods.every((word) => word === last || !word.alone) ? last : null);
   if (!main) return null;
   const rest = goods.filter((word) => word !== main);
+  if ([main, ...rest].some((word) => word.own) && rest.some((word) => !word.extra)) return null;
   const build = (side: "ru" | "hy") => {
     const text = [main[side], ...rest.map((word) => word[side]), ...kept, brand.trim(), ...tail.map((item) => item[side === "ru" ? 0 : 1])].filter(Boolean).join(" ");
     return text.charAt(0).toUpperCase() + text.slice(1);
   };
   return { nameRu: build("ru"), nameHy: build("hy") };
+}
+
+/**
+ * Как тот же товар называют на других языках: слово из списка выше|французский, немецкий, турецкий, итальянский, испанский, сербский, польский …
+ * По этим словам товар только узнаётся; само название остаётся таким, как на упаковке.
+ */
+const SYNONYMS = `
+juice|jus,saft,succo,zumo,sok,suyu,meyve suyu,suc
+nectar|nektar,nectar
+jam|confiture,konfiture,konfitüre,marmelade,marmellata,confettura,mermelada,dzem,pekmez,recel,preserve,fruit spread
+honey|miel,honig,miele,miod,med,bal
+milk|lait,milch,latte,leche,mleko,sut,mlijeko
+butter|beurre,burro,mantequilla,maslac,puter,tereyagi
+cheese|fromage,käse,kase,formaggio,queso,sir,ser,peynir,mozzarella,cheddar,gouda,parmesan,feta,halloumi,camembert,brie,emmental,parmigiano
+yogurt|yaourt,joghurt,jogurt,yogur,yogurt
+cottage cheese|quark,hüttenkäse,twarog
+ice cream|glace,eis,gelato,helado,sladoled,dondurma,lody
+cookie|biscuits,keks,kekse,biscotti,galletas,ciastka,biskuvi,biscuit,digestive
+wafer|gaufrette,waffel,waffeln,gofret,napolitanke
+bread|pain,brot,pane,pan,hleb,hljeb,chleb,ekmek,toast,baguette,brioche,ciabatta
+cake|gateau,kuchen,torta,tarta,kolac
+chocolate|chocolat,schokolade,cioccolato,cokolada,czekolada,cikolata
+candy|bonbon,bonbons,caramelle,caramelos,bombone,cukierki,sekerleme
+pasta|nudeln,pates,makaron,testenina,makarna,penne,fusilli,farfalle,macaroni,tagliatelle,linguine,rigatoni,vermicelli,lasagna,lasagne
+rice|riz,reis,riso,arroz,pirinac,ryz,pirinc
+flour|farine,mehl,farina,harina,brasno,maka,un
+sugar|sucre,zucker,zucchero,azucar,secer,cukier,seker
+salt|sel,salz,sale,sal,tuz
+coffee|cafe,kaffee,caffe,kafa,kawa,kahve,espresso,arabica
+tea|the,thé,tee,te,caj,herbata,cay,infusion
+water|eau,wasser,acqua,agua,voda,woda,su
+beer|biere,bier,birra,cerveza,pivo,piwo,bira,lager,pilsner
+wine|vin,wein,vino,wino,sarap,chardonnay,merlot,cabernet,sauvignon,pinot,riesling,prosecco
+olive oil|huile d olive,olio d oliva,olio extra vergine,olio extravergine di oliva,aceite de oliva,olivenol,zeytinyagi,maslinovo ulje
+sunflower oil|huile de tournesol,aceite de girasol,suncokretovo ulje,sonnenblumenol,aycicek yagi
+vinegar|vinaigre,essig,aceto,vinagre,sirce,ocet,sirke
+sauce|salsa,sosse,soße,sugo,umak,sos
+mustard|moutarde,senf,senape,mostaza,senf,musztarda,hardal
+mayonnaise|majonez,mayonesa,maionese,mayonez
+soup|soupe,suppe,zuppa,sopa,supa,zupa,corba,veloute,bouillon
+tuna|thon,thunfisch,tonno,atun,tunjevina,ton baligi
+sausage|saucisse,wurst,salsiccia,salchicha,kobasica,kielbasa,sosis,sucuk,bratwurst,saucisson,chorizo
+ham|jambon,schinken,prosciutto,jamon,sunka,szynka
+chicken|poulet,huhn,hähnchen,pollo,piletina,kurczak,tavuk
+pate|terrine,rillettes,leberwurst,pasteta
+olive|oliven,aceitunas,masline,oliwki,zeytin
+chip|croustilles,patatine,papas fritas,cips,chipsy
+muesli|müsli,musli
+cereal|cereales,cerealien,cereali,zitarice
+oatmeal|flocons d avoine,haferflocken,avena,porridge
+peanut butter|beurre de cacahuete,erdnussbutter,kikiriki puter
+chocolate spread|pate a tartiner,crema spalmabile,nocciolata
+shampoo|shampooing,shampooin,champu,sampon,szampon,sampuan
+conditioner|apres shampooing,balsam,regenerator,acondicionador
+shower gel|gel douche,duschgel,bagnoschiuma,gel de ducha,gel za tusiranje,zel pod prysznic,dus jeli
+soap|savon,seife,sapone,jabon,sapun,mydlo,sabun
+toothpaste|dentifrice,zahnpasta,dentifricio,pasta za zube,pasta do zebow,dis macunu
+toothbrush|brosse a dents,zahnburste,spazzolino,cetkica za zube
+deodorant|desodorant,deodorante,dezodorans,dezodorant,antiperspirant,deo spray,deo
+eau de parfum|edp
+eau de toilette|edt
+perfume|parfum,parfüm,profumo,perfumes,parfums
+diaper|couches,windeln,pannolini,pelene,pieluchy,bebek bezi
+cat food|katzenfutter,nourriture pour chat,hrana za macke,karma dla kota
+dog food|hundefutter,hrana za pse,karma dla psa
+fabric softener|weichspuler,adoucissant,omeksivac,yumusatici
+`;
+
+interface Spotted {
+  hy: string;
+  ru: string;
+  rest: string;
+}
+
+let spotted: Map<string, string> | null = null;
+
+/** Ключ, под которым слово «confiture» лежит в словаре: «jam». */
+function synonyms(): Map<string, string> {
+  if (spotted) return spotted;
+  spotted = new Map();
+  for (const line of SYNONYMS.trim().split("\n")) {
+    const [en = "", others = ""] = line.split("|");
+    for (const other of others.split(",")) spotted.set(keyOf(foldLatin(other).match(/[a-z]+/g) ?? []), keyOf(en.split(" ")));
+  }
+  return spotted;
+}
+
+const LINK = new Set("de la le les l d du des di del della dei of and et und en a au aux the with mit con al alla za od".split(" "));
+
+/**
+ * Сам товар, названный в чужом названии, и то, что осталось на упаковке: «Ultimate Addiction Body Mist» → «спрей для тела» и «Ultimate Addiction».
+ * fits отвечает, этот ли товар: в «Honey & milk soap» узнаются и мёд, и мыло, а код у товара один.
+ */
+export function goodsPhrase(name: string, fits: (phrase: string) => boolean): Spotted | null {
+  const tokens = [...name.matchAll(/[\p{L}\p{M}]+/gu)].map((match) => ({ word: foldLatin(match[0]).replace(/[^a-z]/g, ""), from: match.index, to: match.index + match[0].length }));
+  let best: { at: number; size: number; word: Word } | null = null;
+  for (let at = 0; at < tokens.length; at += 1) {
+    for (let size = Math.min(LONGEST, tokens.length - at); size > 0; size -= 1) {
+      const key = keyOf(tokens.slice(at, at + size).map((token) => token.word));
+      const word = dictionary().get(key) ?? dictionary().get(synonyms().get(key) ?? "");
+      if (!word || !word.alone || (best && size < best.size) || !fits(word.ru)) continue;
+      best = { at, size, word };
+      break;
+    }
+  }
+  if (!best) return null;
+  const { at, size, word } = best;
+  const [first, last] = [tokens[at]!, tokens[at + size - 1]!];
+  // из середины слово не вынимаем: «Chocolate cookies with nuts» без «cookies» станет непонятно чем
+  let rest = name;
+  if (at + size === tokens.length || at === 0) {
+    rest = `${name.slice(0, first.from)} ${name.slice(last.to)}`;
+    const words = rest.trim().split(/(?<=[\s'’])/);
+    while (at === 0 && words.length > 0 && LINK.has(foldLatin(words[0]!).replace(/[^a-z]/g, ""))) words.shift();
+    rest = words.join("");
+  }
+  return { hy: word.hy.charAt(0).toUpperCase() + word.hy.slice(1), ru: word.ru, rest: rest.replace(/\s+/g, " ").trim() };
 }

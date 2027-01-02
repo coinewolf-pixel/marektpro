@@ -62,13 +62,13 @@ it("asks the site about an unknown barcode and stays quiet without internet", as
     }) as unknown as typeof fetch;
   const item = { barcode: "4850001001065", nameHy: "Коньяк Ararat", nameRu: "Коньяк Ararat", brand: "ARARAT", atgCode: "2208" };
 
-  expect(await lookupBarcodeOnline(settings, "4850001001065", answer(item))).toMatchObject({ brand: "ARARAT" });
+  expect(await lookupBarcodeOnline(settings, "4850001001065", answer(item))).toMatchObject({ hit: { brand: "ARARAT" }, near: [] });
   expect(calls[0]![0]).toBe("https://shop.test/api/catalog/lookup?barcode=4850001001065");
   expect(calls[0]![1]?.headers).toEqual({ authorization: "Bearer key" });
-  expect(await lookupBarcodeOnline(settings, "4850001001065", answer(null))).toBeNull();
+  expect(await lookupBarcodeOnline(settings, "4850001001065", answer(null))).toEqual({ hit: null, near: [] });
   expect(await lookupBarcodeOnline(settings, "4850001001065", answer(item, 500))).toBeUndefined();
   // ответ не про тот код
-  expect(await lookupBarcodeOnline(settings, "4850009740010", answer(item))).toBeNull();
+  expect(await lookupBarcodeOnline(settings, "4850009740010", answer(item))).toEqual({ hit: null, near: [] });
   const offline = (async () => {
     throw new TypeError("fetch failed");
   }) as unknown as typeof fetch;

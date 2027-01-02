@@ -91,6 +91,8 @@ export interface MasterCatalogHit {
 export interface BarcodeAnswer {
   hit: MasterCatalogHit | null;
   asked: boolean;
+  /** Коды других товаров этой фирмы, когда код самого товара неизвестен. */
+  near?: ClassifierHit[];
 }
 
 export interface UserRecord {

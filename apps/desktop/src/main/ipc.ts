@@ -383,7 +383,7 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
     if (local?.brand) return { hit: local, asked: true };
     // незнакомый штрихкод или товар без фирмы: на сайте база на миллионы товаров, держать её на каждой кассе незачем
     const found = await lookupBarcodeOnline(db.getSettings(), code);
-    return { hit: found ?? local ?? null, asked: found !== undefined || local !== undefined };
+    return { hit: found?.hit ?? local ?? null, asked: found !== undefined || local !== undefined, near: found?.near ?? [] };
   });
 
   ipcMain.handle("queues:list", async () => {

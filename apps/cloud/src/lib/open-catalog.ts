@@ -5,7 +5,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { createGunzip } from "node:zlib";
-import { armenianName, brandCandidates, famousBrand, shortArmenianName } from "@marketpro/shared";
+import { armenianName, brandCandidates, brandKey, famousBrand, foreignWords, goodsPhrase, latinNames, russianRoot, shortArmenianName } from "@marketpro/shared";
 import { dataPath } from "./data-path";
 import { isOfficialAtgGoodsCode, sureForRussian } from "./classifiers";
 import { releaseFile } from "./release-store";
@@ -78,6 +78,11 @@ interface State {
   word?: StatementSync | null;
   /** Обычные русские слова товаров. Их тоже нет в базе старой сборки. */
   common?: StatementSync | null;
+  /** Код товаров марки, под которой выпускают одно и то же, и латинские слова русских названий (tools/barcodes/kinds.ts). */
+  kind?: StatementSync | null;
+  latin?: StatementSync | null;
+  /** Товары с соседними штрихкодами. */
+  near?: StatementSync | null;
   openedFor: string;
   loading: Promise<boolean> | null;
   error: string | null;
@@ -108,6 +113,9 @@ function connection(): State | null {
     const has = (table: string) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(table));
     state.common = has("common_word") ? db.prepare("SELECT 1 FROM common_word WHERE root = ?") : null;
     state.word = has("brand_word") ? db.prepare("SELECT b.name AS name FROM brand_word w JOIN brand b ON b.id = w.brand WHERE w.word = ? AND w.armenian = ?") : null;
+    state.kind = has("brand_code") ? db.prepare("SELECT code FROM brand_code WHERE brand = ?") : null;
+    state.latin = has("latin_word") ? db.prepare("SELECT b.name AS name FROM latin_word w LEFT JOIN brand b ON b.id = w.brand WHERE w.word = ?") : null;
+    state.near = db.prepare("SELECT p.name AS name, c.name AS category FROM product p LEFT JOIN category c ON c.id = p.category WHERE p.gtin BETWEEN ? AND ? AND p.gtin <> ? LIMIT ?");
     state.db = db;
     state.openedFor = file;
     return state;
@@ -123,6 +131,9 @@ function disconnect(): void {
   state.find = null;
   state.word = null;
   state.common = null;
+  state.kind = null;
+  state.latin = null;
+  state.near = null;
   state.openedFor = "";
 }
 
@@ -161,6 +172,59 @@ export function brandInName(name: string, barcode = ""): string {
     if (row) return row.name;
   }
   return famousBrand(name, () => sureForRussian(name));
+}
+
+const capital = (word: string) => (/\p{Lu}/u.test(word) ? word : word.charAt(0).toUpperCase() + word.slice(1));
+/** «Практик огурчики»: имя стоит первым, с большой буквы, и это не определение («Домашний»). */
+const LEADING = /^["«]?(\p{Lu}[а-яё]{3,})["»]?\s+([а-яё]{3,})/u;
+const DESCRIBES = /(ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ых|их|ов|ин)$/;
+
+/**
+ * Марка, которой нет ни в одной графе, но которая видна в самом названии: единственное незнакомое латинское слово («Щетка crmix 2892»)
+ * или незнакомое слово перед товаром. Это догадка: её видит человек в карточке, а в общую базу она сама не попадает.
+ * На товарах с известной маркой совпадает 9 раз из 10, в остальных это имя линейки.
+ */
+export function guessBrand(name: string): string {
+  const live = connection();
+  const names = latinNames(name);
+  if (live?.latin && names.length === 1) {
+    const word = names[0]!;
+    const seen = live.latin.get(word.toLowerCase()) as { name: string | null } | undefined;
+    const ordinary = foreignWords(word).words.length === 0 || goodsPhrase(word, () => true) !== null;
+    return ordinary ? "" : seen ? (seen.name ?? "") : capital(word);
+  }
+  const lead = names.length === 0 && live?.common ? LEADING.exec(name) : null;
+  if (!lead) return "";
+  const [, word = "", next = ""] = lead;
+  const ordinary = DESCRIBES.test(word.toLowerCase()) || live!.common!.get(russianRoot(word)) !== undefined || shortArmenianName(word) !== null;
+  return !ordinary && shortArmenianName(next) ? word : "";
+}
+
+/** Столько соседних товаров хватает, чтобы увидеть, чем занята фирма. */
+const NEIGHBOURS = 60;
+
+/**
+ * Что ещё выпускает эта фирма: коды ԱՏԳ товаров с тем же началом штрихкода, частые первыми. Это подсказка для товара, о котором
+ * больше ничего не известно: «Sahar sun(shyn)» стоит рядом с молоком. Верный код среди трёх первых в 85 случаях из 100, поэтому выбирает человек.
+ */
+export function neighbourCodes(barcode: string): string[] {
+  const code = gtin(barcode);
+  const near = code !== null && barcode.trim().length >= 12 ? connection()?.near : null;
+  if (!near || code === null) return [];
+  const start = Math.floor(code / 10_000) * 10_000;
+  const seen = new Map<string, number>();
+  for (const row of near.all(start, start + 9_999, code, NEIGHBOURS) as Array<{ name: string; category: string | null }>) {
+    const found = atgForCategory(row.category ?? "") || sureForRussian(row.name, row.category ?? "");
+    if (found) seen.set(found, (seen.get(found) ?? 0) + 1);
+  }
+  return [...seen].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([found]) => found);
+}
+
+/** Код ԱՏԳ марки, у которой весь товар одного вида: «Fructis» это 3305. Пусто, если под маркой продают разное. */
+export function atgForBrand(brand: string): string {
+  const key = brandKey(brand);
+  const row = key ? (connection()?.kind?.get(key) as { code: string } | undefined) : undefined;
+  return row && isOfficialAtgGoodsCode(row.code) ? row.code : "";
 }
 
 /** Русское название по-армянски, понятое целиком, или null. */
