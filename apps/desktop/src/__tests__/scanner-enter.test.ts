@@ -84,6 +84,29 @@ describe("Enter sent by the scanner", () => {
       expect(scan(MARK, 120, 0)).toEqual([MARK]);
     });
 
+    it("первая цифра пришла позже остальных: код собирается по времени нажатий", () => {
+      const field = { id: "barcode-input", tagName: "INPUT", value: "" };
+      const codes: string[] = [];
+      const scanner = new HidKeyboardWedgeScanner();
+      scanner.setGuard(() => ({ gate: "pos", tab: "pos", activeElement: null }));
+      scanner.start((code) => codes.push(code));
+      const press = (keys: Array<[string, number]>) => {
+        for (const [char, at] of keys) {
+          listeners.get("keydown")?.({ key: char, code: char === "Enter" ? "Enter" : `Digit${char}`, timeStamp: at, target: field, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+          if (char !== "Enter") field.value += char;
+        }
+        field.value = "";
+      };
+      // журнал настоящего Android: сканер послал 4850001000037
+      press([["8", 33678], ["5", 33682], ["0", 33694], ["0", 33695], ["0", 33697], ["1", 33702], ["4", 33672], ["0", 33707], ["0", 33713], ["0", 33717], ["0", 33724], ["3", 33730], ["7", 33733], ["Enter", 33737]]);
+      // следующий код с теми же часами читается как обычно, одинаковое время порядок не меняет
+      press([..."4850001000013", "Enter"].map((char, i) => [char, 34083 + Math.floor(i / 2) * 5]));
+      expect(codes).toEqual(["4850001000037", "4850001000013"]);
+      // часы события пошли заново: прошлое нажатие новому коду не мешает
+      press([["9", 90_000], ...[..."4850001000013", "Enter"].map((char, i): [string, number] => [char, 500 + i])]);
+      expect(codes.at(-1)).toBe("4850001000013");
+    });
+
     it("одна длинная пауза посреди штрихкода не превращает его в другой код", () => {
       const field = { id: "barcode-input", tagName: "INPUT", value: "" };
       const codes: string[] = [];

@@ -1,4 +1,4 @@
-import { EmarkKeys, attachScanner, isScannerControl, parseWeightBarcode, physicalDigit, pressedAt, verifyGtin, type ScanKey, type ScanTarget } from "@marketpro/shared";
+import { EmarkKeys, TimedText, attachScanner, isNewScan, isScannerControl, parseWeightBarcode, physicalDigit, pressedAt, verifyGtin, type ScanKey, type ScanTarget } from "@marketpro/shared";
 import {
   BARCODE_INPUT_ID,
   isBarcodeInput,
@@ -50,7 +50,7 @@ function isTail(buffer: string, typed: string): boolean {
 }
 
 export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
-  private buffer = "";
+  private readonly buffer = new TimedText();
   private readonly mark = new EmarkKeys();
   private lastKeyAt = 0;
   private handler: BarcodeScanHandler | null = null;
@@ -108,35 +108,36 @@ export class HidKeyboardWedgeScanner implements BarcodeScannerDriver {
   /** true: это был конец скана, код отдан обработчику. `code` и `shift` нужны при армянской раскладке: сканер жмёт те же клавиши, а Windows выдаёт буквы. `typed` это текст в поле поиска. */
   handleKey(key: string, nowMs: number, code?: string, shift = false, typed = ""): boolean {
     if (!this.handler) return false;
-    const pause = nowMs - this.lastKeyAt;
-    if (pause > MARK_PAUSE_MS) this.clear();
-    else if (pause > this.config.maxInterKeyMs) this.buffer = "";
-    this.lastKeyAt = nowMs;
+    if (isNewScan(nowMs, this.lastKeyAt, MARK_PAUSE_MS)) {
+      this.clear();
+      this.lastKeyAt = nowMs;
+    } else if (nowMs - this.lastKeyAt > this.config.maxInterKeyMs) this.buffer.clear();
+    this.lastKeyAt = Math.max(this.lastKeyAt, nowMs);
 
     if (key === this.config.terminatorKey) {
-      const scanned = this.mark.take() ?? this.buffer.trim();
+      const scanned = this.mark.take() ?? this.buffer.toString().trim();
       this.clear();
       if (scanned.length < this.config.minLength || isTail(scanned, typed)) return false;
       this.handler(scanned);
       return true;
     }
 
-    this.mark.feed({ key, code, shiftKey: shift });
+    this.mark.feed({ key, code, shiftKey: shift }, nowMs);
     if (key.length === 1) {
-      this.buffer += /\d/.test(key) ? key : (physicalDigit(code, shift) ?? key);
+      this.buffer.add(/\d/.test(key) ? key : (physicalDigit(code, shift) ?? key), nowMs);
     }
     return false;
   }
 
   /** Разделитель GS внутри кода маркировки: Ctrl+], F8 или Alt и цифры. true: нажатие сделал сканер. */
   handleControl(event: ScanKey, nowMs: number): boolean {
-    if (!this.handler || nowMs - this.lastKeyAt > MARK_PAUSE_MS) return false;
-    this.lastKeyAt = nowMs;
-    return this.mark.feed(event);
+    if (!this.handler || isNewScan(nowMs, this.lastKeyAt, MARK_PAUSE_MS)) return false;
+    this.lastKeyAt = Math.max(this.lastKeyAt, nowMs);
+    return this.mark.feed(event, nowMs);
   }
 
   private clear(): void {
-    this.buffer = "";
+    this.buffer.clear();
     this.mark.reset();
   }
 
