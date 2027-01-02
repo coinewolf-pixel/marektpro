@@ -17,7 +17,8 @@ export async function GET(request: Request) {
     const branchId = url.searchParams.get("branchId") ?? undefined;
     const catalogVersion = url.searchParams.get("catalogVersion") ?? undefined;
     const discountsVersion = url.searchParams.get("discounts") ?? undefined;
-    return ok(await pullCatalog(store.id, since, { deviceId, branchId, catalogVersion, discountsVersion, deviceAsk: parseDeviceAsk(url.searchParams.get("device")) }));
+    const ordersVersion = url.searchParams.get("orders") ?? undefined;
+    return ok(await pullCatalog(store.id, since, { deviceId, branchId, catalogVersion, discountsVersion, ordersVersion, deviceAsk: parseDeviceAsk(url.searchParams.get("device")) }));
   } catch (error) {
     return handleDomain(error);
   }

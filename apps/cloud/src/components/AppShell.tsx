@@ -16,7 +16,7 @@ import { supportUrl } from "@/lib/contacts";
 import { formatDate, formatDay } from "@/lib/format";
 import type { CloudI18nKey } from "@/lib/i18n";
 
-type NavLink = { href: string; key: CloudI18nKey; icon: IconName; perm: Permission; /** Только магазинам, которые что-то делают сами. */ own?: true };
+type NavLink = { href: string; key: CloudI18nKey; icon: IconName; perm: Permission; /** Только магазинам, которым раздел нужен. */ only?: "makesOwn" | "takesOrders" };
 
 /** Кассир видит только кассу, кладовщик только товары и склад, владелец всё. */
 const LINKS: NavLink[] = [
@@ -24,7 +24,8 @@ const LINKS: NavLink[] = [
   { href: "/app/pos", key: "app.pos", icon: "pos", perm: "pos" },
   { href: "/app/products", key: "app.products", icon: "products", perm: "stock" },
   { href: "/app/stock", key: "app.stock", icon: "stock", perm: "stock" },
-  { href: "/app/production", key: "app.production", icon: "oven", perm: "stock", own: true },
+  { href: "/app/production", key: "app.production", icon: "oven", perm: "stock", only: "makesOwn" },
+  { href: "/app/orders", key: "app.orders", icon: "calendar", perm: "stock", only: "takesOrders" },
   { href: "/app/reports", key: "app.reports", icon: "reports", perm: "reports" },
   { href: "/app/discounts", key: "app.discounts", icon: "card", perm: "discounts" },
   { href: "/app/money", key: "app.money", icon: "cash", perm: "payables" },
@@ -76,7 +77,8 @@ export function AppShell({ initialRole, initialName, storeId, children }: {
   const [billing, setBilling] = useState<{ status: string; endsAt: string; billNo: string | null } | null>(null);
   const [raise, setRaise] = useState<{ at: string; oldAmd: number; newAmd: number } | null>(null);
   /** null, пока сервер не ответил: прямую ссылку на раздел не перебиваем. */
-  const [makesOwn, setMakesOwn] = useState<boolean | null>(null);
+  /** Разделы, которые нужны не каждому магазину; до ответа сервера не показываем. */
+  const [extra, setExtra] = useState<{ makesOwn: boolean; takesOrders: boolean } | null>(null);
   const [promo, setPromo] = useState<{ percent: number; until: string; amountAmd: number; fullAmd: number } | null>(null);
 
   /** Сайт перезапускается или не отвечает база: вход действителен, нужно только подождать. */
@@ -89,8 +91,8 @@ export function AppShell({ initialRole, initialName, storeId, children }: {
         router.replace(entry);
         return;
       }
-      const data = (await res.json()) as { user: { role: Role; name: string }; suspended?: boolean; billing?: typeof billing; promo?: typeof promo; raise?: typeof raise; makesOwn?: boolean };
-      setMakesOwn(Boolean(data.makesOwn));
+      const data = (await res.json()) as { user: { role: Role; name: string }; suspended?: boolean; billing?: typeof billing; promo?: typeof promo; raise?: typeof raise; makesOwn?: boolean; takesOrders?: boolean };
+      setExtra({ makesOwn: Boolean(data.makesOwn), takesOrders: Boolean(data.takesOrders) });
       setSuspended(Boolean(data.suspended));
       setBilling(data.billing ?? null);
       setRaise(data.raise ?? null);
@@ -108,7 +110,7 @@ export function AppShell({ initialRole, initialName, storeId, children }: {
   const program = useProgram();
   // касса уже открыта рядом, в самой программе: вторая, из браузера, только путает
   const beside = program?.kind === "till";
-  const allowed = LINKS.filter((link) => hasPermission(role, link.perm) && (!link.own || makesOwn || (makesOwn === null && pathname === link.href)) && !(beside && link.href === "/app/pos"));
+  const allowed = LINKS.filter((link) => hasPermission(role, link.perm) && (!link.only || (extra ? extra[link.only] : pathname === link.href)) && !(beside && link.href === "/app/pos"));
   const links = allowed.map(({ href, key, icon }) => ({ href, icon, label: t(key) }));
   // чужой раздел (и общий адрес /app после входа) ведёт на первый свой: кассира на кассу, кладовщика к товарам
   const home = !allowed.some((link) => link.href === pathname) ? allowed[0]?.href : undefined;
@@ -191,7 +193,7 @@ export function AppShell({ initialRole, initialName, storeId, children }: {
               </button>
             </div>
           ) : null}
-          <MakesOwn.Provider value={Boolean(makesOwn)}>{children}</MakesOwn.Provider>
+          <MakesOwn.Provider value={Boolean(extra?.makesOwn)}>{children}</MakesOwn.Provider>
         </>
       )}
     </ShellFrame>

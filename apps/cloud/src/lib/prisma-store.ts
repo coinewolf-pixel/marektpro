@@ -1,10 +1,10 @@
 /**
  * Real PostgreSQL persistence via Prisma. Production never falls back to a JSON file.
  */
-import type { Recipe, ActionLog, Expense, MoneyLine, StoredDiscountRule, TaxQuarter } from "./types";
+import type { Advance, Recipe, StoredOrder, ActionLog, Expense, MoneyLine, StoredDiscountRule, TaxQuarter } from "./types";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { ensureChainShape } from "./chain";
-import { guarded, type DbScope } from "./db-scope";
+import { guarded, ORDER_SHOWN_MS, type DbScope } from "./db-scope";
 import { prismaEnabled } from "./db-mode";
 import { isLocale } from "./i18n";
 import { newId } from "./ids";
@@ -135,7 +135,7 @@ async function byParts<T>(values: string[], load: (part: string[]) => Promise<T[
 async function loadSales(client: Tx, scope: DbScope) {
   const pick = scope.sales;
   const storeId = scope.store ?? "";
-  if (!pick) return { shifts: [], receipts: [], receiptItems: [], cashOps: [] };
+  if (!pick) return { shifts: [], receipts: [], receiptItems: [], cashOps: [], counted: [] };
   const wanted = [...new Set([...(pick.shifts ?? []), ...(pick.closing ?? [])])];
   const shifts =
     wanted.length > 0 || pick.openShifts || pick.closingOpen
@@ -178,7 +178,24 @@ async function loadSales(client: Tx, scope: DbScope) {
   if (counted.length) opsOr.push({ shiftId: { in: counted } });
   if (pick.cashOps?.length) opsOr.push({ id: { in: pick.cashOps } });
   const cashOps = opsOr.length ? await client.cashOp.findMany({ where: { storeId, OR: opsOr } }) : [];
-  return { shifts, receipts, receiptItems, cashOps };
+  return { shifts, receipts, receiptItems, cashOps, counted };
+}
+
+/** Заказы и их авансы; авансы смен нужны и там, где считают кассу. */
+async function loadOrders(client: Tx, scope: DbScope, counted: string[]) {
+  const storeId = scope.store ?? "";
+  const asked = scope.orders;
+  const orders = !asked
+    ? []
+    : await client.customerOrder.findMany({ where: { storeId, ...(asked === true ? { OR: [{ status: "open" }, { updatedAt: { gte: new Date(Date.now() - ORDER_SHOWN_MS) } }] } : { id: { in: asked.ids } }) } });
+  const or: Prisma.AdvanceWhereInput[] = [];
+  const orderIds = asked === true ? orders.map((row) => row.id) : (asked?.ids ?? []);
+  const fiscal = scope.sales?.fiscal ?? [];
+  if (orderIds.length) or.push({ orderId: { in: orderIds } });
+  if (asked && asked !== true && asked.advances?.length) or.push({ id: { in: asked.advances } });
+  if (counted.length) or.push({ shiftId: { in: counted } });
+  if (fiscal.length) or.push({ hdmRseq: { in: fiscal.map((f) => f.rseq) }, hdmCrn: { in: [...new Set(fiscal.map((f) => f.crn))] } });
+  return { orders, advances: or.length ? await client.advance.findMany({ where: { storeId, OR: or } }) : [] };
 }
 
 async function loadProducts(client: Tx, scope: DbScope, soldIds: string[]) {
@@ -260,6 +277,7 @@ function storeFromRow(row: Prisma.StoreGetPayload<object>): Store {
     syncToken: row.syncToken,
     cashierDiscountMax: row.cashierDiscountMax,
     newCardPct: num(row.newCardPct),
+    takesOrders: row.takesOrders,
     createdAt: isoReq(row.createdAt),
   };
 }
@@ -337,12 +355,14 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
         receipts: await client.receipt.findMany(),
         receiptItems: await client.receiptItem.findMany(),
         cashOps: await client.cashOp.findMany(),
+        counted: [] as string[],
       };
   const soldIds = scope?.sales?.receipts?.length ? sales.receiptItems.map((item) => item.productId) : [];
   const goods = scope
     ? await loadProducts(client, scope, soldIds)
     : { products: await client.product.findMany(), barcodes: await client.productBarcode.findMany(), branchStock: await client.branchStock.findMany() };
   const { shifts, receipts, receiptItems, cashOps } = sales;
+  const { orders, advances } = scope ? await loadOrders(client, scope, sales.counted) : { orders: await client.customerOrder.findMany(), advances: await client.advance.findMany() };
   const { products, barcodes, branchStock } = goods;
   const catalogPick = scope ? scope.catalog : "all";
   const [organizations, stores, branches, terminals, users, queues, stockMoves, deliveries, suppliers, supplierPayments, supplierItems, expenses, moneyLines, taxQuarters, actions, discountRules, customers, productBatches, recipes, syncEvents, subscriptions, invoices, consents, emailOtps, masterCatalog, tariffPlans] =
@@ -498,6 +518,8 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
     hdmRseq: row.hdmRseq,
     hdmFiscal: row.hdmFiscal,
     customerId: row.customerId,
+    prepaidAmd: num(row.prepaidAmd),
+    orderId: row.orderId,
     createdAt: isoReq(row.createdAt),
     items: (itemsByReceipt.get(row.id) ?? [])
       .map((item) => ({
@@ -589,6 +611,8 @@ async function loadRows(client: Tx, scope: DbScope | null): Promise<DatabaseShap
   db.customers = customers.map((row) => ({ ...row, pct: num(row.pct), createdAt: isoReq(row.createdAt), updatedAt: isoReq(row.updatedAt) }));
   db.productBatches = productBatches.map((row) => ({ ...row, qty: num(row.qty), closedAt: iso(row.closedAt), createdAt: isoReq(row.createdAt) }));
   db.recipes = recipes.map((row) => ({ ...row, yieldQty: num(row.yieldQty), lines: row.lines as unknown as Recipe["lines"], label: row.label as unknown as Recipe["label"], deletedAt: iso(row.deletedAt), updatedAt: isoReq(row.updatedAt) }));
+  db.orders = orders.map((row) => ({ ...row, lines: row.lines as unknown as StoredOrder["lines"], totalAmd: num(row.totalAmd), status: row.status as StoredOrder["status"], createdAt: isoReq(row.createdAt), updatedAt: isoReq(row.updatedAt) }));
+  db.advances = advances.map((row): Advance => ({ ...row, cashAmd: num(row.cashAmd), cardAmd: num(row.cardAmd), createdAt: isoReq(row.createdAt) }));
   db.syncEvents = syncEvents.map((row) => ({
     id: row.id,
     idempotencyKey: row.idempotencyKey,
@@ -687,7 +711,7 @@ type Table = Exclude<keyof DatabaseShape, "version">;
 /** Порядок записи: сначала те, на кого ссылаются. Удаление идёт в обратном порядке. */
 const TABLES = [
   "organizations", "stores", "branches", "terminals", "users", "products", "branchStock", "shifts", "receipts", "cashOps", "queues",
-  "stockMoves", "deliveries", "suppliers", "supplierPayments", "supplierItems", "expenses", "moneyLines", "taxQuarters", "actions", "discountRules", "customers", "productBatches", "recipes", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
+  "stockMoves", "deliveries", "suppliers", "supplierPayments", "supplierItems", "expenses", "moneyLines", "taxQuarters", "actions", "discountRules", "customers", "productBatches", "recipes", "orders", "advances", "syncEvents", "subscriptions", "invoices", "consents", "emailOtps", "masterCatalog", "tariffPlans",
 ] as const satisfies readonly Table[];
 
 type Fingerprint = Record<Table, Map<string, string>>;
@@ -818,6 +842,7 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
         syncToken: row.syncToken,
         cashierDiscountMax: row.cashierDiscountMax,
         newCardPct: row.newCardPct,
+        takesOrders: row.takesOrders,
         createdAt: new Date(row.createdAt),
       },
       update: {
@@ -828,6 +853,7 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
         taxRegime: row.taxRegime,
         cashierDiscountMax: row.cashierDiscountMax,
         newCardPct: row.newCardPct,
+        takesOrders: row.takesOrders,
         defaultDep: row.defaultDep,
         industries: row.industries?.length ? row.industries : ["grocery"],
         allIndustries: Boolean(row.allIndustries),
@@ -1049,6 +1075,8 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
         hdmRseq: row.hdmRseq,
         hdmFiscal: row.hdmFiscal,
         customerId: row.customerId ?? null,
+        prepaidAmd: row.prepaidAmd ?? 0,
+        orderId: row.orderId ?? null,
         createdAt: new Date(row.createdAt),
       },
       update: {
@@ -1159,6 +1187,13 @@ async function writeRows(client: Tx, snapshot: DatabaseShape, before: Fingerprin
     const fresh = { ...rest, lines: row.lines as unknown as Prisma.InputJsonValue, label: row.label ? (row.label as unknown as Prisma.InputJsonValue) : Prisma.DbNull, deletedAt: deletedAt ? new Date(deletedAt) : null, updatedAt: new Date(row.updatedAt) };
     await client.recipe.upsert({ where: { id }, create: { id, storeId, productId, ...fresh }, update: fresh });
   }
+  for (const row of snapshot.orders) {
+    const { id, storeId, createdAt, ...rest } = row;
+    const fresh = { ...rest, lines: row.lines as unknown as Prisma.InputJsonValue, updatedAt: new Date(row.updatedAt) };
+    await client.customerOrder.upsert({ where: { id }, create: { id, storeId, createdAt: new Date(createdAt), ...fresh }, update: fresh });
+  }
+  // чек не переписывают: аванс только добавляется
+  if (snapshot.advances.length > 0) await client.advance.createMany({ data: snapshot.advances.map((row) => ({ ...row, createdAt: new Date(row.createdAt) })), skipDuplicates: true });
   for (const row of snapshot.customers) {
     const { id, storeId, createdAt, ...rest } = row;
     const fresh = { ...rest, updatedAt: new Date(row.updatedAt) };
@@ -1378,6 +1413,8 @@ export async function resetPrismaStore(): Promise<void> {
   await prisma.$transaction([
     prisma.receiptItem.deleteMany(),
     prisma.receipt.deleteMany(),
+    prisma.advance.deleteMany(),
+    prisma.customerOrder.deleteMany(),
     prisma.cashOp.deleteMany(),
     prisma.heldQueue.deleteMany(),
     prisma.stockMovement.deleteMany(),

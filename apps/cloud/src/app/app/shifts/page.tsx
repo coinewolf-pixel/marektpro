@@ -19,6 +19,8 @@ interface Shift {
   salesAmd: number;
   cashAmd: number;
   cardAmd: number;
+  /** Внутри наличных и карты. */
+  advancesAmd: number;
   returnsAmd: number;
 }
 
@@ -88,6 +90,7 @@ export default function ShiftsPage() {
                   </td>
                   <td data-label={t("shifts.card")} className="num">
                     {money(s.cardAmd)}
+                    {s.advancesAmd ? <div className="muted small">{t("shifts.advances")}: {money(s.advancesAmd)}</div> : null}
                   </td>
                   <td data-label={t("shifts.returns")} className="num">
                     {money(s.returnsAmd)}

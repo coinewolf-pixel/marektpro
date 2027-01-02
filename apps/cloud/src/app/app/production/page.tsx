@@ -18,9 +18,9 @@ import { unitLabel } from "@/lib/units";
 
 const TABS = { bake: "prod.tabBake", recipes: "prod.tabRecipes", log: "prod.tabLog" } as const;
 type Tab = keyof typeof TABS;
-/** Сколько не хватает до обычных продаж этого дня. */
+/** Сколько не хватает до обычных продаж этого дня и заказов: за ними придут сверх обычного. */
 const missing = (row: RecipeRow) => {
-  const need = Math.max(0, (row.usualQty ?? 0) - Math.max(0, row.stockQty));
+  const need = Math.max(0, (row.usualQty ?? 0) + row.orderedQty - Math.max(0, row.stockQty));
   return row.unit === "հատ" ? Math.ceil(Number(need.toFixed(6))) : roundQty(need);
 };
 
@@ -159,6 +159,7 @@ export default function ProductionPage() {
                     <th>{t("products.name")}</th>
                     <th className="num">{t("exp.onShelf")}</th>
                     <th className="num">{t(tomorrow ? "prod.usualTomorrow" : "prod.usualToday")}</th>
+                    {recipes.some((row) => row.orderedQty > 0) ? <th className="num">{t("prod.ordered")}</th> : null}
                     <th>{t("prod.make")}</th>
                   </tr>
                 </thead>
@@ -171,6 +172,7 @@ export default function ProductionPage() {
                       </td>
                       <td className="num" data-label={t("exp.onShelf")}>{many(row.stockQty, row.unit)}</td>
                       <td className="num" data-label={t(tomorrow ? "prod.usualTomorrow" : "prod.usualToday")}>{row.usualQty === null ? "—" : many(Math.round(row.usualQty * 10) / 10, row.unit)}</td>
+                      {recipes.some((r) => r.orderedQty > 0) ? <td className="num" data-label={t("prod.ordered")}>{row.orderedQty > 0 ? many(row.orderedQty, row.unit) : "—"}</td> : null}
                       <td data-label={t("prod.make")}>
                         <span className="row">
                           <NumberInput value={plan[row.productId] ?? 0} parse={(text) => (/^\s*0*\s*$/.test(text) ? 0 : parseQty(text))} label={`${t("prod.make")}: ${name(row)}`} onCommit={(qty) => setPlan({ ...plan, [row.productId]: qty })} /> {unitLabel(row.unit, t)}

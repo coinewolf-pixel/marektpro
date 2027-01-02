@@ -40,8 +40,8 @@ describe("buildSalePayload", () => {
       items: [{ dep: 1, qty: 1, price: 250, productCode: "HAC-01", productName: "Հաց", adgCode: "1905", unit: "հատ" }],
     });
     expect(cmd.payload.items).toHaveLength(1);
-    expect(cmd.payload.items[0]).not.toHaveProperty("barcode");
-    expect(cmd.payload.items[0]!.adgCode).toBe("1905");
+    expect(cmd.payload.items![0]).not.toHaveProperty("barcode");
+    expect(cmd.payload.items![0]!.adgCode).toBe("1905");
   });
 
   it("respects terminalConfig.useExtPOS = false even when paidAmountCard > 0", () => {
@@ -76,8 +76,16 @@ describe("buildSalePayload", () => {
       terminalConfig: { useExtPOS: false },
       items: [{ ...validItem, adgCode: "47.11", discount: 0 }],
     });
-    expect(cmd.payload.items[0]?.adgCode).toBe("47.11");
-    expect("discount" in (cmd.payload.items[0] ?? {})).toBe(false);
+    expect(cmd.payload.items![0]?.adgCode).toBe("47.11");
+    expect("discount" in (cmd.payload.items![0] ?? {})).toBe(false);
+  });
+
+  it("builds an advance without goods and refuses everything the device would not take", () => {
+    const base = { seq: 5, paidAmount: 5000, paidAmountCard: 0, prepayment: true, terminalConfig: { useExtPOS: false }, items: [] };
+    expect(buildSalePayload(base).payload).toMatchObject({ mode: 3, items: [], paidAmount: 5000, partialAmount: 0, prePaymentAmount: 0 });
+    expect(buildSalePayload({ ...base, nullItems: true }).payload.items).toBeNull();
+    expect(buildSalePayload(base).payload).not.toHaveProperty("eMarks");
+    for (const wrong of [{ paidAmount: 0 }, { items: [validItem] }, { prePaymentAmount: 100 }, { eMarks: ["0104850001234563215abc"] }]) expect(() => buildSalePayload({ ...base, ...wrong }), JSON.stringify(wrong)).toThrow();
   });
 
   it("rejects items with missing or invalid ԱՏԳ ԱԱ code", () => {

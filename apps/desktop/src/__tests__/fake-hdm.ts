@@ -13,6 +13,8 @@ interface FakeReceipt {
   cash: number;
   card: number;
   partial: number;
+  /** Зачтённый аванс. */
+  prepaid?: number;
   items: Array<{ name: string; qty: number; total: number; code?: string; adg?: string; dep?: number; unit?: string; price?: number; rpid?: number }>;
   returnOf?: number;
   /** Вид продажи, если это не обычный чек: предоплата. */
@@ -30,6 +32,8 @@ export interface FakeHdmOptions {
   hideReturns?: boolean;
   /** Коды маркировки, которых нет в системе E-Mark. */
   badEmarks?: string[];
+  /** Аванс с пустым списком товаров этот аппарат не принимает (187), нужен null. */
+  wantsNullItems?: boolean;
   /** Настоящий аппарат держит одно соединение: пока оно открыто, второму отказывает. */
   oneConnection?: boolean;
 }
@@ -74,7 +78,7 @@ export class FakeHdm {
   }
 
   get sales() {
-    return this.receipts.filter((r) => r.type === "sale");
+    return this.receipts.filter((r) => r.type === "sale" && r.saleType !== "3");
   }
 
   private serve(socket: net.Socket): void {
@@ -133,7 +137,7 @@ export class FakeHdm {
       if (this.lookupCode) return this.lookupCode;
       if (!found || body.crn !== FAKE_CRN) return 174;
       if (found.type === "return" && this.options.hideReturns) return 182;
-      return { rseq: found.rseq, ta: String(found.total), cash: String(found.cash), card: String(found.card), ppa: String(found.partial), saleType: found.saleType ?? (found.type === "return" ? "2" : "0"), ref: String(found.returnOf ?? 0), time: found.time ?? 1_798_000_000,
+      return { rseq: found.rseq, ta: String(found.total), cash: String(found.cash), card: String(found.card), ppa: String(found.partial), ppu: String(found.prepaid ?? 0), saleType: found.saleType ?? (found.type === "return" ? "2" : "0"), ref: String(found.returnOf ?? 0), time: found.time ?? 1_798_000_000,
         ...(found.marks ? { eMarks: found.marks } : {}),
         // §4.5.6: у чека без товаров totals пустой, числа приходят строками
         totals: found.items.length === 0 ? null : found.items.map((item, i) => ({ rpid: String(item.rpid ?? i), gc: item.code ?? "", gn: item.name, qty: String(item.qty), p: String(item.price ?? item.total / item.qty), mu: item.unit ?? "հատ", adg: item.adg ?? null, did: String(item.dep ?? 1), tt: String(item.total) })) };
@@ -143,6 +147,18 @@ export class FakeHdm {
 
   private sale(body: Record<string, any>): Record<string, unknown> | number {
     const cents = (n: number, digits: number) => Math.abs(n * 10 ** digits - Math.round(n * 10 ** digits)) < 1e-6;
+    if (body.mode === 3) {
+      if (body.eMarks) return 194;
+      if (Array.isArray(body.items) ? body.items.length > 0 || this.options.wantsNullItems : body.items !== null) return 187;
+      const { paidAmount: cash, paidAmountCard: card = 0 } = body;
+      const total = roundMoney(cash + card);
+      if (!(total > 0) || body.partialAmount || body.prePaymentAmount) return 186;
+      if (![cash, card].every((n) => cents(n, 2))) return 189;
+      const receipt: FakeReceipt = { rseq: this.next(), type: "sale", saleType: "3", total, cash, card, partial: 0, items: [] };
+      this.receipts.push(receipt);
+      return { rseq: receipt.rseq, crn: FAKE_CRN, fiscal: String(90000000 + receipt.rseq), total, change: 0 };
+    }
+    if (body.mode !== 2) return 105;
     let total = 0;
     const items: FakeReceipt["items"] = [];
     for (const item of body.items) {
@@ -162,15 +178,16 @@ export class FakeHdm {
       total = roundMoney(total + line);
       items.push({ name: item.productName, qty: item.qty, total: line, code: item.productCode, adg: item.adgCode, dep: item.dep, unit: item.unit, price: item.price });
     }
-    const { paidAmount: cash, paidAmountCard: card = 0, partialAmount: partial = 0 } = body;
+    const { paidAmount: cash, paidAmountCard: card = 0, partialAmount: partial = 0, prePaymentAmount: prepaid = 0 } = body;
+    if (prepaid > total) return 186;
     if (this.options.rejectCash && cash > 0) return 188;
-    if (![cash, card, partial].every((n) => cents(n, 2))) return 189;
-    if (card > total) return 167;
-    if (roundMoney(cash + card + partial) < total) return 152;
-    if (card === total && cash > 0) return 168;
-    const receipt: FakeReceipt = { rseq: this.next(), type: "sale", total, cash: roundMoney(total - card - partial), card, partial, items };
+    if (![cash, card, partial, prepaid].every((n) => cents(n, 2))) return 189;
+    if (roundMoney(card + prepaid) > total) return 167;
+    if (roundMoney(cash + card + partial + prepaid) < total) return 152;
+    if (roundMoney(card + prepaid) === total && cash > 0) return 168;
+    const receipt: FakeReceipt = { rseq: this.next(), type: "sale", total, cash: roundMoney(total - card - partial - prepaid), card, partial, prepaid, items };
     this.receipts.push(receipt);
-    return { rseq: receipt.rseq, crn: FAKE_CRN, fiscal: String(90000000 + receipt.rseq), total, change: roundMoney(cash + card + partial - total) };
+    return { rseq: receipt.rseq, crn: FAKE_CRN, fiscal: String(90000000 + receipt.rseq), total, change: roundMoney(cash + card + partial + prepaid - total) };
   }
 
   private giveBack(body: Record<string, any>): Record<string, unknown> | number {

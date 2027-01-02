@@ -57,8 +57,14 @@ export interface SaleFormat {
   at?: number;
 }
 
+/** Что печатали: продажу, возврат, аванс или возврат аванса. */
+export type PendingFiscalKind = "sale" | "return" | "advance" | "advance_return";
+
+/** Вид чека в памяти аппарата (Op 10, saleType): 0 продажа, 2 возврат, 3 аванс. */
+const SALE_TYPE: Record<PendingFiscalKind, number> = { sale: 0, return: 2, advance: 3, advance_return: 2 };
+
 export interface PrintedQuery {
-  kind: "sale" | "return";
+  kind: PendingFiscalKind;
   crn: string;
   /** Последний номер чека, который касса знает точно. */
   afterRseq: number;
@@ -483,11 +489,16 @@ export class TcpHdmClient implements HdmClient {
     // Аппараты по-разному разбирают необязательные поля. Код 188 = отказ до печати,
     // поэтому безопасно повторить с другим форматом запроса.
     const cashOnly = input.paidAmountCard === 0;
-    for (const { variant, partial } of this.saleFormats(cashOnly, input)) {
+    // отказ 187 («неверный список») приходит до печати: тот же вид запроса повторяем без списка товаров
+    let nullItems = false;
+    const formats = this.saleFormats(cashOnly, input);
+    for (let index = 0; index < formats.length; index += 1) {
+      const { variant, partial } = formats[index]!;
       await this.ensureSession();
       const cmd = buildSalePayload({
         ...input,
         cashAsPartial: partial,
+        nullItems,
         seq: this.nextSeq(),
         wireVariant: variant,
         terminalConfig: this.config.terminalConfig,
@@ -510,8 +521,13 @@ export class TcpHdmClient implements HdmClient {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
         const p = cmd.payload;
-        const lines = p.items.map((i) => `${i.qty}x${i.price}/dep${i.dep}/adg${i.adgCode}/${i.unit}/code${i.productCode.length}/name${i.productName.length}`).join(",");
+        const lines = (p.items ?? []).map((i) => `${i.qty}x${i.price}/dep${i.dep}/adg${i.adgCode}/${i.unit}/code${i.productCode.length}/name${i.productName.length}`).join(",");
         tried.push(`v${variant}${partial ? "p" : ""}[cash=${partial ? input.paidAmount : p.paidAmount} card=${p.paidAmountCard ?? "-"} ext=${p.useExtPOS} items=${lines}]`);
+        if (input.prepayment && !nullItems && /response code 187\b/.test(msg)) {
+          nullItems = true;
+          index -= 1;
+          continue;
+        }
         if (!/response code 188\b/.test(msg)) {
           throw new Error(`${msg} ${tried.join(" ")}`);
         }
@@ -526,14 +542,14 @@ export class TcpHdmClient implements HdmClient {
    * Наличные всегда сначала отправляются как наличные. «Частичная оплата» (на чеке «Փոխհատուցում») идёт последней
    * и только если владелец разрешил её в настройках; раз в сутки обычные наличные пробуем заново.
    */
-  private saleFormats(cashOnly: boolean, input: { paidAmount: number; paidAmountCard: number; cashTendered?: number }): SaleFormat[] {
+  private saleFormats(cashOnly: boolean, input: { paidAmount: number; paidAmountCard: number; cashTendered?: number; prepayment?: boolean }): SaleFormat[] {
     const usable = SALE_WIRE_VARIANTS.filter((variant) => {
       if (variant >= 8 || variant === 6) return cashOnly;
       // вариант 4 имеет смысл только если клиент дал больше суммы чека
       return variant !== 4 || (cashOnly && (input.cashTendered ?? 0) > input.paidAmount);
     });
     const plain = usable.map((variant): SaleFormat => ({ variant, partial: false }));
-    const allowPartial = this.config.cashViaPartial === true && input.paidAmount > 0;
+    const allowPartial = this.config.cashViaPartial === true && input.paidAmount > 0 && !input.prepayment;
     const known = cashOnly ? this.okCashFormat ?? this.config.cashFormat?.load() ?? null : this.okCardFormat;
     const same = (a: SaleFormat) => (b: SaleFormat) => a.variant === b.variant && a.partial === b.partial;
     if (known && !known.partial && plain.some(same(known))) {
@@ -569,8 +585,7 @@ export class TcpHdmClient implements HdmClient {
       for (let rseq = query.afterRseq + 1; rseq <= query.afterRseq + PRINTED_LOOKAHEAD; rseq += 1) {
         const found = await read(rseq);
         if (!found) return knowsLast && rseq === query.afterRseq + 1 ? { state: "absent" } : { state: "unknown" };
-        const isReturn = Number(found.saleType) === 2;
-        if (Math.abs(Number(found.ta) - query.totalAmd) < 0.011 && isReturn === (query.kind === "return") && !query.taken?.(rseq)) {
+        if (Math.abs(Number(found.ta) - query.totalAmd) < 0.011 && (Number(found.saleType) || 0) === SALE_TYPE[query.kind] && !query.taken?.(rseq)) {
           return { state: "printed", rseq, crn: query.crn };
         }
       }

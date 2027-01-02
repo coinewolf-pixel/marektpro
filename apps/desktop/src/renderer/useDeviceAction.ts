@@ -17,6 +17,17 @@ const CLOUD_ERRORS: Record<string, DesktopI18nKey> = {
   mail_unavailable: "reg.err.mail",
 };
 
+const ORDER_ERRORS: Record<string, DesktopI18nKey> = {
+  ORDER_CLOSED: "co.err.closed",
+  ORDER_OVERPAID: "co.err.overpaid",
+  ORDER_HAS_ADVANCE: "co.err.hasAdvance",
+  ORDER_LINES: "co.err.lines",
+  ORDER_NAME: "co.err.name",
+  ORDER_DAY: "co.err.day",
+  ADVANCE_AMOUNT: "co.err.amount",
+  RETURN_WHOLE_ONLY: "co.whole",
+};
+
 /** Сообщение главного процесса словами для человека; незнакомое показываем как есть. */
 export function deviceErrorText(locale: Locale, raw: string): string {
   const text = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, "");
@@ -35,6 +46,8 @@ export function deviceErrorText(locale: Locale, raw: string): string {
   if (text.startsWith("CABINET_OFFLINE")) return dt(locale, "cabinet.offline");
   if (text.includes("DISCOUNT_TOBACCO")) return dt(locale, "disc.tobacco");
   if (text.includes("DISCOUNT_LIMIT")) return dt(locale, "disc.limit");
+  const order = /^(ORDER_\w+|ADVANCE_AMOUNT|RETURN_WHOLE_ONLY)/.exec(text)?.[1];
+  if (order && ORDER_ERRORS[order]) return dt(locale, ORDER_ERRORS[order]!);
   if (text.startsWith("CARD_EMPTY")) return dt(locale, "disc.cardEmpty");
   if (text.startsWith("CARD_TAKEN")) return `${dt(locale, "disc.cardTaken")} ${text.slice("CARD_TAKEN ".length)}`;
   if (text.startsWith("already_received")) return dt(locale, "receive.already");

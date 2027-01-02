@@ -5,7 +5,7 @@ import {
   type HdmClient,
   type HdmFiscalResponse,
 } from "../devices/hdm-client.js";
-import type { PendingFiscal, PendingReturn, PendingSale, ReceiptRecord } from "../shared/types.js";
+import type { FiscalJob, PendingFiscal, ReceiptRecord } from "../shared/types.js";
 import type { MarketProDb } from "./db.js";
 
 /** Номер ФН аппарат сообщает только сразу после печати. У чека, найденного позже, его взять негде. */
@@ -15,7 +15,7 @@ type Printed = Pick<HdmFiscalResponse, "rseq" | "crn" | "fiscal" | "cashAsPartia
 
 /** С карты деньги могли списаться уже после нашего ожидания, поэтому такой чек сами неудачным не объявляем. */
 function usesCard(pending: PendingFiscal): boolean {
-  return pending.kind === "return" || pending.payload.cardAmd > 0;
+  return pending.kind === "return" || pending.kind === "advance_return" || pending.payload.cardAmd > 0;
 }
 
 async function askDevice(db: MarketProDb, hdm: HdmClient, pending: PendingFiscal): Promise<Printed | "absent" | "unknown"> {
@@ -35,7 +35,12 @@ async function askDevice(db: MarketProDb, hdm: HdmClient, pending: PendingFiscal
 
 function record(db: MarketProDb, pending: PendingFiscal, fiscal: Printed): ReceiptRecord {
   const at = { pendingId: pending.id, createdAt: pending.createdAt };
-  return pending.kind === "return" ? db.commitReturn({ ...pending.payload, ...at, fiscal }) : db.checkoutSale({ ...pending.payload, ...at, fiscal });
+  switch (pending.kind) {
+    case "return": return db.commitReturn({ ...pending.payload, ...at, fiscal });
+    case "advance": return db.takeAdvance({ ...pending.payload, ...at, fiscal });
+    case "advance_return": return db.returnAdvance({ ...pending.payload, ...at, fiscal });
+    default: return db.checkoutSale({ ...pending.payload, ...at, fiscal });
+  }
 }
 
 /**
@@ -45,7 +50,7 @@ function record(db: MarketProDb, pending: PendingFiscal, fiscal: Printed): Recei
 export async function printAndRecord(options: {
   db: MarketProDb;
   hdm: HdmClient;
-  job: { kind: "sale"; payload: PendingSale } | { kind: "return"; payload: PendingReturn };
+  job: FiscalJob;
   totalAmd: number;
   print: () => Promise<HdmFiscalResponse>;
 }): Promise<{ receipt: ReceiptRecord; fiscal: HdmFiscalResponse }> {
@@ -72,7 +77,7 @@ export async function printAndRecord(options: {
   }
   const receipt = record(db, pending, fiscal);
   const { total } = fiscal;
-  if (total && Math.abs(total - options.totalAmd) > 0.011) db.logProblem({ area: options.job.kind, message: `TOTAL_DIFFERS ${total} ≠ ${options.totalAmd} #${fiscal.rseq}`, amountAmd: options.totalAmd });
+  if (total && Math.abs(total - options.totalAmd) > 0.011) db.logProblem({ area: options.job.kind === "return" || options.job.kind === "advance_return" ? "return" : "sale", message: `TOTAL_DIFFERS ${total} ≠ ${options.totalAmd} #${fiscal.rseq}`, amountAmd: options.totalAmd });
   if (fiscal.cashAsPartial) db.logProblem({ area: "sale", message: "CASH_AS_PARTIAL", amountAmd: options.totalAmd });
   return { receipt, fiscal: { ...fiscal, total: fiscal.total ?? options.totalAmd } };
 }

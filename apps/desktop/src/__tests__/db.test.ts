@@ -155,6 +155,7 @@ describe("SQLite offline data layer", () => {
     expect(db.shiftTotals(shift.id)).toEqual({
       salesCount: 2, salesAmd: 2 * total, cashSalesAmd: total, cardSalesAmd: total,
       returnsCount: 1, returnsAmd: half, cashReturnsAmd: half, cardReturnsAmd: 0,
+      advancesCount: 0, advancesCashAmd: 0, advancesCardAmd: 0,
       cashInAmd: 5000, cashOutAmd: 1200, expectedCashAmd: shift.openingCashAmd + total - half + 5000 - 1200,
     });
     expect(db.lastShiftClosedAt()).toBeNull();

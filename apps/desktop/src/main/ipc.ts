@@ -1,6 +1,6 @@
 import type { AppUpdater } from "./updater.js";
 import { BrowserWindow, app, ipcMain, shell } from "electron";
-import { assertPermission, formatAmdAmount, hasPermission, parseEmark, plainBarcode, t, type Permission, type Role } from "@marketpro/shared";
+import { assertPermission, formatAmdAmount, hasPermission, type OrderDraft, parseEmark, plainBarcode, t, type Permission, type Role } from "@marketpro/shared";
 import type { ProblemArea } from "@marketpro/hdm-protocol";
 import type { DesktopRuntime } from "./runtime.js";
 import { resolveScan } from "./runtime.js";
@@ -8,7 +8,7 @@ import { listWindowsPrinters, printLabels } from "../devices/label-printer.js";
 import { SerialScales, listSerialPorts } from "../devices/scales.js";
 import { EscPosPrinter } from "../devices/thermal-printer.js";
 import { customReportPeriod, shiftReportPeriod } from "./report-period.js";
-import { TEST_RECEIPT_AMD, executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnTestReceipt } from "./checkout.js";
+import { TEST_RECEIPT_AMD, executeAdvance, executeFiscalReturn, executeFiscalSale, printTestReceipt, requireConfiguredHdm, returnAdvances, returnTestReceipt, saveOrder } from "./checkout.js";
 import { DeviceSales, deviceSalesStart } from "./device-sales.js";
 import { recheckPending, resolvePending } from "./fiscal.js";
 import { closeCabinet, openCabinet } from "./cabinet.js";
@@ -18,7 +18,7 @@ import { HELP_LINKS, remoteTools, startTool, supportContacts } from "./remote-he
 import { cloudPageUrl, type CabinetPage } from "../shared/cloud-url.js";
 import { cartTotalAmd } from "../shared/money.js";
 import { canOpenCabinet, isTerminalBound, resolveDesktopGate } from "../shared/session-state.js";
-import type { BarcodeAnswer, CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, PrintImage, RegisterInput, RemoteTool, ReturnInput, ScanMatch, SlipTag, StockReceiveInput, UserRecord } from "../shared/types.js";
+import type { AdvanceInput, BarcodeAnswer, CartLine, CheckoutInput, CheckoutResult, DesktopSettings, HelpInfo, PrintImage, RegisterInput, RemoteTool, ReturnInput, ScanMatch, SlipTag, StockReceiveInput, UserRecord } from "../shared/types.js";
 
 let currentUser: UserRecord | null = null;
 let pendingLoginUserId: string | null = null;
@@ -59,7 +59,7 @@ function requireAny(...permissions: Permission[]): UserRecord {
 }
 
 /** Это не поломка: кассир не то нажал или ему сюда нельзя. */
-const NOT_A_PROBLEM = /^(Forbidden|DISCOUNT_|Not authenticated|MIXED_SPLIT|PAYMENT|EMPTY_CART|SHIFT_CLOSED|ACCESS_CLOSED|No open shift|CLOSING_CASH|REPORT_PERIOD|Return quantity|RECEIPT_NUMBER)/;
+const NOT_A_PROBLEM = /^(Forbidden|DISCOUNT_|ORDER_|ADVANCE_|RETURN_WHOLE|Not authenticated|MIXED_SPLIT|PAYMENT|EMPTY_CART|SHIFT_CLOSED|ACCESS_CLOSED|No open shift|CLOSING_CASH|REPORT_PERIOD|Return quantity|RECEIPT_NUMBER)/;
 
 /** Действие, ошибка которого должна попасть в журнал владельца. */
 async function watched<T>(runtime: DesktopRuntime, area: ProblemArea, action: () => Promise<T>, amountAmd?: number): Promise<T> {
@@ -105,7 +105,7 @@ function requireOwner(): UserRecord {
 }
 
 /** Ящик открывается после наличной продажи. Сломанный ящик продаже не мешает, но владелец о нём узнает. */
-function openDrawer(runtime: DesktopRuntime, result: CheckoutResult): void {
+function openDrawer(runtime: DesktopRuntime, result: Pick<CheckoutResult, "receipt">): void {
   const printer = runtime.printer();
   if (result.receipt.cashAmd > 0 && printer.configured) void watched(runtime, "label", () => printer.openCashDrawer()).catch(() => undefined);
 }
@@ -420,6 +420,40 @@ export function registerIpc(runtime: DesktopRuntime, updater: Pick<AppUpdater, "
   ipcMain.handle("discounts:issueCard", async (_e, input: { name: string; phone: string; code: string }) => {
     requirePerm("pos");
     return db.issueCard(input);
+  });
+
+  ipcMain.handle("orders:get", async () => {
+    requirePerm("pos");
+    return db.orders();
+  });
+
+  ipcMain.handle("orders:save", async (_e, draft: OrderDraft) => {
+    const order = saveOrder(db, requirePerm("pos"), draft);
+    void runtime.sync.syncNow();
+    return order;
+  });
+
+  ipcMain.handle("orders:cancel", async (_e, id: string) => {
+    requirePerm("pos");
+    const order = db.cancelOrder(String(id));
+    void runtime.sync.syncNow();
+    return order;
+  });
+
+  ipcMain.handle("orders:advance", async (_e, input: AdvanceInput) => {
+    const user = requirePerm("pos");
+    const answer = await watched(runtime, "sale", () => executeAdvance({ db, cashierId: user.id, input, hdm: runtime.getHdm() }), input.amountAmd);
+    if (answer.receipt) openDrawer(runtime, { receipt: answer.receipt });
+    void runtime.sync.syncNow();
+    return answer;
+  });
+
+  // деньги покупателю отдаёт тот, кому доверены возвраты
+  ipcMain.handle("orders:returnAdvance", async (_e, orderId: string) => {
+    requirePerm("pos_return");
+    const answer = await watched(runtime, "return", () => returnAdvances({ db, orderId: String(orderId), hdm: runtime.getHdm() }));
+    void runtime.sync.syncNow();
+    return answer;
   });
 
   ipcMain.handle("checkout:sale", async (_e, input: CheckoutInput) => {

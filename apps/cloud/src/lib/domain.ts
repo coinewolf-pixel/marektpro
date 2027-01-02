@@ -1,4 +1,5 @@
 import { journaled, withoutJournal, type Actor } from "./audit";
+import { applyAdvanceEvent, applyOrderEvent, orderIdsIn, settleOrder, takesOrders, tillOrders } from "./customer-orders";
 import { applyCustomerEvent, tillDiscounts } from "./discounts";
 import { pushBatch } from "./expiry";
 import { createHash, randomInt } from "node:crypto";
@@ -166,6 +167,7 @@ export async function registerStore(input: {
       syncToken: newSyncToken(),
       cashierDiscountMax: 100,
       newCardPct: 0,
+      takesOrders: null,
       createdAt,
     };
     db.stores.push(store);
@@ -1055,10 +1057,11 @@ function expectedCash(db: Awaited<ReturnType<typeof readDb>>, shift: Shift): num
   const receipts = db.receipts.filter((r) => r.shiftId === shift.id);
   const cashSales = receipts.filter((r) => r.type === "sale").reduce((s, r) => s + r.cashAmd, 0);
   const cashReturns = receipts.filter((r) => r.type === "return").reduce((s, r) => s + r.cashAmd, 0);
+  const advances = db.advances.filter((a) => a.shiftId === shift.id).reduce((s, a) => s + (a.returnOf === null ? a.cashAmd : -a.cashAmd), 0);
   const ops = db.cashOps.filter((c) => c.shiftId === shift.id);
   const cashIn = ops.filter((c) => c.isCashIn).reduce((s, c) => s + c.amountAmd, 0);
   const cashOut = ops.filter((c) => !c.isCashIn).reduce((s, c) => s + c.amountAmd, 0);
-  return roundMoney(shift.openingCashAmd + cashSales - cashReturns + cashIn - cashOut);
+  return roundMoney(shift.openingCashAmd + cashSales - cashReturns + advances + cashIn - cashOut);
 }
 
 export const SHIFTS_SHOWN = 200;
@@ -1463,6 +1466,7 @@ export async function updateSettings(
     phone?: string;
     industries?: string[];
     allIndustries?: boolean;
+    takesOrders?: boolean;
   }
 ) {
   return mutateDb({ store: storeId }, (db) => {
@@ -1483,6 +1487,7 @@ export async function updateSettings(
       store.industries = next.length ? next : defaultStoreIndustries();
     }
     if (input.allIndustries !== undefined) store.allIndustries = Boolean(input.allIndustries);
+    if (typeof input.takesOrders === "boolean") store.takesOrders = input.takesOrders;
     if (input.phone !== undefined) branch.phone = input.phone;
     if (input.hdmHost !== undefined) {
       terminal.hdmHost = input.hdmHost;
@@ -1509,7 +1514,7 @@ export async function updateSettings(
 }
 
 export async function getSettingsBundle(storeId: string) {
-  const db = await readDb({ store: storeId });
+  const db = await readDb({ store: storeId, orders: true, recipes: true });
   const store = db.stores.find((s) => s.id === storeId);
   const branch = defaultBranch(db, storeId);
   const terminal = branch ? db.terminals.find((t) => t.branchId === branch.id) : db.terminals.find((t) => t.storeId === storeId);
@@ -1519,6 +1524,7 @@ export async function getSettingsBundle(storeId: string) {
     terminal,
     branches: listBranches(db, storeId),
     terminals: db.terminals.filter((t) => t.storeId === storeId),
+    takesOrders: takesOrders(db, store),
   };
 }
 
@@ -1912,6 +1918,7 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
   const shifts = new Set<string>();
   const closing = new Set<string>();
   const cashOps = new Set<string>();
+  const orders = new Set<string>();
   const fiscal: Array<{ crn: string; rseq: number }> = [];
   const keys: string[] = [];
   let opens = false;
@@ -1934,6 +1941,7 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
     if (printed) fiscal.push(printed);
     if (typeof p.shiftId === "string" && p.shiftId) for (const id of [p.shiftId, lostShiftId(storeId, p.shiftId)]) add(event.eventType === "SHIFT_CLOSED" ? closing : shifts, id);
     add(cashOps, p.cashOpId);
+    for (const id of orderIdsIn(p)) orders.add(id);
     if (event.eventType === "SHIFT_OPENED") opens = true;
     if (event.eventType === "STOCK_SNAPSHOT") snapshot = true;
     if (event.eventType === "PRODUCT_UPSERTED" || event.eventType === "PRODUCT_DELETED") {
@@ -1954,6 +1962,7 @@ function eventScope(storeId: string, events: OutboxEvent[]): DbScope {
     catalog: { barcodes: [...barcodes] },
     batches: {},
     discounts: events.some((e) => e?.eventType === "CUSTOMER_SAVED"),
+    orders: { ids: [...orders], advances: [...receipts] },
   };
 }
 
@@ -2109,6 +2118,11 @@ function applyOperationalSyncEvent(
       });
       return;
     }
+    case "ORDER_SAVED":
+      return applyOrderEvent(db, storeId, p, branchId);
+    case "ADVANCE_COMPLETED":
+    case "ADVANCE_RETURNED":
+      return applyAdvanceEvent(db, storeId, event, p, shiftForReceipt(db, storeId, p, at, branchId, terminalId), at);
     case "SALE_COMPLETED": {
       const receiptId = String(p.receiptId ?? "");
       if (!receiptId || db.receipts.some((r) => r.id === receiptId) || sameDeviceReceipt(db, storeId, p)) return;
@@ -2160,9 +2174,12 @@ function applyOperationalSyncEvent(
         hdmRseq: fiscal.rseq == null ? null : num(fiscal.rseq),
         hdmFiscal: fiscal.fiscal == null ? null : String(fiscal.fiscal),
         customerId: typeof p.customerId === "string" && p.customerId ? p.customerId.slice(0, 64) : null,
+        prepaidAmd: num(p.prepaidAmd),
+        orderId: typeof p.orderId === "string" && p.orderId ? p.orderId.slice(0, 64) : null,
         createdAt: at,
         items,
       });
+      settleOrder(db, p.orderId, receiptId, at);
       return;
     }
     case "RETURN_COMPLETED": {
@@ -2223,9 +2240,12 @@ function applyOperationalSyncEvent(
         hdmRseq: fiscal.rseq == null ? null : num(fiscal.rseq),
         hdmFiscal: fiscal.fiscal == null ? null : String(fiscal.fiscal),
         customerId: original?.customerId ?? null,
+        prepaidAmd: num(p.prepaidAmd),
+        orderId: original?.orderId ?? null,
         createdAt: at,
         items,
       });
+      settleOrder(db, p.orderId, null, at);
       return;
     }
     default:
@@ -2333,21 +2353,21 @@ function deviceAnswer(db: Awaited<ReturnType<typeof readDb>>, terminal: Terminal
     .filter((t) => t.branchId === terminal.branchId && t.deviceId && (t.id === terminal.id || Date.parse(t.lastSeenAt ?? t.boundAt ?? "") > alive))
     .map((t) => t.id)
     .sort();
-  const known = ask.filter((q) => db.receipts.some((r) => r.storeId === terminal.storeId && r.hdmCrn === q.crn && r.hdmRseq === q.rseq)).map((q) => q.rseq);
+  const known = ask.filter((q) => [...db.receipts, ...db.advances].some((r) => r.storeId === terminal.storeId && r.hdmCrn === q.crn && r.hdmRseq === q.rseq)).map((q) => q.rseq);
   return { tills: tills.length, turn: tills.indexOf(terminal.id), asked: ask.map((q) => q.rseq), known };
 }
 
 export async function pullCatalog(
   storeId: string,
   since?: string,
-  meta?: { deviceId?: string; branchId?: string; terminalId?: string; catalogVersion?: string; discountsVersion?: string; deviceAsk?: Array<{ crn: string; rseq: number }> }
+  meta?: { deviceId?: string; branchId?: string; terminalId?: string; catalogVersion?: string; discountsVersion?: string; ordersVersion?: string; deviceAsk?: Array<{ crn: string; rseq: number }> }
 ) {
   // время до чтения базы, а выборка с запасом: правка, которая сохранялась в этот момент, не потеряется
   const serverTime = nowIso();
   await ensureMasterCatalogSeeded();
   const sinceMs = since ? Date.parse(since) : NaN;
   const from = Number.isFinite(sinceMs) ? new Date(sinceMs - PULL_OVERLAP_MS).toISOString() : "";
-  const db = await readDb({ store: storeId, products: { updatedFrom: from }, deliveries: { latest: { limit: DELIVERIES_SHOWN, kind: "receive", from } }, sales: { fiscal: meta?.deviceAsk ?? [] } });
+  const db = await readDb({ store: storeId, products: { updatedFrom: from }, deliveries: { latest: { limit: DELIVERIES_SHOWN, kind: "receive", from } }, sales: { fiscal: meta?.deviceAsk ?? [] }, ...(meta?.ordersVersion === undefined ? {} : { orders: true as const, recipes: true as const }) });
   const owner = db.stores.find((s) => s.id === storeId);
   if (owner) assertStoreActive(owner);
   let terminal: Terminal | undefined;
@@ -2397,6 +2417,8 @@ export async function pullCatalog(
     features: CLOUD_FEATURES,
     /** Правила скидок и карты. Старая касса о них не спрашивает, новая получает их, только когда что-то изменилось. */
     discounts: meta?.discountsVersion === undefined ? null : await tillDiscounts(storeId, meta.discountsVersion),
+    /** Заказы точки с авансами: как и скидки, только когда что-то изменилось. */
+    orders: meta?.ordersVersion === undefined ? null : tillOrders(db, owner, branchId, meta.ordersVersion),
     device: terminal ? deviceAnswer(db, terminal, meta?.deviceAsk ?? []) : null,
     serverTime,
   };

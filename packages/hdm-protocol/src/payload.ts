@@ -62,7 +62,12 @@ export interface BuildSalePayloadInput {
   paidAmount: number;
   paidAmountCard: number;
   partialAmount?: number;
+  /** Сколько из чека закрыто авансом, за который уже пробит чек «Կանխավճար» (§4.5.4). */
   prePaymentAmount?: number;
+  /** Чек «Կանխավճար» (mode 3): деньги взяли раньше товара. Товаров, скидок и кодов маркировки в нём нет. */
+  prepayment?: boolean;
+  /** Аппарат отклонил пустой список товаров кодом 187: в образце руководства вместо него null. */
+  nullItems?: boolean;
   partnerTin?: string | null;
   terminalConfig: HdmTerminalConfig;
   items: SaleLineItemInput[];
@@ -122,7 +127,7 @@ export interface HdmSaleItemWire {
 
 export interface HdmSalePayload {
   seq: number;
-  mode: typeof HDM_RECEIPT_MODE.ITEMIZED;
+  mode: typeof HDM_RECEIPT_MODE.ITEMIZED | typeof HDM_RECEIPT_MODE.PREPAYMENT;
   paidAmount: number;
   paidAmountCard?: number;
   partialAmount?: number;
@@ -133,7 +138,7 @@ export interface HdmSalePayload {
   rrn?: string | null;
   terminalId?: string | null;
   eMarks?: string[];
-  items: HdmSaleItemWire[];
+  items: HdmSaleItemWire[] | null;
 }
 
 export interface HdmCommand<Op extends number, Payload> {
@@ -147,7 +152,13 @@ export function buildSalePayload(
   if (!Number.isInteger(input.seq) || input.seq <= 0) {
     throw new HdmPayloadValidationError("seq must be a positive integer");
   }
-  if (!Array.isArray(input.items) || input.items.length === 0) {
+  if (input.prepayment) {
+    // 187: в авансе нет товаров, 194: нет кодов; зачёт прошлого аванса и компенсация в нём всегда 0
+    if (input.items.length > 0 || input.eMarks?.length || input.partialAmount || input.prePaymentAmount || input.cashAsPartial) {
+      throw new HdmPayloadValidationError("Prepayment receipt carries only money");
+    }
+    if (!(roundMoney(input.paidAmount + input.paidAmountCard) > 0)) throw new HdmPayloadValidationError("Prepayment amount must be > 0");
+  } else if (!Array.isArray(input.items) || input.items.length === 0) {
     throw new HdmPayloadValidationError("Sale receipt must contain at least one item");
   }
   if (input.paidAmount < 0 || input.paidAmountCard < 0) {
@@ -201,12 +212,12 @@ export function buildSalePayload(
   const rawVariant = input.wireVariant ?? 0;
   const variant = rawVariant === 7 ? 0 : rawVariant >= 8 && rawVariant <= 12 ? 6 : rawVariant;
   const partial = input.partialAmount ?? 0;
-  const prepaid = input.prePaymentAmount ?? 0;
+  const prepaid = roundMoney(input.prePaymentAmount ?? 0);
   const compact = variant === 1 || variant === 3 || variant === 5;
   const withNulls = variant === 2 || variant === 3 || rawVariant === 9 || rawVariant === 10;
   const payload: HdmSalePayload = {
     seq: input.seq,
-    mode: HDM_RECEIPT_MODE.ITEMIZED,
+    mode: input.prepayment ? HDM_RECEIPT_MODE.PREPAYMENT : HDM_RECEIPT_MODE.ITEMIZED,
     paidAmount:
       variant === 4 && input.paidAmountCard === 0 && (input.cashTendered ?? 0) > input.paidAmount
         ? roundMoney(input.cashTendered as number)
@@ -214,7 +225,7 @@ export function buildSalePayload(
     paidAmountCard: roundMoney(input.paidAmountCard),
     useExtPOS: variant === 6 && input.paidAmountCard === 0 ? true : input.terminalConfig.useExtPOS,
     partnerTin: input.partnerTin ?? null,
-    items,
+    items: input.prepayment && input.nullItems ? null : items,
   };
   const eMarks = emarksOf(input.eMarks);
   if (eMarks) payload.eMarks = eMarks;
@@ -306,7 +317,7 @@ export function buildReturnPayload(
     returnTicketId: input.returnTicketId,
     cashAmountForReturn: roundMoney(input.cashAmountForReturn),
     cardAmountForReturn: roundMoney(input.cardAmountForReturn),
-    prePaymentAmountForReturn: input.prePaymentAmountForReturn ?? 0,
+    prePaymentAmountForReturn: roundMoney(input.prePaymentAmountForReturn ?? 0),
     ...(eMarks ? { eMarks } : {}),
   };
 

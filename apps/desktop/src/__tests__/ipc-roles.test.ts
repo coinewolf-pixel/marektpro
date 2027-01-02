@@ -86,6 +86,26 @@ describe("roles inside the till program", () => {
     expect(cabinet.closeCabinet).toHaveBeenCalledTimes(2);
   });
 
+  it("lets the cashier keep orders but not give an advance back, and the warehouse neither", async () => {
+    await login("cashier-1", "1111");
+    const [milk] = await call("products:list");
+    const line = { productId: milk.id, nameHy: milk.nameHy, nameRu: milk.nameRu, unit: milk.unit, qty: 2, unitPriceAmd: milk.salePriceAmd, discountPct: 0 };
+    const draft = { name: "Անի", phone: "", dueOn: "2027-01-09", dueTime: "", note: "", lines: [line] };
+    const order = await call("orders:save", draft);
+    expect((await call("orders:get")).list).toMatchObject([{ id: order.id, author: "Գանձապահ" }]);
+    await refused("orders:returnAdvance", order.id);
+    // скидку сверх нормы кассир не спрячет в заказ, а согласованную старшим может оставить
+    db.saveDiscounts({ rules: [], customers: [], cashierMax: 5, newCardPct: 0, version: "1" });
+    await expect(call("orders:save", { ...draft, lines: [{ ...line, discountPct: 20 }] })).rejects.toThrow("DISCOUNT_LIMIT");
+    await login("owner-1", "3333");
+    const agreed = await call("orders:save", { ...draft, lines: [{ ...line, discountPct: 20 }] });
+    await login("cashier-1", "1111");
+    expect(await call("orders:save", { ...agreed, note: "к 15:00" })).toMatchObject({ note: "к 15:00", lines: [{ discountPct: 20 }] });
+    expect((await call("orders:cancel", order.id)).status).toBe("canceled");
+    await login("stock-1", "2222");
+    for (const name of ["orders:get", "orders:save", "orders:cancel", "orders:advance", "orders:returnAdvance"]) await refused(name, {});
+  });
+
   it("lets the warehouse work with goods only", async () => {
     await login("stock-1", "2222");
     for (const name of ["deviceSales:start", "deviceSales:read", "deviceSales:add"]) await refused(name);
