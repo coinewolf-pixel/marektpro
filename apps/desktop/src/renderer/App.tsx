@@ -3,7 +3,7 @@ import { UpdateBanner, UpdateSettingsCard, VersionLine } from "./UpdateBanner";
 import { HdmTestCard } from "./HdmTestCard";
 import { PendingReceipt } from "./PendingReceipt";
 import { ProblemsView } from "./ProblemsView";
-import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AMD_BANKNOTES,
   LABEL_SIZES,
@@ -107,6 +107,8 @@ const QUEUE_SLOTS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 /** Больше плиток на экран не помещается, дальше быстрее найти товар поиском. */
 const GOODS_SHOWN = 60;
+/** Сканер печатает знак за 5–50 мс, человек медленнее. */
+const SEARCH_PAUSE_MS = 120;
 const ROWS_FIRST = 100;
 const ROWS_NEXT = 300;
 
@@ -717,8 +719,14 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // пока сканер печатает, список ждёт: поиск по тысячам названий на каждый знак тормозил бы слабый телефон
-  const needle = useDeferredValue(query).trim().toLowerCase();
+  // пока сканер печатает цифры, искать нечего: список под строкой появится, когда кассир остановится
+  const [needle, setNeedle] = useState("");
+  useEffect(() => {
+    const text = query.trim().toLowerCase();
+    if (!text) return setNeedle("");
+    const id = window.setTimeout(() => setNeedle(text), SEARCH_PAUSE_MS);
+    return () => window.clearTimeout(id);
+  }, [query]);
   const quickGoods = useMemo(() => filterQuickTileProducts(products), [products]);
   const goods = useMemo(
     () =>

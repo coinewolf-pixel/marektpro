@@ -60,6 +60,9 @@ export function computeEan13CheckDigit(twelveDigits: string): string {
  *
  * Returns null if not a valid weight barcode.
  */
+/** Американский UPC-A: одни сканеры и камеры дают 12 цифр, другие 13 с нулём впереди. */
+const upcTwin = (code: string): string => (/^0\d{12}$/.test(code) ? code.slice(1) : /^\d{12}$/.test(code) ? `0${code}` : "");
+
 export function parseWeightBarcode(barcode: string): ParsedWeightBarcode | null {
   const trimmed = barcode.trim();
   if (!/^2\d{12}$/.test(trimmed)) return null;
@@ -135,6 +138,13 @@ export interface BarcodeMatchResult<T extends MultiBarcodeProduct> {
  * Matches a scanned barcode against a catalog supporting multiple barcodes per product
  * as well as EAN-13 weight-embedded barcodes (prefixes 20–29).
  */
+/** Под какими штрихкодами искать скан в базе: сам код, его пара UPC-A/EAN-13 и штрихкод из кода маркировки. Тот же порядок, что в matchProductByBarcode. */
+export function barcodeSpellings(scanned: string): string[] {
+  const mark = parseEmark(scanned);
+  const codes = (mark ? [emarkBarcode(mark.gtin), mark.gtin] : [scanned]).map((code) => code.trim()).filter(Boolean);
+  return [...new Set(codes.flatMap((code) => [code, upcTwin(code)]).filter(Boolean))];
+}
+
 export function matchProductByBarcode<T extends MultiBarcodeProduct>(
   scanned: string,
   products: readonly T[]
@@ -154,8 +164,7 @@ export function matchProductByBarcode<T extends MultiBarcodeProduct>(
     }
   }
 
-  // Американский UPC-A: одни сканеры и камеры дают 12 цифр, другие 13 с нулём впереди
-  const twin = /^0\d{12}$/.test(clean) ? clean.slice(1) : /^\d{12}$/.test(clean) ? `0${clean}` : "";
+  const twin = upcTwin(clean);
   const same = twin && products.find((product) => product.barcodes.includes(twin));
   if (same) return { product: same, qty: 1, isWeight: false };
 

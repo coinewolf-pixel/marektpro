@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { app, BrowserWindow } from "electron";
-import { matchProductByBarcode } from "@marketpro/shared";
+import { barcodeSpellings, matchProductByBarcode, parseWeightBarcode } from "@marketpro/shared";
 import { TcpHdmClient, isHdmEndpointConfigured, type HdmClient, type SaleFormat } from "../devices/hdm-client.js";
 import { discoverHdmOnLan } from "../devices/hdm-discover.js";
 import { getLocalNetworkInfo } from "../shared/local-network.js";
@@ -171,11 +171,11 @@ export async function createRuntime(dbPath?: string): Promise<DesktopRuntime> {
   };
 }
 
+/**
+ * Товар по скану. Спрашиваем базу только об этом коде: раньше на каждый скан читался весь список, и на телефоне
+ * с большим магазином экран не успевал за сканером.
+ */
 export function resolveScan(db: MarketProDb, barcode: string) {
-  const products = db.listProducts().map((p) => ({
-    ...p,
-    barcodes: p.barcodes,
-    weightPlu: p.weightPlu,
-  }));
-  return matchProductByBarcode(barcode, products);
+  const byCode = matchProductByBarcode(barcode, db.productsWithBarcodes(barcodeSpellings(barcode)));
+  return byCode ?? (parseWeightBarcode(barcode) ? matchProductByBarcode(barcode, db.weighedProducts()) : null);
 }

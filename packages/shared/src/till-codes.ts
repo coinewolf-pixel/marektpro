@@ -81,22 +81,36 @@ export const tillCodeOf = (product: Pick<CodedProduct, "tillCode" | "weightPlu">
 /** Товар нельзя просто отсканировать: нет штрихкода, есть только свой, или его отвешивают. */
 export const needsTillCode = (product: Pick<CodedProduct, "unit" | "barcodes">): boolean => isMeasured(product.unit) || product.barcodes.every(isInternalBarcode);
 
+/** То же, что cleanTillCode(raw) === code, но без разбора каждой карточки: поиск идёт по всему магазину на каждую цифру. */
+const sameCode = (raw: string | null | undefined, code: string): boolean => Boolean(raw) && (raw === code || (raw!.length > code.length && cleanTillCode(raw) === code));
+
 /** Товары, у которых этот код. Больше одного бывает, когда номер на весах совпал с чужим кодом: тогда выбирает кассир. */
 export function findByTillCode<T extends Pick<CodedProduct, "tillCode" | "weightPlu">>(raw: string, products: readonly T[]): T[] {
   const code = /^\d{1,5}$/.test(raw.trim()) ? cleanTillCode(raw) : null;
   if (!code) return [];
-  return products.filter((p) => cleanTillCode(p.tillCode) === code || cleanTillCode(p.weightPlu) === code);
+  return products.filter((p) => sameCode(p.tillCode, code) || sameCode(p.weightPlu, code));
 }
 
 type FoundProduct = Pick<CodedProduct, "tillCode" | "weightPlu" | "nameHy" | "barcodes"> & { sku: string; nameRu: string; brand?: string };
+
+const texts = new WeakMap<object, { of: unknown[]; text: string }>();
+
+/** Всё, по чему ищут товар, одной строкой. Считается один раз на карточку, пока в ней ничего не изменили. */
+function searchText(p: FoundProduct): string {
+  const of = [p.tillCode, p.weightPlu, p.sku, p.nameHy, p.nameRu, p.brand, p.barcodes];
+  const known = texts.get(p);
+  if (known && of.every((value, i) => value === known.of[i])) return known.text;
+  const text = `${p.tillCode ?? ""} ${p.weightPlu ?? ""} ${p.sku} ${p.nameHy} ${p.nameRu} ${p.brand ?? ""} ${p.barcodes.join(" ")}`.toLowerCase();
+  texts.set(p, { of, text });
+  return text;
+}
 
 /** Плитки под строкой поиска: сначала товар с таким кодом, потом все, где встречается набранное. */
 export function searchGoods<T extends FoundProduct>(text: string, products: readonly T[]): T[] {
   const needle = text.trim().toLowerCase();
   if (!needle) return [...products];
   const exact = findByTillCode(needle, products);
-  const row = (p: T) => `${p.tillCode ?? ""} ${p.weightPlu ?? ""} ${p.sku} ${p.nameHy} ${p.nameRu} ${p.brand ?? ""} ${p.barcodes.join(" ")}`.toLowerCase();
-  return [...exact, ...products.filter((p) => !exact.includes(p) && row(p).includes(needle))];
+  return [...exact, ...products.filter((p) => searchText(p).includes(needle) && !exact.includes(p))];
 }
 
 /**

@@ -69,4 +69,15 @@ describe("codes for goods without a barcode", () => {
     expect(tillCodeOf(list[4]!)).toBe("5");
     expect([needsTillCode(list[3]!), needsTillCode({ unit: "կգ", barcodes: ["5449000000996"] })]).toEqual([false, true]);
   });
+
+  it("finds a code written with spaces or zeros and notices a changed card", () => {
+    const card = { id: "1", adgCode: "1905", unit: "հատ", sku: "S", nameHy: "Հաց", nameRu: "Хлеб", barcodes: ["4850001000013"], tillCode: "302" as string | null, weightPlu: null as string | null };
+    const found = (text: string) => searchGoods(text, [card]).length;
+    expect([findByTillCode("302", [card]), findByTillCode("0302", [card]), findByTillCode("30", [card])].map((list) => list.length)).toEqual([1, 1, 0]);
+    expect([found("хле"), found("0013"), found("303")]).toEqual([1, 1, 0]);
+    card.nameRu = "Лаваш";
+    card.tillCode = "00303";
+    card.weightPlu = " 12 ";
+    expect([found("хле"), found("лава"), found("303"), findByTillCode("303", [card]).length, findByTillCode("12", [card]).length]).toEqual([0, 1, 1, 1, 1]);
+  });
 });

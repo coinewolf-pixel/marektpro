@@ -30,11 +30,11 @@ const PINLESS = "pinlessUserId";
 
 /** Владелец мог сменить роль или убрать сотрудника в кабинете, пока тот стоит за кассой: права берём свежие. */
 function activeUser(): UserRecord | null {
-  const stored = currentUser && staffDb?.getUser(currentUser.id);
-  if (currentUser && stored) {
-    if (!staffDb!.listUsers().some((u) => u.id === stored.id)) currentUser = null;
-    else if (stored.role !== currentUser.role) currentUser = { ...currentUser, role: stored.role };
-  }
+  if (!currentUser || !staffDb) return currentUser;
+  const stored = staffDb.activeUser(currentUser.id);
+  if (stored) {
+    if (stored.role !== currentUser.role) currentUser = { ...currentUser, role: stored.role };
+  } else if (staffDb.getUser(currentUser.id)) currentUser = null;
   return currentUser;
 }
 
