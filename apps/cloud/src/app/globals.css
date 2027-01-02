@@ -1070,3 +1070,9 @@ label.tax-kind { display: flex; align-items: center; gap: 12px; padding: 6px 0; 
 .tax-kind select { flex: none; width: 190px; min-height: 42px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--well); color: var(--text); font: inherit; font-size: 15px; }
 @media (max-width: 720px) { label.tax-kind { flex-wrap: wrap; } .tax-kind select { order: 3; width: 100%; } }
 .delivery-lines ul + p { margin-top: 14px; }
+.delivery-lines li.with-label { flex-wrap: wrap; align-items: center; padding: 3px 0; }
+.pack-form { flex: 1 1 100%; margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.pack-form h3 { margin: 0 0 10px; }
+.pack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.pack-grid .wide { grid-column: 1 / -1; }
+.pack-form .hint { margin: 12px 0; max-width: none; }

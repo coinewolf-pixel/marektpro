@@ -1,4 +1,5 @@
 import path from "node:path";
+import { buildPackLabelsHtml } from "@marketpro/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import { GET as me } from "../../app/api/auth/me/route";
 import { DELETE, GET as one } from "../../app/api/production/[id]/route";
@@ -10,8 +11,9 @@ import { resetFileStoreForTestsAsync } from "../file-store";
 import { readJournal } from "../journal";
 import { addExpense } from "../money";
 import { orderList } from "../order-list";
+import { compositionOf, expiryOf, packLabel } from "../pack-label";
 import { dayOf, quarterOf } from "../period";
-import { cancelProduction, deleteRecipe, getProduction, listProduction, listRecipes, makesOwnGoods, produce, saveRecipe } from "../production";
+import { cancelProduction, deleteRecipe, getProduction, listProduction, listRecipes, makesOwnGoods, produce, saveLabel, saveRecipe } from "../production";
 import { stockReport } from "../reports";
 import { signSession } from "../session";
 import { listSuppliers } from "../suppliers";
@@ -214,6 +216,33 @@ describe("who may do it", () => {
     expect(await (await me(new Request("http://x", { headers: manager }))).json()).toMatchObject({ makesOwn: true });
     expect((await DELETE(new Request("http://x", { headers: here }), at(made.id))).status).toBe(200);
     expect((await s.stock()).BREAD).toBe(0);
+  });
+});
+
+describe("label on the pack", () => {
+  const line = (nameRu: string, unit: string, qty: number) => ({ productId: nameRu, nameHy: "", nameRu, unit, qty, stockQty: 0, costPriceAmd: null });
+
+  it("lists what there is more of first, whatever the units are", () => {
+    expect(compositionOf([line("Соль", "гр", 1), line("Дрожжи", "գ", 800), line("Яйцо куриное", "հատ", 30), line("Мука пшеничная", "կգ", 50), line("Nutella паста", "կգ", 2), line("Вода", "լ", 30)], "ru")).toBe("мука пшеничная, вода, Nutella паста, дрожжи, соль, яйцо куриное");
+    expect([expiryOf("2027-01-31", 2), expiryOf("2027-01-31", 0), expiryOf("2027-01-31", null)]).toEqual(["2027-02-02", "2027-01-31", ""]);
+  });
+
+  it("remembers the texts, keeps them when the recipe changes and prints no broken page", async () => {
+    const s = await bakery();
+    await s.recipe();
+    const { id } = (await listRecipes(s.storeId, null))[0]!;
+    await saveLabel(s.storeId, id, { composition: "", netto: " 400 գ ", note: "x".repeat(2000), maker: "<b>Հացատուն</b>" });
+    await s.recipe(3);
+    const row = (await listRecipes(s.storeId, null))[0]!;
+    expect(row.label).toEqual({ composition: "", netto: "400 գ", note: "x".repeat(800), maker: "<b>Հացատուն</b>" });
+    await expect(saveLabel(s.storeId, "alien", {})).rejects.toThrow("not_found");
+    const html = buildPackLabelsHtml(packLabel(row, { ...row.label!, note: "", locale: "hy", madeOn: "2027-01-02", expiresOn: expiryOf("2027-01-02", row.shelfDays), withPrice: true, copies: 3 }), "58x60");
+    for (const part of ["BREAD", "400 գ", "02.01.2027", "05.01.2027", "FLOUR, YEAST", "&#60;b&#62;Հացատուն", "300 ֏", "Արտադրող՝", "կոդ 301"]) expect(html).toContain(part);
+    expect(html).not.toContain("<b>Հացատուն");
+    expect(html.match(/<section>/g)).toHaveLength(3);
+    expect((await post(await s.as("cashier"), { action: "label", id, label: {} })).status).toBe(403);
+    expect((await post(await s.as("warehouse"), { action: "label", id, label: { netto: 5 } })).status).toBe(200);
+    expect((await listRecipes(s.storeId, null))[0]!.label!.netto).toBe("5");
   });
 });
 

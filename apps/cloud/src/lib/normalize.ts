@@ -204,6 +204,7 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
   db.customers ??= [];
   db.productBatches ??= [];
   db.recipes ??= [];
+  for (const recipe of db.recipes) recipe.label ??= null;
   db.syncEvents ??= [];
   db.subscriptions ??= [];
   db.invoices ??= [];

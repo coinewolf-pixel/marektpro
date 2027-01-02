@@ -63,3 +63,53 @@ svg{display:block;width:100%;height:100%}
 small{font-size:${mm(3.2)};line-height:1;letter-spacing:${mm(0.3)}}
 </style></head><body>${labels}</body></html>`;
 }
+
+/** Этикетка на упаковку своего товара: места нужно больше, чем для ценника. */
+export const PACK_LABEL_SIZES = ["58x60", "58x40", "80x60", "100x70"] as const;
+/** Высота строчной буквы примерно половина кегля: 3,9 мм дают требуемые 2 мм, 1,6 мм дают 0,8 (ТР ТС 022/2011, 4.12). */
+export const PACK_TEXT_MM = { big: 3.9, most: 2.8, least: 1.6 } as const;
+
+export interface PackLabel {
+  name: string;
+  /** Крупные строки: сколько внутри, когда сделано, до какого дня годно. */
+  facts: Array<{ label: string; text: string }>;
+  /** Мелкие: состав, хранение, изготовитель. */
+  notes: Array<{ label: string; text: string }>;
+  price: string;
+  barcode: string;
+  /** Код, который кассир набирает вместо штрихкода. */
+  code: string;
+  copies: number;
+}
+
+/** Размер мелкого текста лежит в --s: его уменьшает страница печати, пока всё не поместится. */
+export function buildPackLabelsHtml(label: PackLabel, size: string): string {
+  const [width, height] = (PACK_LABEL_SIZES.includes(size as (typeof PACK_LABEL_SIZES)[number]) ? size : PACK_LABEL_SIZES[0]).split("x").map(Number) as [number, number];
+  const rows = (list: PackLabel["facts"], tag: string) => list.filter((row) => row.text.trim()).map((row) => `<${tag}>${row.label ? `<i>${escapeHtml(row.label)}</i> ` : ""}${escapeHtml(row.text.trim())}</${tag}>`).join("");
+  const foot =
+    label.price || label.barcode || label.code
+      ? `<footer>${label.barcode ? `<div><span style="width:${barcodeWidth(label.barcode, label.price ? width * 0.62 : width - 4)}">${barcodeSvg(label.barcode)}</span><small>${escapeHtml(label.barcode)}</small></div>` : label.code ? `<em>${escapeHtml(label.code)}</em>` : ""}${label.price ? `<strong>${escapeHtml(label.price)}</strong>` : ""}</footer>`
+      : "";
+  const section = `<section><b>${escapeHtml(label.name)}</b>${rows(label.facts, "p")}<article>${rows(label.notes, "q")}</article>${foot}</section>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+@page{size:${width}mm ${height}mm;margin:0}
+:root{--s:${PACK_TEXT_MM.most}mm}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Noto Sans Armenian","Noto Sans","Segoe UI",Arial,sans-serif;color:#000;background:#fff}
+section{width:${width}mm;height:${height}mm;padding:1.5mm 2mm;display:flex;flex-direction:column;overflow:hidden;break-after:page}
+section:last-child{break-after:auto}
+b{font-size:${PACK_TEXT_MM.big + 0.3}mm;line-height:1.2;margin-bottom:.6mm}
+p{font-size:${PACK_TEXT_MM.big}mm;line-height:1.22;font-weight:600}
+i{font-style:normal;font-weight:400;font-size:.72em}
+article{flex:1 1 auto;padding:.6mm 0;font-size:var(--s);line-height:1.25}
+q{display:block;quotes:none;white-space:pre-line}
+q i{font-size:1em;font-weight:700}
+footer{flex:none;display:flex;align-items:center;justify-content:space-between;gap:2mm}
+footer div{flex:none;text-align:center}
+footer span{display:block;height:7mm}
+svg{display:block;width:100%;height:100%}
+small{display:block;font-size:2.2mm;line-height:1.1;letter-spacing:.2mm}
+em{font-style:normal;font-size:3.2mm}
+strong{margin-left:auto;font-size:5.2mm;line-height:1;white-space:nowrap}
+</style></head><body>${section.repeat(Math.max(1, Math.min(500, Math.round(label.copies) || 1)))}</body></html>`;
+}
