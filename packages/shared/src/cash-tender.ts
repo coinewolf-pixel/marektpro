@@ -2,7 +2,7 @@ import { roundMoney } from "./money.js";
 
 export const AMD_BANKNOTES = [500, 1000, 2000, 5000, 10000, 20000] as const;
 
-export type PaymentMethod = "cash" | "card" | "idram" | "mixed";
+export type PaymentMethod = "cash" | "card" | "idram" | "mixed" | "credit";
 
 export type CashTenderStatus = "empty" | "short" | "exact" | "change";
 
@@ -64,12 +64,13 @@ export function addBanknote(tenderedAmd: number, noteAmd: number): number {
 export function cashDueForPayment(method: PaymentMethod, totalAmd: number, cashPartAmd: number): number {
   const total = normalizeAmd(totalAmd);
   if (method === "cash") return total;
-  if (method === "mixed") return Math.min(total, normalizeAmd(cashPartAmd));
+  // в смешанной оплате остальное идёт на карту, при продаже в долг остаётся за покупателем
+  if (method === "mixed" || method === "credit") return Math.min(total, normalizeAmd(cashPartAmd));
   return 0;
 }
 
 export function fiscalPaymentSplit(
-  method: PaymentMethod,
+  method: Exclude<PaymentMethod, "credit">,
   totalAmd: number,
   cashPartAmd: number
 ): FiscalPaymentSplit {

@@ -54,7 +54,9 @@ CREATE TABLE IF NOT EXISTS receipts (
   hdm_fiscal TEXT,
   created_at TEXT NOT NULL,
   prepaid_amd REAL NOT NULL DEFAULT 0, -- закрыто авансом: деньги взяли раньше, чеком «Կանխավճար»
-  order_id TEXT
+  order_id TEXT,
+  credit_amd REAL NOT NULL DEFAULT 0,  -- отпущено в долг: заплатят позже, чеком «Կանխավճար»
+  customer_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS receipt_items (

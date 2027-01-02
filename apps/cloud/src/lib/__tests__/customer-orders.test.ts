@@ -2,9 +2,12 @@ import path from "node:path";
 import { orderPaid, type ShopOrder } from "@marketpro/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import { GET as me } from "../../app/api/auth/me/route";
+import { GET as discounts } from "../../app/api/discounts/route";
 import { GET, POST } from "../../app/api/orders/route";
 import { adminUpdateStore } from "../admin";
+import { customerDebts, debtHistory } from "../customer-debts";
 import { cancelOrder, listOrders, saveOrder } from "../customer-orders";
+import { deleteCustomer, discountsPage, saveCustomer, tillDiscounts } from "../discounts";
 import { addStaff, createBranch, getSettingsBundle, ingestSyncEvents, listReceipts, listShifts, listStoreBranches, pullCatalog, registerStore, updateSettings, upsertProduct } from "../domain";
 import { resetFileStoreForTestsAsync } from "../file-store";
 import { addDays, dayOf } from "../period";
@@ -184,5 +187,44 @@ describe("orders with an advance", () => {
     await s.advance("a1", 5000, 0, 88);
     await adminDeleteStore(s.storeId, s.storeName);
     expect(await listOrders(s.storeId, null)).toEqual([]);
+  });
+});
+
+describe("goods on credit", () => {
+  it("adds up the debt from sales, returns and payments, and keeps the drawer honest", async () => {
+    const s = await shop(["grocery"]);
+    const buyer = await saveCustomer(s.storeId, { name: "Խանութ", phone: "093 111222", pct: 0, creditLimitAmd: 50000 });
+    expect((await tillDiscounts(s.storeId))!.customers).toMatchObject([{ id: buyer.id, creditLimitAmd: 50000 }]);
+    const sale = (id: string, qty: number, cashAmd: number, minutesAgo: number) =>
+      s.send("SALE_COMPLETED", { receiptId: `${s.storeId}-${id}`, shiftId: s.shiftId, customerId: buyer.id, creditAmd: qty * 12000 - cashAmd, totalAmd: qty * 12000, cashAmd, cardAmd: 0, createdAt: at(minutesAgo), fiscal: { crn: "31000000", rseq: 200 + qty, fiscal: "F" },
+        items: [{ rpid: 0, productId: s.cake.id, productName: "Տորթ", adgCode: "1905", dep: 1, unit: "հատ", qty, unitPriceAmd: 12000, discountAmd: 0, lineTotalAmd: qty * 12000 }] });
+    await sale("c1", 2, 4000, 90);
+    await s.send("RETURN_COMPLETED", { receiptId: `${s.storeId}-cb`, originalReceiptId: `${s.storeId}-c1`, shiftId: s.shiftId, creditAmd: 12000, refundAmount: 12000, split: { cashAmountForReturn: 0, cardAmountForReturn: 0 }, createdAt: at(80), fiscal: { crn: "31000000", rseq: 210, fiscal: "F" }, items: [{ rpid: 0, quantity: 1, productId: s.cake.id, lineRefundAmd: 12000 }] });
+    const money = (id: string, cashAmd: number, minutesAgo: number, returnOf?: string) => s.send(returnOf ? "ADVANCE_RETURNED" : "ADVANCE_COMPLETED", { receiptId: `${s.storeId}-${id}`, ...(returnOf ? { originalReceiptId: `${s.storeId}-${returnOf}` } : {}), shiftId: s.shiftId, orderId: null, customerId: buyer.id, totalAmd: cashAmd, cashAmd, cardAmd: 0, fiscal: { crn: "31000000", rseq: 211 + minutesAgo, fiscal: "F" }, createdAt: at(minutesAgo) });
+    await money("p1", 5000, 70);
+    await money("p2", 1000, 60);
+    await money("r2", 1000, 50, "p2");
+    expect(await customerDebts(s.storeId)).toEqual({ [buyer.id]: 3000 });
+    expect((await s.pulled())!).toMatchObject({ enabled: false, debts: { [buyer.id]: 3000 } });
+    expect((await debtHistory(s.storeId, buyer.id)).map((r) => [r.kind, r.amountAmd, r.leftAmd])).toEqual([["paymentReturn", 1000, 3000], ["payment", -1000, 2000], ["payment", -5000, 3000], ["return", -12000, 8000], ["sale", 20000, 20000]]);
+    expect((await discountsPage(s.storeId)).customers).toMatchObject([{ debtAmd: 3000, creditLimitAmd: 50000, totalAmd: 12000 }]);
+    expect((await salesReport(s.storeId, { from: TODAY, to: TODAY })).totals).toMatchObject({ netAmd: 12000, cashAmd: 4000, creditAmd: 8000, debtPaidAmd: 5000, advancesAmd: 0, prepaidAmd: 0 });
+    expect((await listShifts(s.storeId))[0]).toMatchObject({ salesAmd: 24000, cashAmd: 9000, expectedCashAmd: 10000 });
+    await expect(deleteCustomer(s.storeId, buyer.id)).rejects.toThrow("card_debt");
+    await money("p3", 3000, 40);
+    expect(await customerDebts(s.storeId)).toEqual({});
+    await deleteCustomer(s.storeId, buyer.id);
+  });
+
+  it("is off until the owner names a limit, and shows the history only to those who manage cards of this shop", async () => {
+    const s = await shop();
+    const guest = await saveCustomer(s.storeId, { name: "Անի", phone: "093 222333", pct: 5 });
+    expect(guest).not.toHaveProperty("creditLimitAmd");
+    for (const wrong of [-1, 1.5, Number.NaN, 1e12]) await expect(saveCustomer(s.storeId, { id: guest.id, name: "Անի", phone: "093 222333", pct: 5, creditLimitAmd: wrong })).rejects.toThrow("invalid_limit");
+    await saveCustomer(s.storeId, { id: guest.id, name: "Անի", phone: "093 222333", pct: 5, creditLimitAmd: 1000 });
+    expect(await saveCustomer(s.storeId, { id: guest.id, name: "Անի Ա", phone: "093 222333", pct: 5 })).toMatchObject({ creditLimitAmd: 1000 });
+    const ask = async (headers: HeadersInit) => discounts(new Request(`http://x/api/discounts?debtor=${guest.id}`, { headers }));
+    expect([(await ask(await s.headers("cashier"))).status, (await ask(await s.headers("manager"))).status]).toEqual([403, 200]);
+    expect(await (await ask(await (await shop()).headers("owner"))).json()).toEqual({ rows: [] });
   });
 });

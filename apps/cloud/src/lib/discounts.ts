@@ -1,5 +1,6 @@
 import { applyDiscounts, cardByCode, DISCOUNT_TARGETS, discountProblem, phoneKey, roundMoney, roundQuantity, TILL_GROUPS, type CustomerCard, type DiscountRule, type Discounts, type Role } from "@marketpro/shared";
 import { overlayProduct } from "./chain";
+import { customerDebts } from "./customer-debts";
 import { prismaEnabled } from "./db-mode";
 import { DomainError } from "./domain-error";
 import { newId, nowIso } from "./ids";
@@ -11,12 +12,13 @@ import type { Customer, DatabaseShape, Product, QueueLine, Store, StoredDiscount
 /** За сколько дней показываем, во что обошлась скидка. */
 const STATS_DAYS = 30;
 const TARGETS_MAX = 1000;
+const CREDIT_MAX = 100_000_000;
 
 const text = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
 const wrong = (code: string, hy: string, ru: string) => new DomainError(code, 400, hy, ru);
 
 const ruleOf = ({ storeId: _store, deletedAt: _deleted, updatedAt: _updated, ...rule }: StoredDiscountRule): DiscountRule => rule;
-const cardOf = ({ id, name, phone, code, pct, wholesale }: Customer): CustomerCard => ({ id, name, phone, code, pct, ...(wholesale ? { wholesale } : {}) });
+const cardOf = ({ id, name, phone, code, pct, wholesale, creditLimitAmd }: Customer): CustomerCard => ({ id, name, phone, code, pct, ...(wholesale ? { wholesale } : {}), ...(creditLimitAmd ? { creditLimitAmd } : {}) });
 
 /** Меняется вместе с любым правилом или картой: касса скачивает список, только когда он новый. */
 function versionOf(store: Pick<Store, "cashierDiscountMax" | "newCardPct"> | undefined, rules: { count: number; last: string }, cards: { count: number; last: string }, wholesale: string): string {
@@ -104,6 +106,8 @@ export interface CustomerRow extends CustomerCard {
   receipts: number;
   totalAmd: number;
   lastAt: string | null;
+  /** Сколько должен сейчас. */
+  debtAmd: number;
 }
 
 export interface DiscountsPage {
@@ -157,7 +161,7 @@ async function stats(storeId: string): Promise<{ by: ByRow[]; customers: Custome
 }
 
 export async function discountsPage(storeId: string): Promise<DiscountsPage> {
-  const [db, used] = await Promise.all([readDb({ store: storeId, discounts: true }), stats(storeId)]);
+  const [db, used, debts] = await Promise.all([readDb({ store: storeId, discounts: true }), stats(storeId), customerDebts(storeId)]);
   const store = db.stores.find((s) => s.id === storeId);
   const cost = (match: (by: string | null) => boolean) => {
     const rows = used.by.filter((row) => match(row.by));
@@ -168,7 +172,7 @@ export async function discountsPage(storeId: string): Promise<DiscountsPage> {
     rules: db.discountRules.filter((r) => !r.deletedAt).sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.name.localeCompare(b.name)).map((r) => ({ ...ruleOf(r), ...cost((by) => by === `rule:${r.id}`) })),
     customers: db.customers.filter((c) => c.isActive).sort((a, b) => a.name.localeCompare(b.name)).map((c) => {
       const row = people.get(c.id);
-      return { ...cardOf(c), note: c.note, receipts: row?.receipts ?? 0, totalAmd: roundMoney(row?.totalAmd ?? 0), lastAt: row?.lastAt ?? null };
+      return { ...cardOf(c), note: c.note, receipts: row?.receipts ?? 0, totalAmd: roundMoney(row?.totalAmd ?? 0), lastAt: row?.lastAt ?? null, debtAmd: debts[c.id] ?? 0 };
     }),
     cashierMax: store?.cashierDiscountMax ?? 100, newCardPct: store?.newCardPct ?? 0, days: STATS_DAYS,
     other: { manual: cost((by) => by === null || by === "manual"), card: cost((by) => by === "card") },
@@ -240,7 +244,7 @@ export async function deleteRule(storeId: string, id: string): Promise<void> {
   });
 }
 
-type CustomerInput = { id?: string; name?: string; phone?: string; code?: string; note?: string; pct?: number; wholesale?: boolean };
+type CustomerInput = { id?: string; name?: string; phone?: string; code?: string; note?: string; pct?: number; wholesale?: boolean; creditLimitAmd?: number };
 
 function twinOf(db: DatabaseShape, customer: Pick<Customer, "id" | "phone" | "code">): Customer | undefined {
   const live = db.customers.filter((c) => c.isActive && c.id !== customer.id);
@@ -256,14 +260,16 @@ function putCustomer(db: DatabaseShape, storeId: string, input: CustomerInput, p
   const id = known?.id ?? input.id ?? newId();
   const twin = twinOf(db, { id, ...next });
   if (twin) throw new DomainError("card_taken", 409, `Այս հեռախոսը կամ քարտն արդեն ունի «${twin.name}»`, `Этот телефон или карта уже у покупателя «${twin.name}»`);
-  if (known) return Object.assign(known, next, pct === undefined ? {} : { pct }, input.wholesale === undefined ? {} : { wholesale: Boolean(input.wholesale) }, { isActive: true, updatedAt: nowIso() });
-  const customer: Customer = { id, storeId, ...next, pct: pct ?? 0, wholesale: Boolean(input.wholesale), isActive: true, createdAt: nowIso(), updatedAt: nowIso() };
+  if (known) return Object.assign(known, next, pct === undefined ? {} : { pct }, input.wholesale === undefined ? {} : { wholesale: Boolean(input.wholesale) }, input.creditLimitAmd === undefined ? {} : { creditLimitAmd: input.creditLimitAmd }, { isActive: true, updatedAt: nowIso() });
+  const customer: Customer = { id, storeId, ...next, pct: pct ?? 0, wholesale: Boolean(input.wholesale), creditLimitAmd: input.creditLimitAmd ?? 0, isActive: true, createdAt: nowIso(), updatedAt: nowIso() };
   db.customers.push(customer);
   return customer;
 }
 
 export async function saveCustomer(storeId: string, input: CustomerInput): Promise<CustomerCard> {
   const pct = percent(input.pct, 0, 99);
+  const limit = input.creditLimitAmd;
+  if (limit !== undefined && !(Number.isInteger(limit) && limit >= 0 && limit <= CREDIT_MAX)) throw wrong("invalid_limit", "Ստուգեք պարտքի սահմանը", "Проверьте лимит долга");
   return mutateDb({ store: storeId, discounts: true }, (db) => {
     if (input.id && !db.customers.some((c) => c.id === input.id && c.isActive)) throw new DomainError("not_found", 404);
     return cardOf(putCustomer(db, storeId, input, pct));
@@ -271,6 +277,7 @@ export async function saveCustomer(storeId: string, input: CustomerInput): Promi
 }
 
 export async function deleteCustomer(storeId: string, id: string): Promise<void> {
+  if ((await customerDebts(storeId))[id]) throw new DomainError("card_debt", 409, "Նախ փակեք այս գնորդի պարտքը", "Сначала закройте долг этого покупателя");
   await mutateDb({ store: storeId, discounts: true }, (db) => {
     const customer = db.customers.find((c) => c.id === id && c.isActive);
     if (!customer) throw new DomainError("not_found", 404);

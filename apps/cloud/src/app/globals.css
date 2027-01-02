@@ -1066,6 +1066,9 @@ a.stat:hover { border-color: var(--blue); }
 .recipe-form .plan-add .field .row input, .recipe-form .plan-add > .field > input { width: 110px; }
 .recipe-cost { margin-top: 14px; }
 .recipe .order-head { margin-bottom: 6px; }
+.debt-history ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.debt-history li { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 7px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; text-align: left; }
+.debt-history .grow { flex: 1 1 180px; }
 .order-day { display: grid; gap: 10px; margin-top: 22px; }
 .order-day > h2 { margin: 0; }
 .order-day > p { margin: 0; }

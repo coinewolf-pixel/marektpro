@@ -32,6 +32,8 @@ export interface DbScope {
   recipes?: true;
   /** Заказы с авансами. `true`: открытые и закрытые недавно. Авансы смен приходят и вместе с `sales`. */
   orders?: true | { ids: string[]; advances?: string[] };
+  /** Все авансы и оплаты долгов магазина. */
+  advances?: true;
   /** Записи журнала действий за этот срок. Дописать новую можно и без этого. */
   actions?: { from: string; to: string };
   /** События касс. */
@@ -101,7 +103,7 @@ export function absentTables(scope: DbScope): Set<Heavy> {
   need(scope.batches, "productBatches");
   need(scope.recipes, "recipes");
   need(scope.orders, "orders");
-  need(scope.orders || scope.sales, "advances");
+  need(scope.orders || scope.sales || scope.advances, "advances");
   need(scope.events, "syncEvents");
   need(scope.queues, "queues");
   need(scope.catalog, "masterCatalog");
@@ -193,7 +195,7 @@ export function pickRows(db: DatabaseShape, scope: DbScope): DatabaseShape {
   const asked = scope.orders;
   const orders = !asked ? [] : db.orders.filter((o) => own(o) && (asked === true ? o.status === "open" || o.updatedAt >= new Date(Date.now() - ORDER_SHOWN_MS).toISOString() : asked.ids.includes(o.id)));
   const orderIds = new Set(asked === true ? orders.map((o) => o.id) : asked?.ids);
-  const advances = db.advances.filter((a) => own(a) && (counted.has(a.shiftId) || Boolean(a.orderId && orderIds.has(a.orderId)) || (asked !== true && has(asked?.advances, a.id)) || Boolean(sales?.fiscal?.some((f) => f.crn === a.hdmCrn && f.rseq === a.hdmRseq))));
+  const advances = db.advances.filter((a) => own(a) && (Boolean(scope.advances) || counted.has(a.shiftId) || Boolean(a.orderId && orderIds.has(a.orderId)) || (asked !== true && has(asked?.advances, a.id)) || Boolean(sales?.fiscal?.some((f) => f.crn === a.hdmCrn && f.rseq === a.hdmRseq))));
 
   const pick = scope.products;
   const sold = new Set(receipts.filter((r) => has(sales?.receipts, r.id)).flatMap((r) => r.items.map((i) => i.productId)));

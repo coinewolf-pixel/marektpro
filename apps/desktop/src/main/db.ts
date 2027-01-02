@@ -899,6 +899,8 @@ export class MarketProDb {
     /** Выдали заказ: сколько закрыто его авансом. */
     orderId?: string | null;
     prepaidAmd?: number;
+    /** Отпущено в долг этому покупателю. */
+    creditAmd?: number;
     /** Чек уже напечатан: пишем его, даже если смену или товар успели закрыть. */
     pendingId?: string;
     createdAt?: string;
@@ -928,15 +930,16 @@ export class MarketProDb {
     });
     const totalAmd = sumMoney(normalized.map((row) => row.total));
     const prepaidAmd = roundMoney(input.prepaidAmd ?? 0);
-    if (roundMoney(input.cashAmd + input.cardAmd + prepaidAmd) < totalAmd) {
+    const creditAmd = roundMoney(input.creditAmd ?? 0);
+    if (roundMoney(input.cashAmd + input.cardAmd + prepaidAmd + creditAmd) < totalAmd) {
       throw new Error("Payment is less than total");
     }
 
     const tx = this.sqlite.transaction(() => {
       this.sqlite
         .prepare(
-          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at, prepaid_amd, order_id)
-           VALUES (?, ?, ?, 'sale', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at, prepaid_amd, order_id, credit_amd, customer_id)
+           VALUES (?, ?, ?, 'sale', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           receiptId,
@@ -951,7 +954,9 @@ export class MarketProDb {
           input.fiscal.fiscal,
           createdAt,
           prepaidAmd,
-          input.orderId ?? null
+          input.orderId ?? null,
+          creditAmd,
+          input.customerId ?? null
         );
 
       const insertItem = this.sqlite.prepare(
@@ -1004,10 +1009,12 @@ export class MarketProDb {
         fiscal: input.fiscal,
         ...(input.customerId ? { customerId: input.customerId } : {}),
         ...(input.orderId ? { orderId: input.orderId, prepaidAmd } : {}),
+        ...(creditAmd > 0 ? { creditAmd } : {}),
         ...(input.fromDevice ? { fromDevice: true } : {}),
         createdAt,
       });
       if (input.orderId) this.changeOrder(input.orderId, { status: "done", receiptId });
+      this.changeDebt(input.customerId, creditAmd);
       this.rememberRseq(input.fiscal, input.fromDevice);
       if (input.pendingId) this.endFiscal(input.pendingId);
     });
@@ -1151,8 +1158,11 @@ export class MarketProDb {
     if (original.prepaidAmd > 0) {
       // часть денег пробита отдельным чеком аванса: возвращаем чек целиком, аванс снова числится за заказом
       if (!whole) throw new Error("RETURN_WHOLE_ONLY");
-      return { original, refundAmount, split: { cashAmountForReturn: original.cashAmd, cardAmountForReturn: original.cardAmd }, returnItems, whole };
+      return { original, refundAmount, creditBack: original.creditAmd, split: { cashAmountForReturn: original.cashAmd, cardAmountForReturn: original.cardAmd }, returnItems, whole };
     }
+    // сначала уменьшается долг, и только остальное отдают деньгами
+    const creditBack = Math.min(refundAmount, Math.max(0, roundMoney(original.creditAmd - already.creditAmd)));
+    if (creditBack === refundAmount) return { original, refundAmount, creditBack, split: { cashAmountForReturn: 0, cardAmountForReturn: 0 }, returnItems, whole };
     const split = calculateRefundSplit(
       {
         cashPaid: original.cashAmd,
@@ -1160,10 +1170,10 @@ export class MarketProDb {
         alreadyRefundedCash: already.cashAmd,
         alreadyRefundedCard: already.cardAmd,
       },
-      refundAmount,
+      roundMoney(refundAmount - creditBack),
       preferredMethod
     );
-    return { original, refundAmount, split, returnItems, whole };
+    return { original, refundAmount, creditBack, split, returnItems, whole };
   }
 
   commitReturn(input: ReturnInput & { fiscal: { rseq: number; crn: string; fiscal: string }; useExtPOS: boolean; pendingId?: string; createdAt?: string; fromDevice?: boolean }): ReceiptRecord {
@@ -1185,8 +1195,8 @@ export class MarketProDb {
     const tx = this.sqlite.transaction(() => {
       this.sqlite
         .prepare(
-          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at, prepaid_amd, order_id)
-           VALUES (?, ?, ?, 'return', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at, prepaid_amd, order_id, credit_amd, customer_id)
+           VALUES (?, ?, ?, 'return', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           receiptId,
@@ -1202,7 +1212,9 @@ export class MarketProDb {
           input.fiscal.fiscal,
           createdAt,
           preview.original.prepaidAmd,
-          preview.original.orderId
+          preview.original.orderId,
+          preview.creditBack,
+          preview.original.customerId
         );
 
       const insertItem = this.sqlite.prepare(
@@ -1238,17 +1250,23 @@ export class MarketProDb {
         refundAmount: preview.refundAmount,
         split: preview.split,
         ...(preview.original.orderId ? { orderId: preview.original.orderId, prepaidAmd: preview.original.prepaidAmd } : {}),
+        ...(preview.creditBack > 0 ? { creditAmd: preview.creditBack } : {}),
         items: preview.returnItems,
         fiscal: input.fiscal,
         createdAt,
       });
       // заказ снова не выдан, его аванс можно зачесть ещё раз или вернуть
       if (preview.original.orderId) this.changeOrder(preview.original.orderId, { status: "open", receiptId: null });
+      this.changeDebt(preview.original.customerId, -preview.creditBack);
       this.rememberRseq(input.fiscal, input.fromDevice);
       if (input.pendingId) this.endFiscal(input.pendingId);
     });
     tx();
     return this.getReceipt(receiptId)!;
+  }
+
+  isAdvanceReturned(receiptId: string): boolean {
+    return Boolean(this.sqlite.prepare("SELECT 1 FROM receipts WHERE original_receipt_id = ? AND type = 'advance_return'").get(receiptId));
   }
 
   orders(): TillOrders {
@@ -1275,14 +1293,23 @@ export class MarketProDb {
   applyOrders(next: TillOrders): void {
     const mine = new Set(
       (this.sqlite.prepare("SELECT payload_json FROM outbox_events WHERE status <> 'synced' AND event_type IN ('ORDER_SAVED','ADVANCE_COMPLETED','ADVANCE_RETURNED','SALE_COMPLETED','RETURN_COMPLETED')").all() as Array<{ payload_json: string }>)
-        .map((row) => JSON.parse(row.payload_json) as { orderId?: string; order?: { id: string } })
-        .flatMap((payload) => payload.order?.id ?? payload.orderId ?? [])
+        .map((row) => JSON.parse(row.payload_json) as { orderId?: string; customerId?: string; order?: { id: string } })
+        .flatMap((payload) => [payload.order?.id, payload.orderId, payload.customerId].filter((id): id is string => Boolean(id)))
     );
-    const local = this.orders().list.filter((order) => mine.has(order.id));
+    const now = this.orders();
+    const local = now.list.filter((order) => mine.has(order.id));
+    const debts = { ...next.debts };
+    for (const id of Object.keys({ ...debts, ...now.debts })) if (mine.has(id)) debts[id] = now.debts[id] ?? 0;
     const fresh = Date.now() - ORDER_KEPT_MS;
     const list = [...next.list.filter((order) => !mine.has(order.id)), ...local].filter((order) => order.status === "open" || Date.parse(order.updatedAt) > fresh);
     // версию не запоминаем, пока свои изменения не ушли: иначе ответ кабинета на них касса бы не увидела
-    this.setMeta("orders", JSON.stringify({ enabled: next.enabled || local.length > 0, version: mine.size > 0 ? "" : next.version, list }));
+    this.setMeta("orders", JSON.stringify({ enabled: next.enabled || local.length > 0, version: mine.size > 0 ? "" : next.version, list, debts }));
+  }
+
+  private changeDebt(customerId: string | null | undefined, byAmd: number): void {
+    if (!customerId || byAmd === 0) return;
+    const now = this.orders();
+    this.setMeta("orders", JSON.stringify({ ...now, debts: { ...now.debts, [customerId]: roundMoney((now.debts[customerId] ?? 0) + byAmd) } }));
   }
 
   /** Заказ хранится на кассе и работает без интернета; в кабинет он уходит вместе с остальными событиями. */
@@ -1318,13 +1345,15 @@ export class MarketProDb {
   /** Чек «Կանխավճար» напечатан: деньги в кассе, за заказом записан аванс. */
   takeAdvance(input: PendingAdvance & AtDevice): ReceiptRecord {
     return this.insertAdvance("advance", input, null, (receipt) => {
+      if (!input.orderId) return this.changeDebt(input.customerId, -receipt.totalAmd);
       const order = this.getOrder(input.orderId);
       if (order) this.changeOrder(order.id, { advances: [...order.advances, { receiptId: receipt.id, crn: receipt.hdmCrn!, rseq: receipt.hdmRseq!, cashAmd: receipt.cashAmd, cardAmd: receipt.cardAmd, at: receipt.createdAt }] });
     });
   }
 
   returnAdvance(input: PendingAdvanceReturn & AtDevice): ReceiptRecord {
-    return this.insertAdvance("advance_return", input, input.receiptId, () => {
+    return this.insertAdvance("advance_return", input, input.receiptId, (receipt) => {
+      if (!input.orderId) return this.changeDebt(input.customerId, receipt.totalAmd);
       const order = this.getOrder(input.orderId);
       if (order) this.changeOrder(order.id, { advances: order.advances.filter((a) => a.receiptId !== input.receiptId) });
     });
@@ -1341,18 +1370,18 @@ export class MarketProDb {
     this.sqlite.transaction(() => {
       this.sqlite
         .prepare(
-          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at, order_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at, order_id, customer_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           receiptId, idempotencyKey, shift.id, type,
           // аванс мог взять другой компьютер: его чека здесь нет
           originalId && this.getReceipt(originalId) ? originalId : null,
-          totalAmd, input.cashAmd, input.cardAmd, input.useExtPOS ? 1 : 0, input.fiscal.crn, input.fiscal.rseq, input.fiscal.fiscal, createdAt, input.orderId
+          totalAmd, input.cashAmd, input.cardAmd, input.useExtPOS ? 1 : 0, input.fiscal.crn, input.fiscal.rseq, input.fiscal.fiscal, createdAt, input.orderId, input.customerId
         );
       then(this.getReceipt(receiptId)!);
       this.insertOutbox(idempotencyKey, type === "advance" ? "ADVANCE_COMPLETED" : "ADVANCE_RETURNED", {
-        receiptId, ...(originalId ? { originalReceiptId: originalId } : {}), shiftId: shift.id, orderId: input.orderId, customerId: this.getOrder(input.orderId)?.customerId ?? null,
+        receiptId, ...(originalId ? { originalReceiptId: originalId } : {}), shiftId: shift.id, orderId: input.orderId, customerId: input.customerId,
         ...("cashierId" in input ? { cashierId: input.cashierId } : {}),
         totalAmd, cashAmd: input.cashAmd, cardAmd: input.cardAmd, useExtPOS: Boolean(input.useExtPOS), fiscal: input.fiscal, createdAt,
       });
@@ -1383,6 +1412,8 @@ export class MarketProDb {
       cardAmd: Number(row.card_amd),
       prepaidAmd: Number(row.prepaid_amd ?? 0),
       orderId: (row.order_id as string | null) ?? null,
+      creditAmd: Number(row.credit_amd ?? 0),
+      customerId: (row.customer_id as string | null) ?? null,
       useExtPos: Number(row.use_ext_pos) === 1,
       hdmCrn: (row.hdm_crn as string | null) ?? null,
       hdmRseq: row.hdm_rseq == null ? null : Number(row.hdm_rseq),
@@ -1557,15 +1588,17 @@ export class MarketProDb {
     return all.length > 0 ? all.some((c) => c.code === code.trim()) : isValidClassifierCode(code);
   }
 
-  private returnedAmounts(originalReceiptId: string): { cashAmd: number; cardAmd: number; qtyByRpid: Record<number, number>; amdByRpid: Record<number, number> } {
+  private returnedAmounts(originalReceiptId: string): { cashAmd: number; cardAmd: number; creditAmd: number; qtyByRpid: Record<number, number>; amdByRpid: Record<number, number> } {
     const returns = this.sqlite
-      .prepare("SELECT id, cash_amd, card_amd FROM receipts WHERE original_receipt_id = ? AND type = 'return'")
-      .all(originalReceiptId) as Array<{ id: string; cash_amd: number; card_amd: number }>;
+      .prepare("SELECT id, cash_amd, card_amd, credit_amd FROM receipts WHERE original_receipt_id = ? AND type = 'return'")
+      .all(originalReceiptId) as Array<{ id: string; cash_amd: number; card_amd: number; credit_amd: number }>;
     const qtyByRpid: Record<number, number> = {};
     const amdByRpid: Record<number, number> = {};
     let cashAmd = 0;
     let cardAmd = 0;
+    let creditAmd = 0;
     for (const ret of returns) {
+      creditAmd += ret.credit_amd;
       cashAmd += ret.cash_amd;
       cardAmd += ret.card_amd;
       const items = this.sqlite.prepare("SELECT rpid, qty, line_total_amd FROM receipt_items WHERE receipt_id = ?").all(ret.id) as Array<{
@@ -1578,7 +1611,7 @@ export class MarketProDb {
         amdByRpid[item.rpid] = roundMoney((amdByRpid[item.rpid] ?? 0) + item.line_total_amd);
       }
     }
-    return { cashAmd: roundMoney(cashAmd), cardAmd: roundMoney(cardAmd), qtyByRpid, amdByRpid };
+    return { cashAmd: roundMoney(cashAmd), cardAmd: roundMoney(cardAmd), creditAmd: roundMoney(creditAmd), qtyByRpid, amdByRpid };
   }
 
   /** Правила скидок и карты из кабинета. Лежат на кассе, поэтому работают и без интернета. */
@@ -1731,8 +1764,8 @@ export class MarketProDb {
       this.setMeta("catalogCursor", "");
     }
     const receiptColumns = this.sqlite.prepare("PRAGMA table_info(receipts)").all() as Array<{ name: string }>;
-    if (!receiptColumns.some((c) => c.name === "prepaid_amd")) {
-      this.sqlite.exec("ALTER TABLE receipts ADD COLUMN prepaid_amd REAL NOT NULL DEFAULT 0; ALTER TABLE receipts ADD COLUMN order_id TEXT");
+    for (const [name, type] of [["prepaid_amd", "REAL NOT NULL DEFAULT 0"], ["order_id", "TEXT"], ["credit_amd", "REAL NOT NULL DEFAULT 0"], ["customer_id", "TEXT"]] as const) {
+      if (!receiptColumns.some((c) => c.name === name)) this.sqlite.exec(`ALTER TABLE receipts ADD COLUMN ${name} ${type}`);
     }
     const catalogColumns = this.sqlite.prepare("PRAGMA table_info(master_catalog)").all() as Array<{ name: string }>;
     if (catalogColumns.length > 0 && !catalogColumns.some((c) => c.name === "industry")) {

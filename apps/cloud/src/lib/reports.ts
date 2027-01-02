@@ -39,6 +39,7 @@ interface DayFact {
   cardAmd: number;
   idramAmd: number;
   prepaidAmd: number;
+  creditAmd: number;
   firstRseq: number | null;
   lastRseq: number | null;
 }
@@ -70,6 +71,8 @@ export interface DayRow {
   idramAmd: number;
   /** Закрыто авансом: эти деньги получили раньше. */
   prepaidAmd: number;
+  /** Отпущено в долг: эти деньги получат позже. */
+  creditAmd: number;
   netAmd: number;
 }
 
@@ -113,6 +116,9 @@ export interface SalesReport {
     prepaidAmd: number;
     /** Авансы, принятые за период, за вычетом возвращённых. В выручку они войдут, когда заказ выдадут. */
     advancesAmd: number;
+    creditAmd: number;
+    /** Сколько покупатели заплатили за взятое в долг. */
+    debtPaidAmd: number;
     costAmd: number | null;
     profitAmd: number | null;
     /** Выручка товаров, у которых нет закупочной цены: прибыль по ним неизвестна. */
@@ -233,13 +239,14 @@ async function dayFacts(where: Where, fromIso: string, toIso: string): Promise<D
       if (r.createdAt < fromIso || r.createdAt >= toIso) continue;
       const day = dayOf(r.createdAt);
       const key = `${day}:${r.terminalId}:${r.type}`;
-      const row = found.get(key) ?? { day, branchId: r.branchId, terminalId: r.terminalId, type: r.type, receipts: 0, totalAmd: 0, cashAmd: 0, cardAmd: 0, idramAmd: 0, prepaidAmd: 0, firstRseq: null, lastRseq: null };
+      const row = found.get(key) ?? { day, branchId: r.branchId, terminalId: r.terminalId, type: r.type, receipts: 0, totalAmd: 0, cashAmd: 0, cardAmd: 0, idramAmd: 0, prepaidAmd: 0, creditAmd: 0, firstRseq: null, lastRseq: null };
       row.receipts += 1;
       row.totalAmd += r.totalAmd;
       row.cashAmd += r.cashAmd;
       row.cardAmd += r.cardAmd;
       row.idramAmd += r.idramAmd;
       row.prepaidAmd += r.prepaidAmd ?? 0;
+      row.creditAmd += r.creditAmd ?? 0;
       if (r.hdmRseq !== null) {
         row.firstRseq = Math.min(row.firstRseq ?? r.hdmRseq, r.hdmRseq);
         row.lastRseq = Math.max(row.lastRseq ?? r.hdmRseq, r.hdmRseq);
@@ -251,25 +258,28 @@ async function dayFacts(where: Where, fromIso: string, toIso: string): Promise<D
   return getPrismaClient().$queryRaw<DayFact[]>`
     SELECT to_char(r."createdAt" + interval '4 hours', 'YYYY-MM-DD') AS "day", r."branchId", r."terminalId", r."type"::text AS "type",
       COUNT(*)::int AS "receipts", SUM(r."totalAmd")::float8 AS "totalAmd", SUM(r."cashAmd")::float8 AS "cashAmd",
-      SUM(r."cardAmd")::float8 AS "cardAmd", SUM(r."idramAmd")::float8 AS "idramAmd", SUM(r."prepaidAmd")::float8 AS "prepaidAmd", MIN(r."hdmRseq") AS "firstRseq", MAX(r."hdmRseq") AS "lastRseq"
+      SUM(r."cardAmd")::float8 AS "cardAmd", SUM(r."idramAmd")::float8 AS "idramAmd", SUM(r."prepaidAmd")::float8 AS "prepaidAmd", SUM(r."creditAmd")::float8 AS "creditAmd", MIN(r."hdmRseq") AS "firstRseq", MAX(r."hdmRseq") AS "lastRseq"
     FROM "Receipt" r
     WHERE r."storeId" = ${where.storeId} AND r."createdAt" >= ${new Date(fromIso)} AND r."createdAt" < ${new Date(toIso)}
       ${where.branchId ? Prisma.sql`AND r."branchId" = ${where.branchId}` : Prisma.empty}
     GROUP BY 1, r."branchId", r."terminalId", r."type"`;
 }
 
-/** Авансы за период: принятые минус возвращённые. */
-async function advanceSum(where: Where, fromIso: string, toIso: string): Promise<number> {
+/** Деньги без продажи за период, за вычетом возвращённых: авансы за заказы и оплата долгов. */
+async function advanceSum(where: Where, fromIso: string, toIso: string): Promise<{ advancesAmd: number; debtPaidAmd: number }> {
   if (!prismaEnabled()) {
-    const { advances } = await readDb({ store: where.storeId, orders: true });
-    return sumMoney(advances.filter((a) => inBranch(where, a) && a.createdAt >= fromIso && a.createdAt < toIso).map((a) => (a.returnOf === null ? 1 : -1) * (a.cashAmd + a.cardAmd)));
+    const { advances } = await readDb({ store: where.storeId, advances: true });
+    const sum = (order: boolean) => sumMoney(advances.filter((a) => inBranch(where, a) && a.createdAt >= fromIso && a.createdAt < toIso && Boolean(a.orderId) === order).map((a) => (a.returnOf === null ? 1 : -1) * (a.cashAmd + a.cardAmd)));
+    return { advancesAmd: sum(true), debtPaidAmd: sum(false) };
   }
-  const [row] = await getPrismaClient().$queryRaw<Array<{ sum: number | null }>>`
-    SELECT SUM((a."cashAmd" + a."cardAmd") * CASE WHEN a."returnOf" IS NULL THEN 1 ELSE -1 END)::float8 AS "sum"
+  const rows = await getPrismaClient().$queryRaw<Array<{ order: boolean; sum: number }>>`
+    SELECT a."orderId" IS NOT NULL AS "order", SUM((a."cashAmd" + a."cardAmd") * CASE WHEN a."returnOf" IS NULL THEN 1 ELSE -1 END)::float8 AS "sum"
     FROM "Advance" a
     WHERE a."storeId" = ${where.storeId} AND a."createdAt" >= ${new Date(fromIso)} AND a."createdAt" < ${new Date(toIso)}
-      ${where.branchId ? Prisma.sql`AND a."branchId" = ${where.branchId}` : Prisma.empty}`;
-  return row?.sum ?? 0;
+      ${where.branchId ? Prisma.sql`AND a."branchId" = ${where.branchId}` : Prisma.empty}
+    GROUP BY 1`;
+  const sum = (order: boolean) => rows.find((row) => row.order === order)?.sum ?? 0;
+  return { advancesAmd: sum(true), debtPaidAmd: sum(false) };
 }
 
 /** Всё, что двигало склад с начала периода и до сегодняшнего дня: остаток на конец периода считается назад от нынешнего. */
@@ -317,7 +327,7 @@ async function placeOf(storeId: string, branchId?: string | null) {
 export async function salesReport(storeId: string, period: Period, branchId?: string | null, locale: "hy" | "ru" = "hy"): Promise<SalesReport> {
   const { where, db } = await placeOf(storeId, branchId);
   const { fromIso, toIso } = periodBounds(period);
-  const [sales, dayRows, advancesAmd] = await Promise.all([saleFacts(where, fromIso, toIso), dayFacts(where, fromIso, toIso), advanceSum(where, fromIso, toIso)]);
+  const [sales, dayRows, taken] = await Promise.all([saleFacts(where, fromIso, toIso), dayFacts(where, fromIso, toIso), advanceSum(where, fromIso, toIso)]);
   const { products } = await readDb({ store: storeId, products: { ids: [...new Set(sales.map((s) => s.productId))] } });
   const cards = new Map(products.map((p) => [p.id, p]));
 
@@ -358,7 +368,7 @@ export async function salesReport(storeId: string, period: Period, branchId?: st
     const till = db.terminals.find((t) => t.id === fact.terminalId);
     const row = days.get(key) ?? {
       day: fact.day, till: till ? tillName(till.name, locale) : "", branch: db.branches.find((b) => b.id === fact.branchId)?.name ?? "", receipts: 0,
-      firstRseq: null, lastRseq: null, salesAmd: 0, returnsAmd: 0, cashAmd: 0, cardAmd: 0, idramAmd: 0, prepaidAmd: 0, netAmd: 0,
+      firstRseq: null, lastRseq: null, salesAmd: 0, returnsAmd: 0, cashAmd: 0, cardAmd: 0, idramAmd: 0, prepaidAmd: 0, creditAmd: 0, netAmd: 0,
     };
     const sign = fact.type === "sale" ? 1 : -1;
     row.receipts += fact.receipts;
@@ -370,18 +380,19 @@ export async function salesReport(storeId: string, period: Period, branchId?: st
     row.cardAmd += sign * fact.cardAmd;
     row.idramAmd += sign * fact.idramAmd;
     row.prepaidAmd += sign * fact.prepaidAmd;
+    row.creditAmd += sign * fact.creditAmd;
     row.netAmd += sign * fact.totalAmd;
     days.set(key, row);
   }
   const money = <T extends object>(row: T): T => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, k.endsWith("Amd") && typeof v === "number" ? roundMoney(v) : k.endsWith("Qty") ? roundQty(v as number) : v])) as T;
   const dayList = [...days.values()].map(money).sort((a, b) => b.day.localeCompare(a.day) || a.till.localeCompare(b.till));
-  const sum = (key: "salesAmd" | "returnsAmd" | "cashAmd" | "cardAmd" | "idramAmd" | "prepaidAmd" | "netAmd") => sumMoney(dayList.map((d) => d[key]));
+  const sum = (key: "salesAmd" | "returnsAmd" | "cashAmd" | "cardAmd" | "idramAmd" | "prepaidAmd" | "creditAmd" | "netAmd") => sumMoney(dayList.map((d) => d[key]));
   return {
     period,
     totals: money({
       receipts: dayList.reduce((n, d) => n + d.receipts, 0),
       salesAmd: sum("salesAmd"), returnsAmd: sum("returnsAmd"), netAmd: sum("netAmd"), discountAmd,
-      cashAmd: sum("cashAmd"), cardAmd: sum("cardAmd"), idramAmd: sum("idramAmd"), prepaidAmd: sum("prepaidAmd"), advancesAmd,
+      cashAmd: sum("cashAmd"), cardAmd: sum("cardAmd"), idramAmd: sum("idramAmd"), prepaidAmd: sum("prepaidAmd"), creditAmd: sum("creditAmd"), ...taken,
       costAmd, profitAmd: costedAmd - costAmd, noCostAmd: linesAmd - costedAmd,
     }),
     days: dayList,

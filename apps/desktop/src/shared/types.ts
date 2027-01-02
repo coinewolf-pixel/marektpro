@@ -1,6 +1,6 @@
 import type { Locale, Role, ShopOrder, TillAccess } from "@marketpro/shared";
 
-export type PaymentMethod = "cash" | "card" | "idram" | "mixed";
+export type PaymentMethod = "cash" | "card" | "idram" | "mixed" | "credit";
 
 export interface CartLine {
   productId: string;
@@ -161,6 +161,9 @@ export interface ReceiptRecord {
   /** Закрыто авансом: cash + card + prepaid = total. */
   prepaidAmd: number;
   orderId: string | null;
+  /** Отпущено в долг; вместе с остальными видами оплаты это сумма чека. */
+  creditAmd: number;
+  customerId: string | null;
   useExtPos: boolean;
   hdmCrn: string | null;
   hdmRseq: number | null;
@@ -283,6 +286,8 @@ export interface CheckoutInput {
   customerId?: string | null;
   /** Выдаём этот заказ: его аванс засчитывается в чек. */
   orderId?: string | null;
+  /** Способ `credit`: сколько покупатель останется должен, остальное он платит наличными. */
+  creditAmd?: number;
 }
 
 export interface CheckoutResult {
@@ -330,10 +335,13 @@ export interface PendingSale {
   customerId?: string | null;
   orderId?: string | null;
   prepaidAmd?: number;
+  creditAmd?: number;
 }
 
+/** Деньги без товара: аванс за заказ или оплата долга (тогда `orderId` пуст). */
 export interface PendingAdvance {
-  orderId: string;
+  orderId: string | null;
+  customerId: string | null;
   cashAmd: number;
   cardAmd: number;
   useExtPOS: boolean;
@@ -341,8 +349,9 @@ export interface PendingAdvance {
 }
 
 export interface PendingAdvanceReturn {
-  orderId: string;
-  /** Чек аванса. */
+  orderId: string | null;
+  customerId: string | null;
+  /** Чек аванса или оплаты долга. */
   receiptId: string;
   cashAmd: number;
   cardAmd: number;
@@ -357,6 +366,12 @@ export type FiscalJob =
 
 export interface AdvanceInput {
   orderId: string;
+  method: "cash" | "card";
+  amountAmd: number;
+}
+
+export interface DebtPayment {
+  customerId: string;
   method: "cash" | "card";
   amountAmd: number;
 }

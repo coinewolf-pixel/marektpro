@@ -50,8 +50,10 @@ export interface TillOrders {
   enabled: boolean;
   version: string;
   list: ShopOrder[];
+  /** Сколько должны покупатели: номер карты и сумма. Меньше нуля: они заплатили вперёд. */
+  debts: Record<string, number>;
 }
-export const NO_ORDERS: TillOrders = { enabled: false, version: "", list: [] };
+export const NO_ORDERS: TillOrders = { enabled: false, version: "", list: [], debts: {} };
 
 const ORDER_LINES_MAX = 100;
 const clean = (value: unknown, max: number) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);

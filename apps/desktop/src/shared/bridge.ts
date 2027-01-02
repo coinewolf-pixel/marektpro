@@ -2,6 +2,7 @@ import type { CabinetPage, CloudPage } from "./cloud-url";
 import type { OrderDraft, ShopOrder, TillOrders } from "@marketpro/shared";
 import type {
   AdvanceInput,
+  DebtPayment,
   OrderAnswer,
   CartLine,
   CheckoutInput,
@@ -87,6 +88,9 @@ export interface MarketProBridge {
   /** Печатает чек «Կանխավճար». */
   takeAdvance(input: AdvanceInput): Promise<OrderAnswer>;
   returnAdvance(orderId: string): Promise<OrderAnswer>;
+  /** Покупатель платит долг: печатается чек «Կանխավճար». */
+  payDebt(input: DebtPayment): Promise<ReceiptRecord>;
+  returnDebtPayment(receiptId: string): Promise<ReceiptRecord>;
   checkoutSale(input: CheckoutInput): Promise<CheckoutResult>;
   /** Чеки, про которые ՀԴՄ не успел ответить. */
   listPendingFiscal(): Promise<PendingFiscal[]>;

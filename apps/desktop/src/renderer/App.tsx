@@ -84,6 +84,7 @@ import { TaxCard } from "./TaxCard";
 import { ThemeToggle } from "./ThemeToggle";
 import { CodeList } from "./CodeList";
 import { CustomerPicker } from "./CustomerPicker";
+import { DebtPay } from "./DebtPay";
 import { Orders } from "./Orders";
 import { ReadyGoods } from "./ReadyGoods";
 import { Weigh } from "./Weigh";
@@ -120,6 +121,7 @@ const PAY_METHODS = [
   { id: "cash", label: "pos.cash", icon: "cash" },
   { id: "card", label: "pos.card", icon: "card" },
   { id: "mixed", label: "pay.mixed", icon: "mixed" },
+  { id: "credit", label: "cr.method", icon: "calendar" },
 ] as const;
 
 const HDM_STATE = {
@@ -209,10 +211,10 @@ export function App() {
   const cardDue = roundMoney(due - cashDue);
   const mixedReady = isMixedSplit(due, tendered);
   const tender = calculateCashTender(cashDue, tendered);
-  const readoutLabel = payment === "mixed" ? dt(locale, "pay.byCard") : tender.status === "short" ? dt(locale, "pay.remaining") : dt(locale, "pay.changeLive");
-  const readoutAmount = payment === "mixed" ? cardDue : tender.status === "short" ? tender.remainingAmd : tender.changeAmd;
+  const readoutLabel = payment === "credit" ? dt(locale, "cr.method") : payment === "mixed" ? dt(locale, "pay.byCard") : tender.status === "short" ? dt(locale, "pay.remaining") : dt(locale, "pay.changeLive");
+  const readoutAmount = payment === "mixed" || payment === "credit" ? cardDue : tender.status === "short" ? tender.remainingAmd : tender.changeAmd;
   const readoutClass =
-    payment === "mixed" ? (mixedReady ? "ok" : "neutral") : tender.status === "short" ? "short" : tender.status === "change" || tender.status === "exact" ? "ok" : "neutral";
+    payment === "credit" ? "short" : payment === "mixed" ? (mixedReady ? "ok" : "neutral") : tender.status === "short" ? "short" : tender.status === "change" || tender.status === "exact" ? "ok" : "neutral";
 
   const unmarked = cart.filter((line) => needsEmark(line) && missingMarks(line) > 0);
   /** Весовой товар, у которого ещё не вписан вес или сумма. */
@@ -223,7 +225,13 @@ export function App() {
   /** Покупатель с картой в открытом чеке. */
   const [customer, setCustomer] = useState<CustomerCard | null>(null);
   const [pickingCard, setPickingCard] = useState(false);
-  const busyScreen = showPinSwitch || asking || newGoods !== null || weighing !== null || codesOpen || pickingCard || ordersOpen;
+  const [payingDebt, setPayingDebt] = useState(false);
+  const creditLimit = customer?.creditLimitAmd ?? 0;
+  const debt = customer ? (orders.debts[customer.id] ?? 0) : 0;
+  useEffect(() => {
+    if (payment === "credit" && creditLimit <= 0) setPayment("cash");
+  }, [creditLimit, payment]);
+  const busyScreen = showPinSwitch || asking || newGoods !== null || weighing !== null || codesOpen || pickingCard || ordersOpen || payingDebt;
 
   const canSell = user ? hasPermission(user.role, "pos") : false;
   const cabinetAction = useDeviceAction(locale);
@@ -572,7 +580,7 @@ export function App() {
 
   const checkout = async (chosen: PaymentMethod = payment, withoutMarks = false) => {
     // аванс закрыл весь чек: платить нечем и незачем
-    const method = prepaid > 0 && due === 0 ? "cash" : chosen;
+    const method = (prepaid > 0 && due === 0) || (chosen === "credit" && cardDue === 0) ? "cash" : chosen;
     // повторное нажатие во время печати отправило бы второй чек на ту же корзину
     if (printingRef.current || cart.length === 0) return;
     setError(null);
@@ -604,8 +612,9 @@ export function App() {
       }
       printingRef.current = true;
       setPrinting(method);
-      const cashAmd = method === "cash" ? due : method === "mixed" ? cashDue : 0;
-      const cardAmd = roundMoney(due - cashAmd);
+      const cashAmd = method === "cash" ? due : method === "card" ? 0 : cashDue;
+      const creditAmd = method === "credit" ? cardDue : 0;
+      const cardAmd = roundMoney(due - cashAmd - creditAmd);
       const result = await api.checkoutSale({
         items: cart,
         paymentMethod: method,
@@ -614,6 +623,7 @@ export function App() {
         tenderedAmd: method === "cash" || method === "mixed" ? effectiveTenderedAmd(tendered, cashDue) : 0,
         customerId: customer?.id ?? null,
         orderId: orderId ?? null,
+        ...(creditAmd > 0 ? { creditAmd } : {}),
       });
       if (!result.fiscal?.rseq || !result.fiscal.crn || !result.fiscal.fiscal) {
         throw new Error("HDM_MISSING_FISCAL");
@@ -676,7 +686,7 @@ export function App() {
         else if (weighing) setWeighing(null);
         else if (codesOpen) setCodesOpen(false);
         else if (pickingCard) setPickingCard(false);
-        else if (ordersOpen) return; // окно заказов закрывают кнопкой: в нём может печататься чек
+        else if (ordersOpen || payingDebt) return; // окно заказов закрывают кнопкой: в нём может печататься чек
         else if (!yielded) {
           setCustomer(null);
           void persistCart([], null);
@@ -1019,7 +1029,11 @@ export function App() {
             {customer ? (
               <div className="till-customer on">
                 <Icon name="card" />
-                <span><b>{customer.name}</b>{customer.wholesale ? dt(locale, "wh.tag") : `${customer.pct} %`}</span>
+                <span>
+                  <b>{customer.name}</b>
+                  {[customer.wholesale ? dt(locale, "wh.tag") : customer.pct > 0 || creditLimit <= 0 ? `${customer.pct} %` : "", debt < 0 ? dt(locale, "cr.ahead").replace("{sum}", `${formatAmdAmount(-debt)} ֏`) : creditLimit > 0 || debt > 0 ? dt(locale, "cr.state").replace("{debt}", `${formatAmdAmount(debt)} ֏`).replace("{limit}", `${formatAmdAmount(creditLimit)} ֏`) : ""].filter(Boolean).join(" · ")}
+                  {debt > 0 ? <button className="debt-pay" onClick={() => setPayingDebt(true)}>{dt(locale, "cr.take")}</button> : null}
+                </span>
                 <button className="icon-btn" title={dt(locale, "disc.removeCard")} aria-label={dt(locale, "disc.removeCard")} onClick={() => pickCustomer(null)}><Icon name="close" size={18} /></button>
               </div>
             ) : discounts.customers.length > 0 || discounts.newCardPct > 0 ? (
@@ -1040,8 +1054,8 @@ export function App() {
               </>
             ) : null}
             <div className="till-total"><span>{dt(locale, prepaid > 0 ? "co.due" : "pay.total")}</span><strong>{formatAmdAmount(due)} ֏</strong></div>
-            <div className="methods" role="group">
-              {PAY_METHODS.map((m) => (
+            <div className={creditLimit > 0 ? "methods four" : "methods"} role="group">
+              {PAY_METHODS.filter((m) => m.id !== "credit" || creditLimit > 0).map((m) => (
                 <button key={m.id} className={payment === m.id ? "active" : ""} aria-pressed={payment === m.id} onClick={() => pickPayment(m.id)}>
                   <Icon name={m.icon} size={22} />
                   {dt(locale, m.label)}
@@ -1052,7 +1066,7 @@ export function App() {
               <>
                 <div className="tender-panel">
                   <label className="tender-field">
-                    {dt(locale, payment === "mixed" ? "pay.byCash" : "pay.tendered")}
+                    {dt(locale, payment === "credit" ? "cr.paysNow" : payment === "mixed" ? "pay.byCash" : "pay.tendered")}
                     <span className="tender-box">
                       <input
                         ref={tenderRef}
@@ -1093,7 +1107,7 @@ export function App() {
             )}
             <div className="till-go">
               <button className="primary pay-now" disabled={cart.length === 0 || printing !== null} onClick={() => void checkout()}>
-                {prepaid > 0 && due === 0 ? dt(locale, "co.give") : `${dt(locale, "pay.now")} ${due > 0 ? `${formatAmdAmount(due)} ֏` : ""}`}
+                {prepaid > 0 && due === 0 ? dt(locale, "co.give") : payment === "credit" && cardDue > 0 ? `${dt(locale, "cr.method")} ${formatAmdAmount(cardDue)} ֏` : `${dt(locale, "pay.now")} ${due > 0 ? `${formatAmdAmount(due)} ֏` : ""}`}
               </button>
               <button
                 className="hold"
@@ -1132,16 +1146,31 @@ export function App() {
         <div className="modal" role="alertdialog" aria-live="assertive">
           <div className="printing">
             <i className="spinner" />
-            <h2>{printing === "cash" ? dt(locale, "pay.printing") : dt(locale, "pay.printingCard")}</h2>
+            <h2>{printing === "cash" || printing === "credit" ? dt(locale, "pay.printing") : dt(locale, "pay.printingCard")}</h2>
             <strong>{formatAmdAmount(printing === "mixed" ? cardDue : due)} ֏</strong>
             {printing === "mixed" && <p className="muted">{dt(locale, "pay.byCash")}: {formatAmdAmount(cashDue)} ֏ · {dt(locale, "pay.total")}: {formatAmdAmount(due)} ֏</p>}
-            {printing !== "cash" && <p className="hint">{dt(locale, "pay.cancelOnDevice")}</p>}
+            {printing === "credit" && <p className="muted">{dt(locale, "cr.method")}: {formatAmdAmount(cardDue)} ֏</p>}
+            {printing !== "cash" && printing !== "credit" && <p className="hint">{dt(locale, "pay.cancelOnDevice")}</p>}
           </div>
         </div>
       )}
 
       {pickingCard && !printing && (
-        <CustomerPicker locale={locale} customers={discounts.customers} newCardPct={discounts.newCardPct} onPick={pickCustomer} onClose={() => setPickingCard(false)} />
+        <CustomerPicker locale={locale} customers={discounts.customers} newCardPct={discounts.newCardPct} debts={orders.debts} onPick={pickCustomer} onClose={() => setPickingCard(false)} />
+      )}
+      {payingDebt && customer && debt > 0 && !asking && (
+        <DebtPay
+          locale={locale}
+          customer={customer}
+          debt={debt}
+          onDone={async (note) => {
+            setOrders(await api.orders());
+            setPayingDebt(false);
+            setSuccessNote(note);
+          }}
+          onUnsure={() => void loadUnsure(true)}
+          onClose={() => setPayingDebt(false)}
+        />
       )}
       {ordersOpen && !printing && !asking && (
         <Orders
@@ -1271,6 +1300,8 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
   const [marks, setMarks] = useState<Record<number, string[]>>({});
   const [msg, setMsg] = useState("");
   const [camera, setCamera] = useState(false);
+  /** Оплата долга, которую возвращают: ждёт второго нажатия. */
+  const [sure, setSure] = useState("");
   const { busy, error, run } = useDeviceAction(locale);
   const items = selected?.items
     .map((i) => ({ rpid: i.rpid, quantity: qty[i.rpid] ?? 0, ...(i.marks?.length ? { marks: marks[i.rpid] ?? [] } : {}) }))
@@ -1332,7 +1363,7 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
         <CameraButton locale={locale} active={camera} onClick={() => setCamera(!camera)} />
       </div>
       {camera && !selected && <CameraScan locale={locale} message={msg} paused={busy} onScan={(code) => void scan(code)} onClose={() => setCamera(false)} />}
-      {!selected && msg && !camera && <div className="error">{msg}</div>}
+      {!selected && (msg || error) && !camera && <div className="error">{msg || error}</div>}
       {receipts.length === 0 && <div className="empty">{dt(locale, "receipts.empty")}</div>}
       {receipts.length > 0 && (
         <table className="data">
@@ -1351,16 +1382,19 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
             {receipts.map((r) => (
               <tr key={r.id}>
                 <td className="nowrap">
-                  <span className={r.type === "sale" || r.type === "advance" ? "tag" : "tag warn"}>{dt(locale, RECEIPT_NAMES[r.type])}</span> {formatDate(r.createdAt)}
+                  <span className={r.type === "sale" || r.type === "advance" ? "tag" : "tag warn"}>{dt(locale, r.type.startsWith("advance") && !r.orderId ? (r.type === "advance" ? "cr.title" : "cr.paymentReturn") : RECEIPT_NAMES[r.type])}</span> {formatDate(r.createdAt)}
                 </td>
                 <td>{r.items.map((i) => `${i.productName} × ${i.qty}`).join(", ")}</td>
                 <td className="muted nowrap" data-label={dt(locale, "status.hdm")}>{r.hdmCrn} / {r.hdmRseq}</td>
                 <td className="num" data-label={dt(locale, "pos.cash")}>{formatAmdAmount(r.cashAmd)}</td>
                 <td className="num" data-label={dt(locale, "pos.card")}>{formatAmdAmount(r.cardAmd)}</td>
-                <td className="num" data-label={dt(locale, "pay.total")}><b>{formatAmdAmount(r.totalAmd)} ֏</b>{r.prepaidAmd > 0 ? <div className="muted">{dt(locale, "co.advance")} {formatAmdAmount(r.prepaidAmd)} ֏</div> : null}</td>
+                <td className="num" data-label={dt(locale, "pay.total")}><b>{formatAmdAmount(r.totalAmd)} ֏</b>{r.prepaidAmd > 0 ? <div className="muted">{dt(locale, "co.advance")} {formatAmdAmount(r.prepaidAmd)} ֏</div> : null}{r.creditAmd > 0 ? <div className="muted">{dt(locale, "cr.method")} {formatAmdAmount(r.creditAmd)} ֏</div> : null}</td>
                 <td className="num">
                   {canReturn && r.type === "sale" && (
                     <button onClick={() => { scanned.current = false; open(r); }}>{dt(locale, "pos.return")}</button>
+                  )}
+                  {canReturn && r.type === "advance" && !r.orderId && !receipts.some((x) => x.originalReceiptId === r.id) && (
+                    <button disabled={busy} onClick={() => (sure === r.id ? void run(async () => { setSure(""); await window.marketpro.returnDebtPayment(r.id); onReload(); }) : setSure(r.id))}>{dt(locale, sure === r.id ? "co.sure" : "pos.return")}</button>
                   )}
                 </td>
               </tr>
