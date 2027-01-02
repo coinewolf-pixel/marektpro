@@ -8,8 +8,8 @@ import {
 } from "../index";
 
 describe("Retail industries", () => {
-  it("exposes 16 bilingual verticals including All/Supermarket store mode helpers", () => {
-    expect(RETAIL_INDUSTRIES).toHaveLength(16);
+  it("exposes 17 bilingual verticals including All/Supermarket store mode helpers", () => {
+    expect(RETAIL_INDUSTRIES).toHaveLength(17);
     expect(RETAIL_INDUSTRIES.map((row) => row.id)).toEqual([
       "grocery",
       "household",
@@ -34,6 +34,8 @@ describe("Retail industries", () => {
     }
     expect(isRetailIndustry("auto_parts")).toBe(true);
     expect(normalizeIndustries(["Auto Parts", "grocery", "grocery"])).toEqual(["auto_parts", "grocery"]);
+    // пекарня продаёт и чужое: соки, молоко. Без продуктовой базы сканер их не узнает
+    expect(normalizeIndustries(["bakery"]).sort()).toEqual(["bakery", "grocery"]);
   });
 
   it("keeps specialized shops isolated unless they enable more sectors or allIndustries", () => {
