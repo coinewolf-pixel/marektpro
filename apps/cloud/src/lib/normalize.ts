@@ -193,10 +193,17 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
   db.expenses ??= [];
   db.moneyLines ??= [];
   db.taxQuarters ??= [];
+  for (const row of db.taxQuarters) {
+    row.makeKinds ??= [];
+    row.makeExtraSalesAmd ??= 0;
+    row.makeExtraCostsAmd ??= 0;
+    row.makeCarriedAmd ??= 0;
+  }
   db.actions ??= [];
   db.discountRules ??= [];
   db.customers ??= [];
   db.productBatches ??= [];
+  db.recipes ??= [];
   db.syncEvents ??= [];
   db.subscriptions ??= [];
   db.invoices ??= [];

@@ -7,8 +7,8 @@ import type { PlanId } from "./legal-config";
 export type TaxRegime = "turnover" | "vat" | "micro";
 export type SubscriptionStatus = "trial" | "active" | "grace" | "expired";
 export type InvoiceStatus = "pending" | "paid" | "cancelled";
-export type StockMoveType = "receive" | "writeoff" | "inventory" | "sale" | "return" | "transfer_out" | "transfer_in" | "supplier_return";
-export type DeliveryKind = "receive" | "count" | "supplier_return" | "transfer";
+export type StockMoveType = "receive" | "writeoff" | "inventory" | "sale" | "return" | "transfer_out" | "transfer_in" | "supplier_return" | "produce_in" | "produce_out";
+export type DeliveryKind = "receive" | "count" | "supplier_return" | "transfer" | "production";
 export type ReceiptKind = "sale" | "return";
 export type BranchFilter = string | "all";
 export type StoreStatus = "active" | "suspended";
@@ -121,6 +121,8 @@ export interface Product {
   costPriceAmd: number | null;
   /** Оптовая цена; пусто: опта нет. */
   wholesalePriceAmd?: number | null;
+  /** Сырьё: на кассе не продаётся. */
+  isMaterial?: boolean;
   /** От скольких единиц опт действует для всех; 0: только для оптовых покупателей. */
   wholesaleFromQty?: number;
   stockQty: number;
@@ -343,6 +345,20 @@ export interface Customer extends CustomerCard {
   updatedAt: string;
 }
 
+/** Что уходит на свой товар. */
+export interface Recipe {
+  id: string;
+  storeId: string;
+  productId: string;
+  /** Сколько готового получается из этих продуктов. */
+  yieldQty: number;
+  lines: Array<{ productId: string; qty: number }>;
+  /** Сколько дней годен готовый товар; null: за сроком не следим. */
+  shelfDays: number | null;
+  deletedAt: string | null;
+  updatedAt: string;
+}
+
 /** Партия товара со сроком годности. */
 export interface ProductBatch {
   id: string;
@@ -397,6 +413,11 @@ export interface TaxQuarter {
   marks: Record<string, boolean>;
   author: string;
   updatedAt: string;
+  /** Своё производство считается отдельно: у него другая ставка. */
+  makeKinds: ExpenseKind[];
+  makeExtraSalesAmd: number;
+  makeExtraCostsAmd: number;
+  makeCarriedAmd: number;
 }
 
 /** Какой товар магазина стоит за строкой счёта поставщика. */
@@ -582,6 +603,7 @@ export interface DatabaseShape {
   discountRules: StoredDiscountRule[];
   customers: Customer[];
   productBatches: ProductBatch[];
+  recipes: Recipe[];
   syncEvents: SyncEvent[];
   subscriptions: Subscription[];
   invoices: Invoice[];
@@ -616,6 +638,7 @@ export function emptyDatabase(): DatabaseShape {
     discountRules: [],
     customers: [],
     productBatches: [],
+    recipes: [],
     syncEvents: [],
     subscriptions: [],
     invoices: [],

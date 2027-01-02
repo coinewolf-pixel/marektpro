@@ -6,6 +6,7 @@ This file defines mandatory rules for **Claude Code**, **Cursor**, and all human
 
 ## 1. Product Scope
 - **Strictly retail shops and markets** (grocery, minimarkets, supermarkets, apparel, hardware, auto parts, pharmacies/cosmetics).
+- **Shops that sell what they make themselves** (bakery, confectionery, deli counter) are retail too: recipes, production records and the 7 % production turnover tax live in `apps/cloud/src/lib/production.ts` and `tax-quarter.ts`. Guests eating on the premises are public catering: not covered.
 - **No salons, no restaurants, no table maps, no bookings.** Do not add non-retail verticals or generic multi-vertical abstractions.
 
 ## 2. Mandatory Languages (i18n)

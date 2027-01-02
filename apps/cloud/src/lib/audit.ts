@@ -82,6 +82,7 @@ export function journaled<T>(db: DatabaseShape, scope: DbScope | null, note: Not
   const add = (storeId: string, kind: ActionKind, title: string, changes: ActionChange[] = [], more: Partial<ActionLog> = {}) => rows.push({ storeId, kind, title, changes, ...more });
 
   const received = has("deliveries") && db.deliveries.some((d) => d.kind === "receive" && !before.deliveries.has(d.id));
+  const baked = has("deliveries") && db.deliveries.some((d) => d.kind === "production" && !before.deliveries.has(d.id));
   const fresh: typeof db.products = [];
   for (const product of has("products") ? db.products : []) {
     const old = before.products.get(product.id);
@@ -95,8 +96,8 @@ export function journaled<T>(db: DatabaseShape, scope: DbScope | null, note: Not
       add(product.storeId, "product_delete", title, [{ field: "salePriceAmd", from: old.fields.salePriceAmd!, to: null }], more);
       continue;
     }
-    // закупочную цену меняет приход: она записана в самом приходе
-    const changes = changesOf(old.fields, pick(product, PRODUCT_FIELDS)).filter((c) => !(received && c.field === "costPriceAmd"));
+    // закупочную цену меняют приход и производство: она записана в самом документе
+    const changes = changesOf(old.fields, pick(product, PRODUCT_FIELDS)).filter((c) => !((received || baked) && c.field === "costPriceAmd"));
     if (!old.active && product.isActive) add(product.storeId, "product_new", title, [{ field: "salePriceAmd", from: null, to: product.salePriceAmd }], more);
     else if (changes.length > 0) add(product.storeId, changes.some((c) => c.field === "salePriceAmd" || c.field === "wholesalePriceAmd") ? "price" : "product_edit", title, changes, more);
   }

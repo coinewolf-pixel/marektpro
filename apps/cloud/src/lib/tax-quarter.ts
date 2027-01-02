@@ -5,7 +5,7 @@ import { EXPENSE_KINDS, isExpenseKind, type ExpenseKind } from "./money-kinds";
 import { dayOf, isQuarter, quarterOf, quarterPeriod, shiftQuarter, type Period } from "./period";
 import { mutateDb, readDb } from "./persistence";
 import { salesReport } from "./reports";
-import { TRADE_TAX, turnoverTax, type TurnoverTax } from "./turnover-tax";
+import { MAKE_TAX, TAX_DUE_DAY, turnoverTax, type TurnoverTax } from "./turnover-tax";
 import type { Delivery, TaxQuarter, TaxRegime } from "./types";
 
 const ALL = 1_000_000;
@@ -20,12 +20,33 @@ export interface TaxPurchase {
   number: string;
   /** Возврат поставщику с минусом. */
   amountAmd: number;
+  /** Какая часть накладной это сырьё для своего производства. */
+  makeAmd: number;
   counted: boolean;
 }
+
+/** Своё производство: та же выручка и расходы, но по другой ставке. */
+export interface MakeTax extends TurnoverTax {
+  salesAmd: number;
+  extraSalesAmd: number;
+  baseAmd: number;
+  purchasesAmd: number;
+  expensesAmd: number;
+  extraCostsAmd: number;
+  carriedAmd: number;
+  costsAmd: number;
+}
+
+/** Куда идёт вид расхода: никуда, в торговлю или в производство. */
+export type KindUse = "none" | "trade" | "make";
 
 export interface TaxQuarterReport extends TurnoverTax {
   quarter: string;
   period: Period;
+  /** null: магазин ничего не делает сам. Тогда всё остальное в расчёте и есть весь налог. */
+  make: MakeTax | null;
+  /** Торговля и производство вместе: эту сумму платят. */
+  totalTaxAmd: number;
   /** До какого дня сдать и заплатить. */
   dueDay: string;
   /** Квартал ещё идёт, суммы изменятся. */
@@ -36,7 +57,7 @@ export interface TaxQuarterReport extends TurnoverTax {
   baseAmd: number;
   purchases: TaxPurchase[];
   purchasesAmd: number;
-  expenses: Array<{ kind: ExpenseKind; amountAmd: number; counted: boolean }>;
+  expenses: Array<{ kind: ExpenseKind; amountAmd: number; counted: boolean; use: KindUse }>;
   expensesAmd: number;
   extraCostsAmd: number;
   carriedAmd: number;
@@ -52,7 +73,9 @@ const taxDay = (d: Delivery) => d.invoiceDate || dayOf(d.createdAt);
 
 export async function quarterTax(storeId: string, quarter: string): Promise<TaxQuarterReport> {
   const period = quarterPeriod(quarter);
-  const [sales, db] = await Promise.all([salesReport(storeId, period), readDb({ store: storeId, money: true, deliveries: { latest: { limit: ALL } } })]);
+  const [sales, db] = await Promise.all([salesReport(storeId, period), readDb({ store: storeId, money: true, recipes: true, deliveries: { latest: { limit: ALL } } })]);
+  // рецепт удалили позже: прошлый квартал, уже сданный, от этого не меняется
+  const ownGoods = new Set(db.recipes.filter((r) => !r.deletedAt || dayOf(r.deletedAt) > period.to).map((r) => r.productId));
   const own = db.taxQuarters.find((row) => row.quarter === quarter);
   const inside = (day: string) => day >= period.from && day <= period.to;
   const live = new Map(db.deliveries.filter((d) => isPurchase(d) && !d.canceledAt).map((d) => [d.id, d]));
@@ -62,32 +85,67 @@ export async function quarterTax(storeId: string, quarter: string): Promise<TaxQ
     const original = d.kind === "supplier_return" && d.originalId ? live.get(d.originalId) : undefined;
     return marks[d.id] ?? (original ? counted(original) : d.number.trim() !== "");
   };
-  const purchases = [...live.values()]
-    .filter((d) => inside(taxDay(d)))
-    .map((d): TaxPurchase => ({ id: d.id, day: taxDay(d), supplier: d.supplier, number: d.number, amountAmd: d.kind === "supplier_return" ? -d.totalAmd : d.totalAmd, counted: counted(d) }))
+  const bought = [...live.values()].filter((d) => inside(taxDay(d)));
+  const rawPart = ownGoods.size > 0 ? await rawShare(storeId, bought.map((d) => d.id)) : new Map<string, number>();
+  const signed = (d: Delivery) => (d.kind === "supplier_return" ? -d.totalAmd : d.totalAmd);
+  const purchases = bought
+    .map((d): TaxPurchase => ({ makeAmd: roundMoney(signed(d) * (rawPart.get(d.id) ?? 0)), id: d.id, day: taxDay(d), supplier: d.supplier, number: d.number, amountAmd: signed(d), counted: counted(d) }))
     .filter((row) => row.amountAmd !== 0)
     .sort((a, b) => b.day.localeCompare(a.day) || b.amountAmd - a.amountAmd);
   const spent = db.expenses.filter((e) => !e.canceledAt && inside(e.day));
-  const expenses = TAX_KINDS.map((kind) => ({ kind, amountAmd: sumMoney(spent.filter((e) => e.kind === kind).map((e) => e.amountAmd)), counted: own?.kinds.includes(kind) ?? false })).filter((row) => row.amountAmd > 0);
+  const making = ownGoods.size > 0;
+  const useOf = (kind: ExpenseKind): KindUse => (making && own?.makeKinds.includes(kind) ? "make" : own?.kinds.includes(kind) ? "trade" : "none");
+  const expenses = TAX_KINDS.map((kind) => ({ kind, amountAmd: sumMoney(spent.filter((e) => e.kind === kind).map((e) => e.amountAmd)), use: useOf(kind) })).filter((row) => row.amountAmd > 0).map((row) => ({ ...row, counted: row.use !== "none" }));
   const { extraSalesAmd = 0, extraCostsAmd = 0, carriedAmd = 0 } = own ?? {};
   const { salesAmd, returnsAmd, netAmd } = sales.totals;
-  const baseAmd = roundMoney(netAmd + extraSalesAmd);
-  const purchasesAmd = sumMoney(purchases.filter((row) => row.counted).map((row) => row.amountAmd));
-  const uncountedAmd = sumMoney(purchases.filter((row) => !row.counted).map((row) => row.amountAmd));
-  const expensesAmd = sumMoney(expenses.filter((row) => row.counted).map((row) => row.amountAmd));
+  const madeAmd = sumMoney(sales.goods.filter((row) => ownGoods.has(row.productId)).map((row) => row.netAmd));
+  const baseAmd = roundMoney(netAmd - madeAmd + extraSalesAmd);
+  const bills = (isCounted: boolean, part: (row: TaxPurchase) => number) => sumMoney(purchases.filter((row) => row.counted === isCounted).map(part));
+  const tradePart = (row: TaxPurchase) => roundMoney(row.amountAmd - row.makeAmd);
+  const makePart = (row: TaxPurchase) => row.makeAmd;
+  const spentOn = (use: KindUse) => sumMoney(expenses.filter((row) => row.use === use).map((row) => row.amountAmd));
+  const purchasesAmd = bills(true, tradePart);
+  const expensesAmd = spentOn("trade");
   const costsAmd = sumMoney([purchasesAmd, expensesAmd, extraCostsAmd, carriedAmd]);
   const tax = turnoverTax(baseAmd, costsAmd);
+  const made = making ? makeTax() : null;
+  function makeTax(): MakeTax {
+    const { makeExtraSalesAmd: extraSales = 0, makeExtraCostsAmd: extraCosts = 0, makeCarriedAmd: carried = 0 } = own ?? {};
+    const costs = [bills(true, makePart), spentOn("make"), extraCosts, carried] as const;
+    const base = roundMoney(madeAmd + extraSales);
+    return { salesAmd: madeAmd, extraSalesAmd: extraSales, baseAmd: base, purchasesAmd: costs[0], expensesAmd: costs[1], extraCostsAmd: extraCosts, carriedAmd: carried, costsAmd: sumMoney([...costs]), ...turnoverTax(base, sumMoney([...costs]), MAKE_TAX) };
+  }
+  // на сколько налог стал бы меньше, если бы документы были на все закупки
+  const withDocs = turnoverTax(baseAmd, costsAmd + Math.max(0, bills(false, tradePart))).taxAmd + (made ? turnoverTax(made.baseAmd, made.costsAmd + Math.max(0, bills(false, makePart)), MAKE_TAX).taxAmd : 0);
+  const totalTaxAmd = roundMoney(tax.taxAmd + (made?.taxAmd ?? 0));
   return {
-    quarter, period, dueDay: `${quarterPeriod(shiftQuarter(quarter, 1)).from.slice(0, 8)}${TRADE_TAX.dueDay}`, open: period.to >= dayOf(Date.now()),
+    quarter, period, dueDay: `${quarterPeriod(shiftQuarter(quarter, 1)).from.slice(0, 8)}${TAX_DUE_DAY}`, open: period.to >= dayOf(Date.now()),
     salesAmd, returnsAmd, extraSalesAmd, baseAmd, purchases, purchasesAmd, expenses, expensesAmd, extraCostsAmd, carriedAmd, costsAmd, ...tax,
-    uncountedAmd, couldSaveAmd: roundMoney(tax.taxAmd - turnoverTax(baseAmd, costsAmd + Math.max(0, uncountedAmd)).taxAmd),
+    make: made, totalTaxAmd, uncountedAmd: bills(false, (row) => row.amountAmd), couldSaveAmd: roundMoney(totalTaxAmd - withDocs),
   };
 }
 
+/** Какая доля накладной приходится на сырьё. Доставку и услуги из того же счёта делим так же. */
+async function rawShare(storeId: string, ids: string[]): Promise<Map<string, number>> {
+  const { stockMoves } = await readDb({ store: storeId, moves: { batches: ids } });
+  const { products } = await readDb({ store: storeId, products: { ids: [...new Set(stockMoves.map((m) => m.productId))] } });
+  const raw = new Set(products.filter((p) => p.isMaterial).map((p) => p.id));
+  const sums = new Map<string, { all: number; raw: number }>();
+  for (const m of stockMoves) {
+    if (m.type === "writeoff") continue;
+    const id = m.id.replace(/:\d+$/, "");
+    const row = sums.get(id) ?? { all: 0, raw: 0 };
+    const amount = m.qty * (m.costPriceAmd ?? 0);
+    sums.set(id, { all: row.all + amount, raw: row.raw + (raw.has(m.productId) ? amount : 0) });
+  }
+  return new Map([...sums].map(([id, row]) => [id, row.all > 0 ? row.raw / row.all : 0]));
+}
+
 /** Остаток расходов прошлого квартала по данным программы: его предлагают, вписывает человек. */
-export async function leftBefore(storeId: string, quarter: string): Promise<number> {
+export async function leftBefore(storeId: string, quarter: string): Promise<{ trade: number; make: number }> {
   const before = shiftQuarter(quarter, -1);
-  return isQuarter(before) ? (await quarterTax(storeId, before)).leftAmd : 0;
+  const report = isQuarter(before) ? await quarterTax(storeId, before) : null;
+  return { trade: report?.leftAmd ?? 0, make: report?.make?.leftAmd ?? 0 };
 }
 
 export interface TaxQuarterInput {
@@ -95,7 +153,11 @@ export interface TaxQuarterInput {
   extraSalesAmd?: number;
   extraCostsAmd?: number;
   carriedAmd?: number;
-  kind?: { id: ExpenseKind; counted: boolean };
+  makeExtraSalesAmd?: number;
+  makeExtraCostsAmd?: number;
+  makeCarriedAmd?: number;
+  /** `use` главнее: старая страница присылает только `counted`. */
+  kind?: { id: ExpenseKind; counted?: boolean; use?: KindUse };
   mark?: { id: string; counted: boolean };
 }
 
@@ -113,13 +175,19 @@ export async function saveTaxQuarter(storeId: string, input: TaxQuarterInput, au
     if (mark && !db.deliveries.some((d) => d.id === mark.id && isPurchase(d))) throw new DomainError("not_found", 404);
     let row = db.taxQuarters.find((r) => r.quarter === quarter);
     if (!row) {
-      row = { id: newId(), storeId, quarter, extraSalesAmd: 0, extraCostsAmd: 0, carriedAmd: 0, kinds: [], marks: {}, author: "", updatedAt: nowIso() } satisfies TaxQuarter;
+      row = { id: newId(), storeId, quarter, extraSalesAmd: 0, extraCostsAmd: 0, carriedAmd: 0, kinds: [], makeKinds: [], makeExtraSalesAmd: 0, makeExtraCostsAmd: 0, makeCarriedAmd: 0, marks: {}, author: "", updatedAt: nowIso() } satisfies TaxQuarter;
       db.taxQuarters.push(row);
     }
     if (input.extraSalesAmd !== undefined) row.extraSalesAmd = amount(input.extraSalesAmd);
     if (input.extraCostsAmd !== undefined) row.extraCostsAmd = amount(input.extraCostsAmd);
     if (input.carriedAmd !== undefined) row.carriedAmd = amount(input.carriedAmd);
-    if (kind) row.kinds = [...row.kinds.filter((id) => id !== kind.id), ...(kind.counted ? [kind.id] : [])];
+    for (const key of ["makeExtraSalesAmd", "makeExtraCostsAmd", "makeCarriedAmd"] as const) if (input[key] !== undefined) row[key] = amount(input[key]);
+    if (kind) {
+      const use = kind.use ?? (kind.counted ? "trade" : "none");
+      const without = (ids: ExpenseKind[]) => ids.filter((id) => id !== kind.id);
+      row.kinds = [...without(row.kinds), ...(use === "trade" ? [kind.id] : [])];
+      row.makeKinds = [...without(row.makeKinds), ...(use === "make" ? [kind.id] : [])];
+    }
     if (mark) row.marks = { ...row.marks, [mark.id]: Boolean(mark.counted) };
     row.author = author.slice(0, 120);
     row.updatedAt = nowIso();

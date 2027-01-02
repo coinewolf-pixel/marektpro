@@ -10,7 +10,7 @@ import { signSession } from "../session";
 import { adminDeleteStore } from "../store-delete";
 import { returnToSupplier } from "../suppliers";
 import { leftBefore, quarterTax, saveTaxQuarter, setTaxRegime } from "../tax-quarter";
-import { turnoverTax } from "../turnover-tax";
+import { MAKE_TAX, turnoverTax } from "../turnover-tax";
 
 const TODAY = dayOf(Date.now());
 const NOW = quarterOf(TODAY);
@@ -58,6 +58,12 @@ describe("turnover tax of a shop", () => {
     expect(turnoverTax(-100, -100)).toMatchObject({ taxAmd: 0, leftAmd: 0 });
   });
 
+  it("takes 7 % minus 5 % from own production, never below 3 %", () => {
+    expect(turnoverTax(10_000_000, 4_000_000, MAKE_TAX)).toEqual({ grossAmd: 700_000, cutAmd: 200_000, taxAmd: 500_000, leftAmd: 0, atFloor: false });
+    // 5 % от 9 млн это 450 тысяч, вычесть можно только 400
+    expect(turnoverTax(10_000_000, 9_000_000, MAKE_TAX)).toEqual({ grossAmd: 700_000, cutAmd: 400_000, taxAmd: 300_000, leftAmd: 1_000_000, atFloor: true });
+  });
+
   it("knows the days of a quarter", () => {
     expect(["2027-01-01", "2027-03-31", "2027-04-01", "2027-12-31"].map(quarterOf)).toEqual(["2027-1", "2027-1", "2027-2", "2027-4"]);
     expect(quarterPeriod("2026-4")).toEqual({ from: "2026-10-01", to: "2026-12-31" });
@@ -82,7 +88,7 @@ describe("quarter of a real shop", () => {
     expect(tax).toMatchObject({ salesAmd: 50_000, baseAmd: 50_000, purchasesAmd: 30_000, uncountedAmd: 15_000, grossAmd: 5000, cutAmd: 2850, taxAmd: 2150, couldSaveAmd: 1425, open: true });
     await saveTaxQuarter(s.storeId, { quarter: NOW, mark: { id: plain, counted: true } }, "Бухгалтер");
     tax = await quarterTax(s.storeId, NOW);
-    expect(tax).toMatchObject({ purchasesAmd: 45_000, uncountedAmd: 0, taxAmd: 725, couldSaveAmd: 0 });
+    expect(tax).toMatchObject({ purchasesAmd: 45_000, uncountedAmd: 0, taxAmd: 725, totalTaxAmd: 725, make: null, couldSaveAmd: 0 });
   });
 
   it("puts a purchase into the quarter of its document and takes returns to the supplier off", async () => {
@@ -103,7 +109,7 @@ describe("quarter of a real shop", () => {
     await addExpense(s.storeId, { kind: "rent", amountAmd: 20_000, method: "bank" }, "Owner");
     await addExpense(s.storeId, { kind: "salary", amountAmd: 7000, method: "cash" }, "Owner");
     await addExpense(s.storeId, { kind: "taxes", amountAmd: 999, method: "bank" }, "Owner");
-    expect((await quarterTax(s.storeId, NOW)).expenses).toEqual([{ kind: "rent", amountAmd: 20_000, counted: false }, { kind: "salary", amountAmd: 7000, counted: false }]);
+    expect((await quarterTax(s.storeId, NOW)).expenses).toEqual([{ kind: "rent", amountAmd: 20_000, counted: false, use: "none" }, { kind: "salary", amountAmd: 7000, counted: false, use: "none" }]);
     await saveTaxQuarter(s.storeId, { quarter: NOW, extraSalesAmd: 100_000, extraCostsAmd: 5000 }, "x");
     await saveTaxQuarter(s.storeId, { quarter: NOW, carriedAmd: 1000, kind: { id: "rent", counted: true } }, "x");
     expect(await quarterTax(s.storeId, NOW)).toMatchObject({ baseAmd: 200_000, expensesAmd: 20_000, costsAmd: 26_000, taxAmd: 20_000 - 2470 });
@@ -118,7 +124,9 @@ describe("quarter of a real shop", () => {
   it("offers what the last quarter left and deletes everything with the shop", async () => {
     const s = await shop();
     await saveTaxQuarter(s.storeId, { quarter: BEFORE, extraSalesAmd: 1000, extraCostsAmd: 50_000 }, "x");
-    expect(await leftBefore(s.storeId, NOW)).toBeCloseTo(50_000 - 90 / 0.095, 1);
+    const left = await leftBefore(s.storeId, NOW);
+    expect(left.trade).toBeCloseTo(50_000 - 90 / 0.095, 1);
+    expect(left.make).toBe(0);
     expect((await quarterTax(s.storeId, NOW)).carriedAmd).toBe(0);
     await adminDeleteStore(s.storeId, `Tax ${seq}`);
     expect(await getStore(s.storeId)).toBeFalsy();

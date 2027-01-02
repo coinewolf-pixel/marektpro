@@ -7,7 +7,7 @@ import type { Product } from "./types";
 
 const DAY = 86_400_000;
 
-interface Pace {
+export interface Pace {
   productId: string;
   qty: number;
   first: Date;

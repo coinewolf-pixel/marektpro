@@ -326,7 +326,7 @@ export async function listProducts(storeId: string, branchId?: string | null): P
 export async function listTillProducts(storeId: string, branchId?: string | null): Promise<{ products: Product[]; branchId: string | null }> {
   const db = await readDb({ store: storeId, products: "all" });
   const branch = stockBranch(db, storeId, branchId);
-  return { products: await withTillCodes(storeId, activeProducts(db, storeId, branch)), branchId: branch === "all" ? null : branch };
+  return { products: await withTillCodes(storeId, activeProducts(db, storeId, branch).filter((p) => !p.isMaterial)), branchId: branch === "all" ? null : branch };
 }
 
 export async function getProduct(storeId: string, id: string, branchId?: string | null): Promise<Product | undefined> {
@@ -392,7 +392,7 @@ function claimTillCode(db: DatabaseShape, storeId: string, ownerId: string | nul
 
 /** Коды всем товарам магазина, которым они нужны и у которых их ещё нет. Прочитаны должны быть все товары. */
 function giveTillCodes(db: DatabaseShape, storeId: string): Map<string, string> {
-  const given = assignTillCodes(db.products.filter((p) => p.storeId === storeId && p.isActive));
+  const given = assignTillCodes(db.products.filter((p) => p.storeId === storeId && p.isActive && !p.isMaterial));
   for (const product of db.products) {
     const code = given.get(product.id);
     if (code) Object.assign(product, { tillCode: code, updatedAt: nowIso() });
@@ -400,7 +400,7 @@ function giveTillCodes(db: DatabaseShape, storeId: string): Map<string, string> 
   return given;
 }
 
-const lacksTillCode = (p: Product) => p.isActive && !tillCodeOf(p) && needsTillCode(p);
+const lacksTillCode = (p: Product) => p.isActive && !p.isMaterial && !tillCodeOf(p) && needsTillCode(p);
 
 /** Дописывает коды, если среди этих товаров есть такие без кода. */
 async function withTillCodes(storeId: string, products: Product[]): Promise<Product[]> {
@@ -453,6 +453,7 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
       if (input.brand !== undefined) existing.brand = cleanBrand(input.brand);
       if (barcodes) existing.barcodes = barcodes;
       if (input.isQuickTile !== undefined) existing.isQuickTile = Boolean(input.isQuickTile);
+      if (input.isMaterial !== undefined) existing.isMaterial = Boolean(input.isMaterial);
       existing.updatedAt = nowIso();
       const row = stockRow(db, targetBranch, existing.id);
       if (input.minStockQty !== undefined) row.minStockQty = input.minStockQty;
@@ -481,7 +482,8 @@ function upsertProductInDb(db: DatabaseShape, storeId: string, input: ProductInp
       tillCode: tillCode ?? null,
       brand: cleanBrand(input.brand) || cleanBrand(knownBrand(db.masterCatalog, barcodes ?? [], input.nameRu, input.nameHy)),
       isActive: true,
-      isQuickTile: input.isQuickTile ?? suggestQuickTile(barcodes ?? []),
+      isQuickTile: !input.isMaterial && (input.isQuickTile ?? suggestQuickTile(barcodes ?? [])),
+      isMaterial: Boolean(input.isMaterial),
       barcodes: barcodes ?? [],
       updatedAt: nowIso(),
     };
@@ -723,7 +725,7 @@ const COUNT_AGE_MAX_MS = 7 * 24 * 3_600_000;
 /** На сколько движение изменило остаток. У пересчёта это разница, а не само число. */
 function moveEffect(move: StockMove): number {
   if (move.type === "inventory") return move.beforeQty == null ? 0 : move.qty - move.beforeQty;
-  return move.type === "receive" || move.type === "transfer_in" || move.type === "return" ? move.qty : -move.qty;
+  return move.type === "receive" || move.type === "transfer_in" || move.type === "return" || move.type === "produce_in" ? move.qty : -move.qty;
 }
 
 /**
@@ -2361,6 +2363,8 @@ export async function pullCatalog(
     storeId,
     db.products.filter((p) => p.storeId === storeId && p.updatedAt >= from).map((p) => overlayProduct(db, p, branchId ?? "all"))
   );
+  // сырьё на кассе не продаётся. Для кассы это то же, что удалённый товар: так понимают и старые программы
+  const shown = products.map((p) => (p.isMaterial ? { ...p, isActive: false } : p));
   const store = owner;
   const catalogVersion = await masterCatalogVersion();
   // общая база отдаётся только когда изменилась: это тысячи строк, а касса спрашивает каждые 15 секунд
@@ -2372,7 +2376,7 @@ export async function pullCatalog(
     branch: branch ?? null,
     branches: listBranches(db, storeId),
     terminal: resolvedTerminal ? { ...resolvedTerminal, useExtPOS: resolvedTerminal.useExtPOS } : null,
-    products,
+    products: shown,
     staff: db.users.filter((u) => u.storeId === storeId).map(desktopStaff),
     catalogVersion,
     masterCatalog: catalog.map((item) => ({

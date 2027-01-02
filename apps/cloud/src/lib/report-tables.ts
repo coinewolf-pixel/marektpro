@@ -5,7 +5,7 @@ import { formatDateTime } from "./format";
 import type { CloudI18nKey } from "./i18n";
 import type { JournalRow } from "./journal";
 import { changeText, noteText, titleText } from "./journal-text";
-import type { TaxPurchase, TaxQuarterReport } from "./tax-quarter";
+import type { MakeTax, TaxPurchase, TaxQuarterReport } from "./tax-quarter";
 import type { MoneyReport } from "./money";
 import { kindKey } from "./money-kinds";
 import type { OrderRow } from "./order-list";
@@ -133,6 +133,7 @@ export function stockColumns(canCost: boolean, locale: Locale, unit: (unit: stri
     qty("rep.sold", (r) => r.soldQty),
     qty("rep.writeoff", (r) => r.writtenOffQty),
     ...(rows.some((r) => r.movedQty !== 0) ? [qty("rep.moved", (r) => r.movedQty)] : []),
+    ...(rows.some((r) => r.madeQty !== 0) ? [qty("rep.made", (r) => r.madeQty)] : []),
     qty("rep.counted", (r) => r.countedQty),
     qty("rep.closing", (r) => r.closingQty),
     ...(canCost ? ([{ label: "rep.closingCost", kind: "money", value: (r) => r.closingCostAmd, sum: true }] as Column<StockRow>[]) : []),
@@ -274,6 +275,7 @@ export function taxRows(report: TaxQuarterReport): MoneyRow[] {
   return [
     { key: "sales", label: "rep.sales", amountAmd: report.salesAmd },
     { key: "returns", label: "rep.returns", amountAmd: -report.returnsAmd },
+    ...(report.make ? [{ key: "own", label: "tq.own" as const, amountAmd: -report.make.salesAmd }] : []),
     { key: "extraSalesAmd", label: "tq.extraSales", amountAmd: report.extraSalesAmd },
     { key: "base", label: "mon.revenue", amountAmd: report.baseAmd, strong: true },
     { key: "purchases", label: "tq.purchases", amountAmd: report.purchasesAmd },
@@ -284,15 +286,36 @@ export function taxRows(report: TaxQuarterReport): MoneyRow[] {
     { key: "gross", label: "tq.gross", amountAmd: report.grossAmd },
     { key: "cut", label: "tq.cut", amountAmd: -report.cutAmd },
     { key: "left", label: "tq.left", amountAmd: report.leftAmd },
-    { key: "tax", label: "tq.tax", amountAmd: report.taxAmd, strong: true },
+    { key: "tax", label: report.make ? "tq.tradeTax" : "tq.tax", amountAmd: report.taxAmd, strong: true },
   ];
 }
 
+/** Тот же расчёт для своего производства. Ключи совпадают с полями, которые вписывает человек. */
+export function makeTaxRows(make: MakeTax): MoneyRow[] {
+  return [
+    { key: "sales", label: "tq.makeSales", amountAmd: make.salesAmd },
+    { key: "makeExtraSalesAmd", label: "tq.extraSales", amountAmd: make.extraSalesAmd },
+    { key: "base", label: "mon.revenue", amountAmd: make.baseAmd, strong: true },
+    { key: "purchases", label: "tq.makePurchases", amountAmd: make.purchasesAmd },
+    { key: "expenses", label: "tq.makeExpenses", amountAmd: make.expensesAmd },
+    { key: "makeExtraCostsAmd", label: "tq.extraCosts", amountAmd: make.extraCostsAmd },
+    { key: "makeCarriedAmd", label: "tq.carried", amountAmd: make.carriedAmd },
+    { key: "costs", label: "tq.costs", amountAmd: make.costsAmd, strong: true },
+    { key: "gross", label: "tq.makeGross", amountAmd: make.grossAmd },
+    { key: "cut", label: "tq.makeCut", amountAmd: -make.cutAmd },
+    { key: "left", label: "tq.left", amountAmd: make.leftAmd },
+    { key: "tax", label: "tq.makeTax", amountAmd: make.taxAmd, strong: true },
+  ];
+}
+
+const USE_LABEL = { none: "tq.no", trade: "tq.useTrade", make: "tq.useMake" } as const;
+
 export function taxSheet(name: string, title: string[], report: TaxQuarterReport, t: Translate): Sheet {
-  const kinds = report.expenses.map((row) => [`${t(kindKey(row.kind))}: ${t(row.counted ? "tq.yes" : "tq.no")}`, row.amountAmd]);
+  const kinds = report.expenses.map((row) => [`${t(kindKey(row.kind))}: ${t(report.make ? USE_LABEL[row.use] : row.counted ? "tq.yes" : "tq.no")}`, row.amountAmd]);
+  const lines = (rows: MoneyRow[]) => rows.map((row) => [t(row.label), row.amountAmd]);
   return {
     name, title, columns: [{ label: name, kind: "text", width: 58 }, { label: t("sup.amount"), kind: "money", width: 18 }],
-    rows: [...taxRows(report).map((row) => [t(row.label), row.amountAmd]), ...(kinds.length > 0 ? [[null, null], [t("tq.kindsTitle"), null], ...kinds] : []), [null, null], [t("tq.note"), null]],
+    rows: [...(report.make ? [[t("tq.tradeTitle"), null]] : []), ...lines(taxRows(report)), ...(report.make ? [[null, null], [t("tq.makeTitle"), null], ...lines(makeTaxRows(report.make)), [null, null], [t("tq.total"), report.totalTaxAmd]] : []), ...(kinds.length > 0 ? [[null, null], [t("tq.kindsTitle"), null], ...kinds] : []), [null, null], [t("tq.note"), null]],
   };
 }
 

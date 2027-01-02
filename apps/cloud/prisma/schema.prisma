@@ -43,6 +43,8 @@ enum StockMoveType {
   transfer_out
   transfer_in
   supplier_return
+  produce_in
+  produce_out
 }
 
 enum StoreStatus {
@@ -118,6 +120,7 @@ model Store {
   discountRules   DiscountRule[]
   customers       Customer[]
   productBatches  ProductBatch[]
+  recipes         Recipe[]
   taxAccount TaxAccount?
   taxInvoices TaxInvoice[]
   accountants AccountantAccess[]
@@ -249,6 +252,8 @@ model Product {
   wholesalePriceAmd Int?
   /// От скольких единиц она действует для всех; 0: только для оптовых покупателей.
   wholesaleFromQty  Decimal  @default(0) @db.Decimal(12, 3)
+  /// Сырьё: на кассе не продаётся.
+  isMaterial        Boolean  @default(false)
   stockQty     Decimal          @default(0) @db.Decimal(12, 3)
   minStockQty  Decimal          @default(0) @db.Decimal(12, 3)
   weightPlu    String?
@@ -431,7 +436,7 @@ model Delivery {
   invoiceDate String?
   totalAmd    Decimal   @db.Decimal(14, 2)
   positions   Int
-  /// receive: приход, count: инвентаризация, supplier_return: возврат поставщику, transfer: перемещение между своими точками.
+  /// receive: приход, count: инвентаризация, supplier_return: возврат поставщику, transfer: перемещение между своими точками, production: своё производство.
   kind        String    @default("receive")
   /// Только у инвентаризации: излишек и недостача по закупочной цене и кто считал.
   surplusAmd  Decimal   @default(0) @db.Decimal(14, 2)
@@ -468,6 +473,24 @@ model Supplier {
   createdAt  DateTime @default(now())
 
   @@unique([storeId, key])
+}
+
+/// Что уходит на свой товар: хлеб, торт, салат.
+model Recipe {
+  id        String    @id @default(uuid())
+  storeId   String
+  store     Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  productId String
+  /// Сколько готового получается из этих продуктов.
+  yieldQty  Decimal   @db.Decimal(12, 3)
+  /// [{ productId, qty }] в единицах карточки.
+  lines     Json
+  /// Сколько дней готовый товар годен; пусто: за сроком не следим.
+  shelfDays Int?
+  deletedAt DateTime?
+  updatedAt DateTime  @default(now())
+
+  @@unique([storeId, productId])
 }
 
 /// Партия товара со сроком годности. Сколько от неё осталось, считается по остатку товара.
@@ -573,6 +596,11 @@ model TaxQuarter {
   carriedAmd    Decimal  @default(0) @db.Decimal(14, 2)
   /// Виды расходов из «Денег», на которые есть документы.
   kinds         Json     @default("[]")
+  /// Те же виды, но расход относится к своему производству.
+  makeKinds     Json     @default("[]")
+  makeExtraSalesAmd Decimal @default(0) @db.Decimal(14, 2)
+  makeExtraCostsAmd Decimal @default(0) @db.Decimal(14, 2)
+  makeCarriedAmd    Decimal @default(0) @db.Decimal(14, 2)
   /// Приход (id) → считать или нет, когда человек решил не так, как программа.
   marks         Json     @default("{}")
   author        String   @default("")
