@@ -109,6 +109,7 @@ export function dayColumns(rows: DayRow[]): Column<DayRow>[] {
     { label: "rep.cash", kind: "money", value: (r) => r.cashAmd, sum: true },
     { label: "rep.card", kind: "money", value: (r) => r.cardAmd, sum: true },
     ...(rows.some((r) => r.idramAmd !== 0) ? ([{ label: "dash.idram", kind: "money", value: (r) => r.idramAmd, sum: true }] as Column<DayRow>[]) : []),
+    ...(rows.some((r) => r.prepaidAmd !== 0) ? ([{ label: "rep.prepaid", kind: "money", value: (r) => r.prepaidAmd, sum: true }] as Column<DayRow>[]) : []),
     { label: "rep.net", kind: "money", value: (r) => r.netAmd, sum: true },
   ];
 }
@@ -217,6 +218,8 @@ export function summarySheet(name: string, title: string[], totals: SalesReport[
     ["rep.cash", totals.cashAmd],
     ["rep.card", totals.cardAmd],
     ...(totals.idramAmd ? ([["dash.idram", totals.idramAmd]] as Array<[CloudI18nKey, number]>) : []),
+    ...(totals.prepaidAmd ? ([["rep.prepaid", totals.prepaidAmd]] as Array<[CloudI18nKey, number]>) : []),
+    ...(totals.advancesAmd ? ([["rep.advances", totals.advancesAmd]] as Array<[CloudI18nKey, number]>) : []),
     ["rep.discount", totals.discountAmd],
     ["rep.receipts", totals.receipts],
     ...(canCost

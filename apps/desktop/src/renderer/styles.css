@@ -11,7 +11,7 @@ h1, h2, h3, h4, p { margin: 0; }
 h2 { font-size: 24px; letter-spacing: -0.01em; }
 h3 { font-size: 17px; }
 h4 { font-size: 15px; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button {
   min-height: 42px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-2);
   font-weight: 600; cursor: pointer; transition: background 0.12s, border-color 0.12s;
@@ -20,7 +20,7 @@ button:hover:not(:disabled) { background: var(--surface-3); }
 button:active:not(:disabled) { transform: translateY(1px); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-input, select {
+input, select, textarea {
   min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--well); color: var(--text);
 }
 input[type="checkbox"], input[type="radio"] {
@@ -32,8 +32,9 @@ input[type="checkbox"]:checked, input[type="radio"]:checked { border-color: var(
 input[type="checkbox"]:checked::after { content: ""; width: 5px; height: 10px; margin-top: -2px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 input[type="radio"]:checked::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
 input[type="checkbox"]:disabled { opacity: 0.55; cursor: default; }
-input:focus, select:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
-input::placeholder { color: var(--placeholder); }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+textarea { resize: vertical; }
+input::placeholder, textarea::placeholder { color: var(--placeholder); }
 
 .ghost { background: transparent; }
 .accent { background: var(--blue); border-color: var(--blue); color: var(--blue-ink); font-weight: 700; }
@@ -162,6 +163,25 @@ input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .customer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 14px; text-align: left; }
 .customer span { grid-row: 2; color: var(--muted); font-size: 14px; font-weight: 400; }
 .customer strong { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
+.till-sum { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.till-sum b { color: var(--text); }
+.codes-btn .count { min-width: 22px; padding: 1px 6px; border-radius: 999px; background: var(--blue-ink); color: var(--blue); font-size: 13px; text-align: center; }
+.orders { max-width: 680px; }
+.orders .codes-head h2:has(+ button) { flex: 1; }
+.order { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; }
+.order p { margin: 0; }
+.order .row { flex-wrap: wrap; margin-top: 4px; }
+.order-top { display: flex; align-items: baseline; gap: 10px; }
+.order-top b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.order-top strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.order-note { padding: 6px 10px; border-left: 3px solid var(--blue); background: var(--well); white-space: pre-wrap; }
+.order-pay { display: grid; gap: 10px; }
+.order-pay label { display: grid; gap: 6px; }
+.order-when { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.order-goods { margin: 0; }
+.order-printing { display: flex; align-items: center; gap: 10px; margin: 0; padding: 12px 18px 0; }
+.order-error { margin: 12px 18px 0; }
+.methods.two { grid-template-columns: 1fr 1fr; margin: 0; }
 .till-total { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .till-total span { color: var(--muted); }
 .till-total strong { font-size: 42px; line-height: 1.1; letter-spacing: -0.03em; color: var(--amber); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -358,6 +378,7 @@ table.receive .icon-btn { vertical-align: middle; font-size: 24px; padding: 0; }
 @media (max-width: 1240px) {
   .till { gap: 12px; padding: 12px; }
   .till-bar { flex-wrap: wrap; gap: 10px; }
+  .till-bar .codes-btn { flex: 1 1 40%; gap: 6px; padding: 8px; font-size: 14.5px; }
   .search-box { flex-basis: 100%; }
   .cart-discount span { display: none; }
   .cart-row { grid-template-columns: minmax(0, 1fr) auto 52px minmax(96px, auto) 40px; gap: 10px; }

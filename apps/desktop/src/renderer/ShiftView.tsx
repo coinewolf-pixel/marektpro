@@ -72,6 +72,8 @@ export function ShiftView({ locale, info, onReload }: { locale: Locale; info: Sh
             {row(dt(locale, "shift.cardSales"), money(totals.cardSalesAmd))}
             {row(dt(locale, "shift.cashReturns"), money(totals.cashReturnsAmd))}
             {row(dt(locale, "shift.cardReturns"), money(totals.cardReturnsAmd))}
+            {totals.advancesCashAmd !== 0 ? row(dt(locale, "shift.cashAdvances"), money(totals.advancesCashAmd)) : null}
+            {totals.advancesCardAmd !== 0 ? row(dt(locale, "shift.cardAdvances"), money(totals.advancesCardAmd)) : null}
             {row(dt(locale, "shift.cashIn"), money(totals.cashInAmd))}
             {row(dt(locale, "shift.cashOut"), money(totals.cashOutAmd))}
           </section>

@@ -115,6 +115,7 @@ function fillStore(store: Store): void {
   if (!store.taxRegime) store.taxRegime = "turnover";
   store.cashierDiscountMax ??= 100;
   store.newCardPct ??= 0;
+  store.takesOrders ??= null;
   if (!store.status) store.status = "active";
   if (!Array.isArray(store.industries) || store.industries.length === 0) store.industries = ["grocery"];
   if (store.allIndustries === undefined) store.allIndustries = false;
@@ -204,6 +205,8 @@ export function normalizeDatabase(db: DatabaseShape): DatabaseShape {
   db.customers ??= [];
   db.productBatches ??= [];
   db.recipes ??= [];
+  db.orders ??= [];
+  db.advances ??= [];
   for (const recipe of db.recipes) recipe.label ??= null;
   db.syncEvents ??= [];
   db.subscriptions ??= [];

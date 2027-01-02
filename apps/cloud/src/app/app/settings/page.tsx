@@ -54,6 +54,7 @@ export default function SettingsPage() {
   const [error, setError] = useState("");
   const [industries, setIndustries] = useState<string[]>(["grocery"]);
   const [allIndustries, setAllIndustries] = useState(false);
+  const [orders, setOrders] = useState({ on: false, was: false });
 
   async function load() {
     const me = (await fetch("/api/auth/me").then((r) => r.json())) as { user: { role: Role } };
@@ -63,11 +64,13 @@ export default function SettingsPage() {
       terminal: TerminalRow;
       branches: BranchRow[];
       terminals: TerminalRow[];
+      takesOrders?: boolean;
     };
     setStoreName(data.store?.name ?? "");
     setStorePublicId(data.store?.publicId ?? "");
     setIndustries(data.store?.industries?.length ? data.store.industries : ["grocery"]);
     setAllIndustries(Boolean(data.store?.allIndustries));
+    setOrders({ on: Boolean(data.takesOrders), was: Boolean(data.takesOrders) });
     setHdmHost(data.terminal?.hdmHost ?? "");
     setHdmPort(data.terminal?.hdmPort ?? 1025);
     setHdmCrn(data.terminal?.hdmCrn ?? "");
@@ -87,7 +90,7 @@ export default function SettingsPage() {
     await fetch("/api/settings", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: storeName, hdmHost, hdmPort, hdmCrn, useExtPOS, scannerEnabled, scalesEnabled, industries, allIndustries }),
+      body: JSON.stringify({ name: storeName, hdmHost, hdmPort, hdmCrn, useExtPOS, scannerEnabled, scalesEnabled, industries, allIndustries, ...(orders.on === orders.was ? {} : { takesOrders: orders.on }) }),
     });
     setSaved(true);
     await load();
@@ -144,6 +147,10 @@ export default function SettingsPage() {
           <input value={storeName} onChange={(e: { target: HTMLInputElement }) => setStoreName(e.target.value)} />
         </label>
         <IndustryPicker all={allIndustries} chosen={industries} onAll={setAllIndustries} onChosen={setIndustries} />
+        <label className="check">
+          <input type="checkbox" checked={orders.on} onChange={(e: { target: HTMLInputElement }) => setOrders({ ...orders, on: e.target.checked })} />
+          {t("settings.orders")}
+        </label>
         <h3>{t("settings.hdm")}</h3>
         <label className="field">
           {t("settings.host")}

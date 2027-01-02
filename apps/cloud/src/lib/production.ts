@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { roundMoney, roundQty, sumMoney } from "@marketpro/shared";
 import { operationalBranchId, overlayProduct, stockRow, syncCatalogStockMirror } from "./chain";
+import { orderedFor } from "./customer-orders";
 import { prismaEnabled } from "./db-mode";
 import { DomainError } from "./domain-error";
 import { pushBatch } from "./expiry";
@@ -40,6 +41,8 @@ export interface RecipeRow {
   stockQty: number;
   /** Сколько продают в такой день недели. null: продаж ещё не было. */
   usualQty: number | null;
+  /** Сколько заказали к этому дню. */
+  orderedQty: number;
 }
 
 /** Сколько каждого товара обычно продают в этот день недели: по четырём последним. */
@@ -82,7 +85,7 @@ export async function listRecipes(storeId: string, branchId: string | null, day 
   const branch = branchId && branchId !== "all" ? operationalBranchId(db, storeId, branchId) : null;
   const recipes = db.recipes.filter(live);
   const ids = [...new Set(recipes.flatMap((r) => [r.productId, ...r.lines.map((l) => l.productId)]))];
-  const [goods, usual] = await Promise.all([readDb({ store: storeId, products: { ids } }), usualSales(storeId, branch, recipes.map((r) => r.productId), day)]);
+  const [goods, usual, ordered] = await Promise.all([readDb({ store: storeId, products: { ids } }), usualSales(storeId, branch, recipes.map((r) => r.productId), day), orderedFor(storeId, branch, day)]);
   const cards = new Map(goods.products.map((p) => [p.id, overlayProduct(goods, p, branch ?? "all")]));
   return recipes
     .flatMap((r): RecipeRow[] => {
@@ -90,7 +93,7 @@ export async function listRecipes(storeId: string, branchId: string | null, day 
       if (!card?.isActive) return [];
       return [{
         id: r.id, productId: r.productId, nameHy: card.nameHy, nameRu: card.nameRu, unit: card.unit, yieldQty: r.yieldQty, shelfDays: r.shelfDays, label: r.label, barcode: card.barcodes[0] ?? "", tillCode: card.tillCode ?? "", salePriceAmd: card.salePriceAmd, stockQty: roundQty(card.stockQty),
-        usualQty: usual.get(r.productId) ?? null, unitCostAmd: recipeCost(r, (id) => cards.get(id)?.costPriceAmd ?? null),
+        usualQty: usual.get(r.productId) ?? null, orderedQty: roundQty(ordered.get(r.productId) ?? 0), unitCostAmd: recipeCost(r, (id) => cards.get(id)?.costPriceAmd ?? null),
         lines: r.lines.map((line) => {
           const item = cards.get(line.productId);
           return { ...line, nameHy: item?.nameHy ?? "", nameRu: item?.nameRu ?? "", unit: item?.unit ?? "", stockQty: roundQty(item?.stockQty ?? 0), costPriceAmd: item?.costPriceAmd ?? null };

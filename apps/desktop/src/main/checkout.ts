@@ -1,4 +1,4 @@
-import { calculateCashTender, discountProblem, emarkTail, fiscalDiscount, isMixedSplit, parseEmark, roundMoney, salesAllowed, trimMarks } from "@marketpro/shared";
+import { orderPaid, type DiscountLine, type OrderDraft, type ShopOrder, calculateCashTender, discountProblem, emarkTail, fiscalDiscount, isMixedSplit, parseEmark, roundMoney, salesAllowed, trimMarks } from "@marketpro/shared";
 import { hdmErrorCode, isValidClassifierCode } from "@marketpro/hdm-protocol";
 import {
   HDM_MISSING_FISCAL,
@@ -10,7 +10,7 @@ import {
   type HdmConnectionConfig,
 } from "../devices/hdm-client.js";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money.js";
-import type { CartLine, CheckoutInput, CheckoutResult, DesktopSettings, ReceiptRecord, ReturnInput } from "../shared/types.js";
+import type { AdvanceInput, OrderAnswer, CartLine, CheckoutInput, CheckoutResult, DesktopSettings, ReceiptRecord, ReturnInput } from "../shared/types.js";
 import type { MarketProDb } from "./db.js";
 import { printAndRecord } from "./fiscal.js";
 
@@ -117,13 +117,13 @@ export async function executeFiscalSale(options: {
   if (input.items.some((line) => !db.getProduct(line.productId))) throw new Error("PRODUCT_NOT_SYNCED");
   const items = normalizeCheckoutItems(db, input.items);
   assertFiscalLines(items.map((line) => ({ adgCode: line.adgCode, dep: line.dep, productName: line.nameHy })));
-  const cashier = db.getUser(cashierId)?.role === "cashier";
-  for (const line of items) {
-    const problem = discountProblem(line, line.adgCode, { cashier, cashierMax: db.discounts().cashierMax });
-    if (problem) throw new Error(`${problem} ${line.nameHy}`);
-  }
+  const order = input.orderId ? openOrder(db, input.orderId) : null;
+  assertDiscounts(db, cashierId, items, order);
   const total = cartTotalAmd(items);
-  const { cashAmd, cardAmd } = resolvePaymentAmounts(input, total);
+  const prepaidAmd = order ? orderPaid(order) : 0;
+  // лишний аванс зачесть некуда: его сначала возвращают чеком или добавляют товар
+  if (prepaidAmd > total) throw new Error("ORDER_OVERPAID");
+  const { cashAmd, cardAmd } = resolvePaymentAmounts(input, roundMoney(total - prepaidAmd));
 
   const eMarks = emarksOf(db, items);
 
@@ -134,12 +134,13 @@ export async function executeFiscalSale(options: {
     db,
     hdm,
     totalAmd: total,
-    job: { kind: "sale", payload: { items, cashAmd, cardAmd, useExtPOS: settings.useExtPOS, cashierId, idempotencyKey: options.idempotencyKey, customerId: input.customerId ?? null } },
+    job: { kind: "sale", payload: { items, cashAmd, cardAmd, useExtPOS: settings.useExtPOS, cashierId, idempotencyKey: options.idempotencyKey, customerId: input.customerId ?? order?.customerId ?? null, ...(order ? { orderId: order.id, prepaidAmd } : {}) } },
     print: async () => {
       const printed = await hdm.printSale({
         ...(eMarks.length > 0 ? { eMarks } : {}),
         paidAmount: cashAmd,
         paidAmountCard: cardAmd,
+        ...(prepaidAmd > 0 ? { prePaymentAmount: prepaidAmd } : {}),
         cashTendered: input.paymentMethod === "cash" ? input.tenderedAmd || input.cashAmd : undefined,
         partnerTin: input.partnerTin ?? null,
         items: items.map((line) => ({
@@ -175,6 +176,7 @@ export async function executeFiscalReturn(options: { db: MarketProDb; input: Ret
   const crn = original.hdmCrn;
   const rseq = original.hdmRseq;
   const eMarks = returnItems.flatMap((item) => item.marks ?? []);
+  const prepaid = original.prepaidAmd;
   const { receipt } = await printAndRecord({
     db,
     hdm,
@@ -186,12 +188,77 @@ export async function executeFiscalReturn(options: { db: MarketProDb; input: Ret
         returnTicketId: rseq,
         cashAmountForReturn: split.cashAmountForReturn,
         cardAmountForReturn: split.cardAmountForReturn,
+        ...(prepaid > 0 ? { prePaymentAmountForReturn: prepaid } : {}),
         returnItemList: whole ? undefined : returnItems.map((item) => ({ rpid: item.rpid, quantity: item.quantity })),
         whole,
         ...(eMarks.length > 0 ? { eMarks } : {}),
       }),
   }).finally(() => hdm.logout().catch(() => undefined));
   return receipt;
+}
+
+/** Скидку сверх своей нормы кассир дать не может, кроме той, о которой в заказе уже договорились. */
+function assertDiscounts(db: MarketProDb, cashierId: string, lines: Array<DiscountLine & { nameHy: string }>, order: ShopOrder | null): void {
+  const cashier = db.getUser(cashierId)?.role === "cashier";
+  const { cashierMax } = db.discounts();
+  for (const line of lines) {
+    const agreed = order?.lines.find((l) => l.productId === line.productId)?.discountPct ?? 0;
+    const problem = discountProblem(line, db.getProduct(line.productId)?.adgCode ?? "", { cashier, cashierMax: Math.max(cashierMax, agreed) });
+    if (problem) throw new Error(`${problem} ${line.nameHy}`);
+  }
+}
+
+export function saveOrder(db: MarketProDb, user: { id: string; nameHy: string }, draft: OrderDraft): ShopOrder {
+  assertDiscounts(db, user.id, Array.isArray(draft.lines) ? draft.lines : [], draft.id ? db.getOrder(draft.id) : null);
+  return db.saveOrder(draft, user.nameHy);
+}
+
+function openOrder(db: MarketProDb, id: string): ShopOrder {
+  const order = db.getOrder(id);
+  if (order?.status !== "open") throw new Error("ORDER_CLOSED");
+  return order;
+}
+
+/** Аванс за заказ: чек «Կանխավճար» печатается сразу, как взяли деньги (правила применения ՀԴՄ, постановление 1976-Ն). */
+export async function executeAdvance(options: { db: MarketProDb; cashierId: string; input: AdvanceInput; hdm: HdmClient }): Promise<OrderAnswer> {
+  const { db, input, hdm } = options;
+  const settings = db.getSettings();
+  if (!db.getOpenShift()) throw new Error("SHIFT_CLOSED");
+  if (!salesAllowed(db.getAccess())) throw new Error("ACCESS_CLOSED");
+  const order = openOrder(db, input.orderId);
+  const amount = roundMoney(Number(input.amountAmd));
+  if (!(amount > 0) || roundMoney(orderPaid(order) + amount) > order.totalAmd) throw new Error("ADVANCE_AMOUNT");
+  requireConfiguredHdm(settings);
+  const cashAmd = input.method === "cash" ? amount : 0;
+  const cardAmd = roundMoney(amount - cashAmd);
+  const { receipt } = await printAndRecord({
+    db, hdm, totalAmd: amount,
+    job: { kind: "advance", payload: { orderId: order.id, cashAmd, cardAmd, useExtPOS: settings.useExtPOS, cashierId: options.cashierId } },
+    print: async () => assertConfirmedFiscalResponse({ ...(await hdm.printSale({ prepayment: true, paidAmount: cashAmd, paidAmountCard: cardAmd, items: [] })) }),
+  }).finally(() => hdm.logout().catch(() => undefined));
+  return { order: db.getOrder(order.id)!, receipt };
+}
+
+/** Возвращает авансы заказа по одному: у каждого свой чек. Оборвётся на втором, первый уже записан. */
+export async function returnAdvances(options: { db: MarketProDb; orderId: string; hdm: HdmClient }): Promise<OrderAnswer> {
+  const { db, hdm } = options;
+  const settings = db.getSettings();
+  if (!db.getOpenShift()) throw new Error("SHIFT_CLOSED");
+  requireConfiguredHdm(settings);
+  let receipt: ReceiptRecord | undefined;
+  try {
+    for (const advance of openOrder(db, options.orderId).advances) {
+      const { cashAmd, cardAmd, receiptId } = advance;
+      receipt = (await printAndRecord({
+        db, hdm, totalAmd: roundMoney(cashAmd + cardAmd),
+        job: { kind: "advance_return", payload: { orderId: options.orderId, receiptId, cashAmd, cardAmd, useExtPOS: settings.useExtPOS } },
+        print: () => hdm.printReturn({ crn: advance.crn, returnTicketId: advance.rseq, cashAmountForReturn: cashAmd, cardAmountForReturn: cardAmd, whole: true }),
+      })).receipt;
+    }
+  } finally {
+    await hdm.logout().catch(() => undefined);
+  }
+  return { order: db.getOrder(options.orderId)!, receipt };
 }
 
 /** Самый дешёвый настоящий чек: видно, что ՀԴՄ печатает и как на бумаге назван вид оплаты. */

@@ -123,6 +123,17 @@ A device in standard mode sells without the program (its own keyboard, its own s
 - `storedRefusal()`: 182 = the number is a return, 158/172/177/179 = exists but is not shown, 10x–12x, 155, 156, 185 = a real failure, the rest = no such receipt.
 - Not yet confirmed on a real device: whether Op 10 returns receipts punched without the program, and whether the device lets the cashier sell on it while «Integration» is on. If it does not, the scanner goes to the phone (Bluetooth or USB-OTG) or the phone camera scans.
 
+### Advances for orders (`mode: 3`, §4.5.4)
+
+Decision N 1976-Ն: a receipt with the word `Կանխավճար` is printed at the moment the money is taken, its use is shown on the receipt of the sale, and it is given back only by a return receipt.
+
+- **Taking an advance:** `mode: 3`, `items: []`, the sum in `paidAmount` / `paidAmountCard`, no `eMarks`, no `partialAmount`. A device that answers `187` to an empty list gets the same receipt with `items: null` once.
+- **Giving the order out:** an ordinary `mode: 2` sale with every line; `prePaymentAmount` is the advance used, and `paidAmount + paidAmountCard + prePaymentAmount` equals the total. When the advance covers everything both paid amounts are `0`.
+- **Giving the advance back:** Op `6` with the number of the advance receipt, whole. Each advance has its own return receipt.
+- **Returning a sale that used an advance:** whole only. The advance belongs to the order again and can be used or given back.
+- In Op `10` answers an advance has `saleType: 3`: after a lost answer a sale of the same sum is never taken for it.
+- An advance larger than the sale is refused before printing (`ORDER_OVERPAID`), and more than the rest of the order is never taken (`ADVANCE_AMOUNT`).
+
 ### When the device does not answer
 A lost connection after Op 4 or Op 6 does not mean the receipt was not printed. The till writes `fiscal_pending` before printing and removes it in the same transaction that stores the receipt. On silence it reads the next receipt number with Op 10: found with the same total → recorded; the last known receipt is readable and the next is not → not printed (cash only); otherwise the cashier answers from the paper.
 

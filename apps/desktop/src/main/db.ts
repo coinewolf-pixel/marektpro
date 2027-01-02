@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { calculateRefundSplit, isValidClassifierCode, type ProblemArea } from "@marketpro/hdm-protocol";
-import { MAX_RECEIVE_QTY, classifierDoubt, cleanDelivery, cleanTillCode, deliveryTotal, findReady, generateIdempotencyKey, isRole, needsTillCode, nextTillCode, rankClassifiers, readyPicks, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess, cardByCode, NO_DISCOUNTS, phoneKey, type CustomerCard, type Discounts } from "@marketpro/shared";
+import { MAX_RECEIVE_QTY, classifierDoubt, cleanDelivery, cleanTillCode, deliveryTotal, findReady, generateIdempotencyKey, isRole, needsTillCode, nextTillCode, rankClassifiers, readyPicks, roundQty, SALES_PACE_DAYS, stockAlert, sumMoney, suggestClassifiers, suggestQuickTile, type OutboxEventType, type Role, type StockAlert, type TillAccess, cardByCode, NO_DISCOUNTS, NO_ORDERS, cleanOrder, orderPaid, phoneKey, type CustomerCard, type Discounts, type OrderDraft, type ShopOrder, type TillOrders } from "@marketpro/shared";
 import { lineDiscountAmd, lineTotalAmd, roundMoney } from "../shared/money.js";
 import { hashPin, isValidCashierPin, verifyPin } from "./pin.js";
 import type {
@@ -13,9 +13,10 @@ import type {
   DesktopSettings,
   MasterCatalogHit,
   HeldQueueRecord,
+  FiscalJob,
+  PendingAdvance,
+  PendingAdvanceReturn,
   PendingFiscal,
-  PendingReturn,
-  PendingSale,
   ProductRecord,
   ReceiptRecord,
   ReturnInput,
@@ -114,7 +115,17 @@ interface ProductRow {
   updated_at: string;
 }
 
+/** Заказ закрыт так давно, что на кассе он больше не нужен. */
+const ORDER_KEPT_MS = 30 * 86_400_000;
+
 const JOURNALED: ReadonlySet<OutboxEventType> = new Set(["PRODUCT_UPSERTED", "PRODUCT_DELETED", "STOCK_MOVED", "CUSTOMER_SAVED"]);
+
+/** Ответ аппарата. `pendingId`: чек уже напечатан, пишем его, даже если смену успели закрыть. */
+interface AtDevice {
+  fiscal: { rseq: number; crn: string; fiscal: string };
+  pendingId?: string;
+  createdAt?: string;
+}
 
 export class MarketProDb {
   readonly sqlite: Database.Database;
@@ -804,7 +815,7 @@ export class MarketProDb {
   }
 
   shiftTotals(shiftId: string): ShiftTotals {
-    const byType = (type: "sale" | "return") =>
+    const byType = (type: ReceiptRecord["type"]) =>
       this.sqlite
         .prepare(
           `SELECT COUNT(*) AS count, COALESCE(SUM(total_amd),0) AS total, COALESCE(SUM(cash_amd),0) AS cash, COALESCE(SUM(card_amd),0) AS card
@@ -813,6 +824,8 @@ export class MarketProDb {
         .get(shiftId, type) as { count: number; total: number; cash: number; card: number };
     const sales = byType("sale");
     const returns = byType("return");
+    const taken = byType("advance");
+    const given = byType("advance_return");
     const ops = this.sqlite
       .prepare(
         `SELECT COALESCE(SUM(CASE WHEN is_cash_in = 1 THEN amount_amd ELSE 0 END),0) AS cashIn,
@@ -832,7 +845,10 @@ export class MarketProDb {
       cardReturnsAmd: roundMoney(returns.card),
       cashInAmd: roundMoney(ops.cashIn),
       cashOutAmd: roundMoney(ops.cashOut),
-      expectedCashAmd: roundMoney(opening + sales.cash - returns.cash + ops.cashIn - ops.cashOut),
+      advancesCount: taken.count,
+      advancesCashAmd: roundMoney(taken.cash - given.cash),
+      advancesCardAmd: roundMoney(taken.card - given.card),
+      expectedCashAmd: roundMoney(opening + sales.cash - returns.cash + taken.cash - given.cash + ops.cashIn - ops.cashOut),
     };
   }
 
@@ -880,6 +896,9 @@ export class MarketProDb {
     idempotencyKey?: string;
     /** Покупатель с картой. */
     customerId?: string | null;
+    /** Выдали заказ: сколько закрыто его авансом. */
+    orderId?: string | null;
+    prepaidAmd?: number;
     /** Чек уже напечатан: пишем его, даже если смену или товар успели закрыть. */
     pendingId?: string;
     createdAt?: string;
@@ -908,15 +927,16 @@ export class MarketProDb {
       return { item, product, rpid: idx, discountAmd, total };
     });
     const totalAmd = sumMoney(normalized.map((row) => row.total));
-    if (roundMoney(input.cashAmd + input.cardAmd) < totalAmd) {
+    const prepaidAmd = roundMoney(input.prepaidAmd ?? 0);
+    if (roundMoney(input.cashAmd + input.cardAmd + prepaidAmd) < totalAmd) {
       throw new Error("Payment is less than total");
     }
 
     const tx = this.sqlite.transaction(() => {
       this.sqlite
         .prepare(
-          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at)
-           VALUES (?, ?, ?, 'sale', NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at, prepaid_amd, order_id)
+           VALUES (?, ?, ?, 'sale', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           receiptId,
@@ -929,7 +949,9 @@ export class MarketProDb {
           input.fiscal.crn,
           input.fiscal.rseq,
           input.fiscal.fiscal,
-          createdAt
+          createdAt,
+          prepaidAmd,
+          input.orderId ?? null
         );
 
       const insertItem = this.sqlite.prepare(
@@ -981,9 +1003,11 @@ export class MarketProDb {
         })),
         fiscal: input.fiscal,
         ...(input.customerId ? { customerId: input.customerId } : {}),
+        ...(input.orderId ? { orderId: input.orderId, prepaidAmd } : {}),
         ...(input.fromDevice ? { fromDevice: true } : {}),
         createdAt,
       });
+      if (input.orderId) this.changeOrder(input.orderId, { status: "done", receiptId });
       this.rememberRseq(input.fiscal, input.fromDevice);
       if (input.pendingId) this.endFiscal(input.pendingId);
     });
@@ -1021,7 +1045,7 @@ export class MarketProDb {
     return Boolean(this.sqlite.prepare("SELECT 1 FROM receipts WHERE hdm_crn = ? AND hdm_rseq = ? LIMIT 1").get(crn, rseq));
   }
 
-  beginFiscal(job: { kind: "sale"; payload: PendingSale } | { kind: "return"; payload: PendingReturn }, totalAmd: number): PendingFiscal {
+  beginFiscal(job: FiscalJob, totalAmd: number): PendingFiscal {
     const last = this.lastFiscal();
     const row: PendingFiscal = {
       ...job,
@@ -1122,6 +1146,13 @@ export class MarketProDb {
       refundAmount = roundMoney(refundAmount + lineRefundAmd);
       returnItems.push({ rpid: req.rpid, quantity: req.quantity, lineRefundAmd, productId: line.productId, ...(marks?.length ? { marks } : {}) });
     }
+    const whole = Object.keys(already.qtyByRpid).length === 0
+      && original.items.every((line) => returnItems.some((item) => item.rpid === line.rpid && Math.abs(item.quantity - line.qty) < 1e-9));
+    if (original.prepaidAmd > 0) {
+      // часть денег пробита отдельным чеком аванса: возвращаем чек целиком, аванс снова числится за заказом
+      if (!whole) throw new Error("RETURN_WHOLE_ONLY");
+      return { original, refundAmount, split: { cashAmountForReturn: original.cashAmd, cardAmountForReturn: original.cardAmd }, returnItems, whole };
+    }
     const split = calculateRefundSplit(
       {
         cashPaid: original.cashAmd,
@@ -1132,8 +1163,6 @@ export class MarketProDb {
       refundAmount,
       preferredMethod
     );
-    const whole = Object.keys(already.qtyByRpid).length === 0
-      && original.items.every((line) => returnItems.some((item) => item.rpid === line.rpid && Math.abs(item.quantity - line.qty) < 1e-9));
     return { original, refundAmount, split, returnItems, whole };
   }
 
@@ -1156,8 +1185,8 @@ export class MarketProDb {
     const tx = this.sqlite.transaction(() => {
       this.sqlite
         .prepare(
-          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at)
-           VALUES (?, ?, ?, 'return', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at, prepaid_amd, order_id)
+           VALUES (?, ?, ?, 'return', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           receiptId,
@@ -1171,7 +1200,9 @@ export class MarketProDb {
           input.fiscal.crn,
           input.fiscal.rseq,
           input.fiscal.fiscal,
-          createdAt
+          createdAt,
+          preview.original.prepaidAmd,
+          preview.original.orderId
         );
 
       const insertItem = this.sqlite.prepare(
@@ -1206,14 +1237,128 @@ export class MarketProDb {
         shiftId: shift.id,
         refundAmount: preview.refundAmount,
         split: preview.split,
+        ...(preview.original.orderId ? { orderId: preview.original.orderId, prepaidAmd: preview.original.prepaidAmd } : {}),
         items: preview.returnItems,
         fiscal: input.fiscal,
         createdAt,
       });
+      // заказ снова не выдан, его аванс можно зачесть ещё раз или вернуть
+      if (preview.original.orderId) this.changeOrder(preview.original.orderId, { status: "open", receiptId: null });
       this.rememberRseq(input.fiscal, input.fromDevice);
       if (input.pendingId) this.endFiscal(input.pendingId);
     });
     tx();
+    return this.getReceipt(receiptId)!;
+  }
+
+  orders(): TillOrders {
+    const saved = this.getMeta("orders");
+    return saved ? { ...NO_ORDERS, ...(JSON.parse(saved) as TillOrders) } : NO_ORDERS;
+  }
+
+  getOrder(id: string): ShopOrder | null {
+    return this.orders().list.find((order) => order.id === id) ?? null;
+  }
+
+  private putOrder(order: ShopOrder): ShopOrder {
+    const now = this.orders();
+    this.setMeta("orders", JSON.stringify({ ...now, enabled: true, list: [...now.list.filter((row) => row.id !== order.id), order] }));
+    return order;
+  }
+
+  private changeOrder(id: string, change: Partial<ShopOrder>): ShopOrder | null {
+    const order = this.getOrder(id);
+    return order ? this.putOrder({ ...order, ...change, updatedAt: nowIso() }) : null;
+  }
+
+  /** Заказы из кабинета. Свой, про который кабинет ещё не узнал, остаётся таким, как на кассе. */
+  applyOrders(next: TillOrders): void {
+    const mine = new Set(
+      (this.sqlite.prepare("SELECT payload_json FROM outbox_events WHERE status <> 'synced' AND event_type IN ('ORDER_SAVED','ADVANCE_COMPLETED','ADVANCE_RETURNED','SALE_COMPLETED','RETURN_COMPLETED')").all() as Array<{ payload_json: string }>)
+        .map((row) => JSON.parse(row.payload_json) as { orderId?: string; order?: { id: string } })
+        .flatMap((payload) => payload.order?.id ?? payload.orderId ?? [])
+    );
+    const local = this.orders().list.filter((order) => mine.has(order.id));
+    const fresh = Date.now() - ORDER_KEPT_MS;
+    const list = [...next.list.filter((order) => !mine.has(order.id)), ...local].filter((order) => order.status === "open" || Date.parse(order.updatedAt) > fresh);
+    // версию не запоминаем, пока свои изменения не ушли: иначе ответ кабинета на них касса бы не увидела
+    this.setMeta("orders", JSON.stringify({ enabled: next.enabled || local.length > 0, version: mine.size > 0 ? "" : next.version, list }));
+  }
+
+  /** Заказ хранится на кассе и работает без интернета; в кабинет он уходит вместе с остальными событиями. */
+  saveOrder(draft: OrderDraft, author: string): ShopOrder {
+    const fields = cleanOrder(draft);
+    const old = draft.id ? this.getOrder(draft.id) : null;
+    if (draft.id && old?.status !== "open") throw new Error("ORDER_CLOSED");
+    const at = nowIso();
+    const order: ShopOrder = { id: old?.id ?? generateIdempotencyKey(), status: "open", receiptId: null, advances: old?.advances ?? [], author: old?.author ?? author, createdAt: old?.createdAt ?? at, ...fields, updatedAt: at };
+    this.sqlite.transaction(() => {
+      this.putOrder(order);
+      this.sendOrder(order);
+    })();
+    return order;
+  }
+
+  /** Отменить можно заказ без аванса: деньги сначала возвращают чеком. */
+  cancelOrder(id: string): ShopOrder {
+    const order = this.getOrder(id);
+    if (order?.status !== "open") throw new Error("ORDER_CLOSED");
+    if (orderPaid(order) > 0) throw new Error("ORDER_HAS_ADVANCE");
+    return this.sqlite.transaction(() => {
+      const canceled = this.changeOrder(id, { status: "canceled" })!;
+      this.sendOrder(canceled);
+      return canceled;
+    })();
+  }
+
+  private sendOrder({ advances: _advances, ...order }: ShopOrder): void {
+    this.insertOutbox(generateIdempotencyKey(), "ORDER_SAVED", { order });
+  }
+
+  /** Чек «Կանխավճար» напечатан: деньги в кассе, за заказом записан аванс. */
+  takeAdvance(input: PendingAdvance & AtDevice): ReceiptRecord {
+    return this.insertAdvance("advance", input, null, (receipt) => {
+      const order = this.getOrder(input.orderId);
+      if (order) this.changeOrder(order.id, { advances: [...order.advances, { receiptId: receipt.id, crn: receipt.hdmCrn!, rseq: receipt.hdmRseq!, cashAmd: receipt.cashAmd, cardAmd: receipt.cardAmd, at: receipt.createdAt }] });
+    });
+  }
+
+  returnAdvance(input: PendingAdvanceReturn & AtDevice): ReceiptRecord {
+    return this.insertAdvance("advance_return", input, input.receiptId, () => {
+      const order = this.getOrder(input.orderId);
+      if (order) this.changeOrder(order.id, { advances: order.advances.filter((a) => a.receiptId !== input.receiptId) });
+    });
+  }
+
+  private insertAdvance(type: "advance" | "advance_return", input: (PendingAdvance | PendingAdvanceReturn) & AtDevice, originalId: string | null, then: (receipt: ReceiptRecord) => void): ReceiptRecord {
+    if (!Number.isInteger(input.fiscal.rseq) || input.fiscal.rseq <= 0 || !String(input.fiscal.crn ?? "").trim() || !String(input.fiscal.fiscal ?? "").trim()) throw new Error("HDM_MISSING_FISCAL");
+    const shift = this.getOpenShift() ?? (input.pendingId ? this.lastShift() : null);
+    if (!shift) throw new Error("No open shift");
+    const receiptId = generateIdempotencyKey();
+    const idempotencyKey = generateIdempotencyKey();
+    const createdAt = input.createdAt ?? nowIso();
+    const totalAmd = roundMoney(input.cashAmd + input.cardAmd);
+    this.sqlite.transaction(() => {
+      this.sqlite
+        .prepare(
+          `INSERT INTO receipts (id, idempotency_key, shift_id, type, original_receipt_id, total_amd, cash_amd, card_amd, use_ext_pos, hdm_crn, hdm_rseq, hdm_fiscal, created_at, order_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          receiptId, idempotencyKey, shift.id, type,
+          // аванс мог взять другой компьютер: его чека здесь нет
+          originalId && this.getReceipt(originalId) ? originalId : null,
+          totalAmd, input.cashAmd, input.cardAmd, input.useExtPOS ? 1 : 0, input.fiscal.crn, input.fiscal.rseq, input.fiscal.fiscal, createdAt, input.orderId
+        );
+      then(this.getReceipt(receiptId)!);
+      this.insertOutbox(idempotencyKey, type === "advance" ? "ADVANCE_COMPLETED" : "ADVANCE_RETURNED", {
+        receiptId, ...(originalId ? { originalReceiptId: originalId } : {}), shiftId: shift.id, orderId: input.orderId, customerId: this.getOrder(input.orderId)?.customerId ?? null,
+        ...("cashierId" in input ? { cashierId: input.cashierId } : {}),
+        totalAmd, cashAmd: input.cashAmd, cardAmd: input.cardAmd, useExtPOS: Boolean(input.useExtPOS), fiscal: input.fiscal, createdAt,
+      });
+      this.rememberRseq(input.fiscal);
+      if (input.pendingId) this.endFiscal(input.pendingId);
+    })();
     return this.getReceipt(receiptId)!;
   }
 
@@ -1231,11 +1376,13 @@ export class MarketProDb {
       id: String(row.id),
       idempotencyKey: String(row.idempotency_key),
       shiftId: String(row.shift_id),
-      type: row.type as "sale" | "return",
+      type: row.type as ReceiptRecord["type"],
       originalReceiptId: (row.original_receipt_id as string | null) ?? null,
       totalAmd: Number(row.total_amd),
       cashAmd: Number(row.cash_amd),
       cardAmd: Number(row.card_amd),
+      prepaidAmd: Number(row.prepaid_amd ?? 0),
+      orderId: (row.order_id as string | null) ?? null,
       useExtPos: Number(row.use_ext_pos) === 1,
       hdmCrn: (row.hdm_crn as string | null) ?? null,
       hdmRseq: row.hdm_rseq == null ? null : Number(row.hdm_rseq),
@@ -1582,6 +1729,10 @@ export class MarketProDb {
       this.sqlite.exec("ALTER TABLE products ADD COLUMN till_code TEXT");
       // коды товаров без штрихкода ставит кабинет, они приедут при следующей сверке
       this.setMeta("catalogCursor", "");
+    }
+    const receiptColumns = this.sqlite.prepare("PRAGMA table_info(receipts)").all() as Array<{ name: string }>;
+    if (!receiptColumns.some((c) => c.name === "prepaid_amd")) {
+      this.sqlite.exec("ALTER TABLE receipts ADD COLUMN prepaid_amd REAL NOT NULL DEFAULT 0; ALTER TABLE receipts ADD COLUMN order_id TEXT");
     }
     const catalogColumns = this.sqlite.prepare("PRAGMA table_info(master_catalog)").all() as Array<{ name: string }>;
     if (catalogColumns.length > 0 && !catalogColumns.some((c) => c.name === "industry")) {

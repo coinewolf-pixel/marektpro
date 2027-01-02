@@ -186,6 +186,13 @@ export default function ReportsPage() {
             </span>
             <b>{money(totals.cardAmd)}</b>
           </div>
+          {totals.prepaidAmd || totals.advancesAmd ? (
+            <div className="stat">
+              <span>{t("rep.prepaid")}</span>
+              <b>{money(totals.prepaidAmd)}</b>
+              <small className="muted">{t("rep.advances")}: {money(totals.advancesAmd).replace(/\s/g, "\u00a0")}</small>
+            </div>
+          ) : null}
           <div className="stat">
             <span>{t("rep.returns")}</span>
             <b>{money(totals.returnsAmd)}</b>

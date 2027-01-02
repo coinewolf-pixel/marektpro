@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS receipts (
   id TEXT PRIMARY KEY,
   idempotency_key TEXT NOT NULL UNIQUE,
   shift_id TEXT NOT NULL REFERENCES shifts(id),
-  type TEXT NOT NULL,               -- sale | return
+  type TEXT NOT NULL,               -- sale | return | advance | advance_return
   original_receipt_id TEXT REFERENCES receipts(id),
   total_amd INTEGER NOT NULL,
   cash_amd INTEGER NOT NULL DEFAULT 0,
@@ -52,7 +52,9 @@ CREATE TABLE IF NOT EXISTS receipts (
   hdm_crn TEXT,
   hdm_rseq INTEGER,
   hdm_fiscal TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  prepaid_amd REAL NOT NULL DEFAULT 0, -- закрыто авансом: деньги взяли раньше, чеком «Կանխավճար»
+  order_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS receipt_items (
@@ -162,7 +164,7 @@ CREATE INDEX IF NOT EXISTS idx_emarks_receipt ON emarks(receipt_id);
 -- поэтому обрыв связи или выключение компьютера не теряют продажу.
 CREATE TABLE IF NOT EXISTS fiscal_pending (
   id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL,               -- sale | return
+  kind TEXT NOT NULL,               -- sale | return | advance | advance_return
   status TEXT NOT NULL,             -- sending | unconfirmed
   total_amd REAL NOT NULL,
   crn TEXT NOT NULL DEFAULT '',

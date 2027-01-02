@@ -34,6 +34,8 @@ async function deleteFromPrisma(storeId: string, organizationId: string): Promis
     const where = { where: { storeId } };
     const users = await tx.user.findMany({ ...where, select: { email: true } });
     await tx.receipt.deleteMany(where);
+    await tx.advance.deleteMany(where);
+    await tx.customerOrder.deleteMany(where);
     await tx.cashOp.deleteMany(where);
     await tx.heldQueue.deleteMany(where);
     await tx.stockMovement.deleteMany(where);
@@ -76,6 +78,8 @@ function deleteFromMemory(db: DatabaseShape, storeId: string, organizationId: st
   const emails = new Set(db.users.filter((u) => u.storeId === storeId).map((u) => u.email));
   const branches = new Set(db.branches.filter((b) => b.storeId === storeId).map((b) => b.id));
   db.receipts = db.receipts.filter(other);
+  db.advances = db.advances.filter(other);
+  db.orders = db.orders.filter(other);
   db.cashOps = db.cashOps.filter(other);
   db.queues = db.queues.filter(other);
   db.stockMoves = db.stockMoves.filter(other);

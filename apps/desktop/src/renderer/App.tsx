@@ -40,9 +40,13 @@ import {
   cardByCode,
   discountName,
   NO_DISCOUNTS,
+  NO_ORDERS,
+  orderPaid,
   sumMoney,
   type CustomerCard,
   type Discounts,
+  type ShopOrder,
+  type TillOrders,
 } from "@marketpro/shared";
 import { HidKeyboardWedgeScanner, listenForScans } from "../devices/scanner";
 import { cartTotalAmd, lineTotalAmd } from "../shared/money";
@@ -80,6 +84,7 @@ import { TaxCard } from "./TaxCard";
 import { ThemeToggle } from "./ThemeToggle";
 import { CodeList } from "./CodeList";
 import { CustomerPicker } from "./CustomerPicker";
+import { Orders } from "./Orders";
 import { ReadyGoods } from "./ReadyGoods";
 import { Weigh } from "./Weigh";
 import { DeviceSalesCard } from "./DeviceSalesCard";
@@ -190,12 +195,19 @@ export function App() {
   const lastCharAt = useRef(0);
   const oddCode = useRef("");
 
+  const [orders, setOrders] = useState<TillOrders>(NO_ORDERS);
+  const [ordersOpen, setOrdersOpen] = useState(false);
   const total = cartTotalAmd(cart);
+  /** Выдаём заказ: его аванс уже заплачен, остаётся разница. */
+  const orderId = cart.find((line) => line.orderId)?.orderId;
+  const order = orders.list.find((o) => o.id === orderId);
+  const prepaid = order ? orderPaid(order) : 0;
+  const due = Math.max(0, roundMoney(total - prepaid));
   const tendered = parseTenderInput(tenderInput);
   // в смешанной оплате введённая сумма и есть наличная часть, остальное идёт на карту
-  const cashDue = cashDueForPayment(payment, total, tendered);
-  const cardDue = roundMoney(total - cashDue);
-  const mixedReady = isMixedSplit(total, tendered);
+  const cashDue = cashDueForPayment(payment, due, tendered);
+  const cardDue = roundMoney(due - cashDue);
+  const mixedReady = isMixedSplit(due, tendered);
   const tender = calculateCashTender(cashDue, tendered);
   const readoutLabel = payment === "mixed" ? dt(locale, "pay.byCard") : tender.status === "short" ? dt(locale, "pay.remaining") : dt(locale, "pay.changeLive");
   const readoutAmount = payment === "mixed" ? cardDue : tender.status === "short" ? tender.remainingAmd : tender.changeAmd;
@@ -211,7 +223,7 @@ export function App() {
   /** Покупатель с картой в открытом чеке. */
   const [customer, setCustomer] = useState<CustomerCard | null>(null);
   const [pickingCard, setPickingCard] = useState(false);
-  const busyScreen = showPinSwitch || asking || newGoods !== null || weighing !== null || codesOpen || pickingCard;
+  const busyScreen = showPinSwitch || asking || newGoods !== null || weighing !== null || codesOpen || pickingCard || ordersOpen;
 
   const canSell = user ? hasPermission(user.role, "pos") : false;
   const cabinetAction = useDeviceAction(locale);
@@ -229,6 +241,7 @@ export function App() {
       // прежний объект, если ничего не изменилось: открытый чек зря не пересчитывается
       const next = await api.discounts();
       setDiscounts((now) => (now.version === next.version && now.customers.length === next.customers.length ? now : next));
+      setOrders(await api.orders());
     }
   }, [api, canSell, loadAlerts]);
 
@@ -266,6 +279,7 @@ export function App() {
         const q1 = list.find((q) => q.slot === 1);
         const known = await api.discounts();
         setDiscounts(known);
+        setOrders(await api.orders());
         if (q1) {
           setCart(q1.items);
           setCustomer(cardOf(known, q1.items));
@@ -523,6 +537,31 @@ export function App() {
     setQueues(await api.listQueues());
   };
 
+  /** Товары заказа ложатся в чек по ценам, о которых договорились. Открытый чек при этом уходит в очередь. */
+  const giveOrder = async (o: ShopOrder) => {
+    setOrdersOpen(false);
+    setError(null);
+    const held = (await api.listQueues()).find((q) => q.slot !== slot && q.items.some((line) => line.orderId === o.id));
+    if (held) return switchQueue(held.slot);
+    if (orderId === o.id) return;
+    const lines = o.lines.flatMap((line): CartLine[] => {
+      const product = products.find((p) => p.id === line.productId);
+      if (!product) return [];
+      const { sku, adgCode, dep, marked } = product;
+      return [{ ...line, sku, adgCode, dep, lineTotalAmd: lineTotalAmd(line.qty, line.unitPriceAmd, line.discountPct), orderId: o.id, ...(line.discountPct > 0 ? { discountBy: "manual" } : {}), ...(marked ? { marked: true } : {}), ...(o.customerId ? { cardId: o.customerId } : {}) }];
+    });
+    const target = cart.length === 0 ? slot : freeSlot;
+    if (lines.length < o.lines.length || target === undefined) return setError(dt(locale, target === undefined ? "co.cartBusy" : "error.productMissing"));
+    if (target !== slot) await api.saveQueue(slot, cart);
+    await api.saveQueue(target, lines);
+    setSlot(target);
+    setCart(lines);
+    setCustomer(cardOf(discounts, lines));
+    setTenderInput("");
+    setSuccessNote(null);
+    setQueues(await api.listQueues());
+  };
+
   // введённая сумма у наличных и у смешанной оплаты значит разное, поэтому при смене способа она стирается
   const pickPayment = (method: PaymentMethod) => {
     if (method !== payment) setTenderInput("");
@@ -531,7 +570,9 @@ export function App() {
     setPayFailed(false);
   };
 
-  const checkout = async (method: PaymentMethod = payment, withoutMarks = false) => {
+  const checkout = async (chosen: PaymentMethod = payment, withoutMarks = false) => {
+    // аванс закрыл весь чек: платить нечем и незачем
+    const method = prepaid > 0 && due === 0 ? "cash" : chosen;
     // повторное нажатие во время печати отправило бы второй чек на ту же корзину
     if (printingRef.current || cart.length === 0) return;
     setError(null);
@@ -563,8 +604,8 @@ export function App() {
       }
       printingRef.current = true;
       setPrinting(method);
-      const cashAmd = method === "cash" ? total : method === "mixed" ? cashDue : 0;
-      const cardAmd = roundMoney(total - cashAmd);
+      const cashAmd = method === "cash" ? due : method === "mixed" ? cashDue : 0;
+      const cardAmd = roundMoney(due - cashAmd);
       const result = await api.checkoutSale({
         items: cart,
         paymentMethod: method,
@@ -572,6 +613,7 @@ export function App() {
         cardAmd,
         tenderedAmd: method === "cash" || method === "mixed" ? effectiveTenderedAmd(tendered, cashDue) : 0,
         customerId: customer?.id ?? null,
+        orderId: orderId ?? null,
       });
       if (!result.fiscal?.rseq || !result.fiscal.crn || !result.fiscal.fiscal) {
         throw new Error("HDM_MISSING_FISCAL");
@@ -634,6 +676,7 @@ export function App() {
         else if (weighing) setWeighing(null);
         else if (codesOpen) setCodesOpen(false);
         else if (pickingCard) setPickingCard(false);
+        else if (ordersOpen) return; // окно заказов закрывают кнопкой: в нём может печататься чек
         else if (!yielded) {
           setCustomer(null);
           void persistCart([], null);
@@ -666,6 +709,7 @@ export function App() {
   );
   const heldSlots = new Set(queues.filter((q) => q.items.length > 0).map((q) => q.slot));
   const freeSlot = QUEUE_SLOTS.find((n) => n !== slot && !heldSlots.has(n));
+  const openOrders = orders.list.filter((o) => o.status === "open").length;
 
   /** Весовой товар берёт вес с весов. Если они молчат, продажа не встаёт: кассир вписывает вес или сумму. */
   const weigh = async (product: ProductRecord | undefined) => {
@@ -895,6 +939,9 @@ export function App() {
                 <CameraButton locale={locale} active={camera} onClick={() => setCamera(!camera)} />
               </label>
               <button className="codes-btn" onClick={() => setCodesOpen(true)}><Icon name="list" />{dt(locale, "codes.title")}</button>
+              {orders.enabled ? (
+                <button className="codes-btn" onClick={() => setOrdersOpen(true)}><Icon name="calendar" />{dt(locale, "co.title")}{openOrders > 0 ? <b className="count">{openOrders}</b> : null}</button>
+              ) : null}
               {hasScales ? (
                 <button className="scale-btn" onClick={() => void weigh(needle ? goods.find(byWeight) : undefined)}><Icon name="scales" />{dt(locale, "status.scales")}</button>
               ) : null}
@@ -949,7 +996,7 @@ export function App() {
           </section>
 
           <div className="till-dock phone-only">
-            <span>{dt(locale, "pay.total")}<strong>{formatAmdAmount(total)} ֏</strong></span>
+            <span>{dt(locale, prepaid > 0 ? "co.due" : "pay.total")}<strong>{formatAmdAmount(due)} ֏</strong></span>
             {shiftOpen ? (
               <button className="primary" disabled={cart.length === 0} onClick={() => setPayOpen(true)}>{dt(locale, "pay.now")}</button>
             ) : (
@@ -978,8 +1025,21 @@ export function App() {
             ) : discounts.customers.length > 0 || discounts.newCardPct > 0 ? (
               <button className="till-customer" onClick={() => setPickingCard(true)}><Icon name="card" />{dt(locale, "disc.card")}</button>
             ) : null}
+            {order ? (
+              <div className="till-customer on">
+                <Icon name="calendar" />
+                <span><b>{order.name}</b>{[order.dueTime, order.note].filter(Boolean).join(" · ")}</span>
+                <button className="icon-btn" title={dt(locale, "co.remove")} aria-label={dt(locale, "co.remove")} onClick={() => void persistCart([], null).then(() => setCustomer(null))}><Icon name="close" size={18} /></button>
+              </div>
+            ) : null}
             {savedAmd > 0 ? <p className="till-saved">{dt(locale, "disc.saved")} <b>{formatAmdAmount(savedAmd)} ֏</b></p> : null}
-            <div className="till-total"><span>{dt(locale, "pay.total")}</span><strong>{formatAmdAmount(total)} ֏</strong></div>
+            {prepaid > 0 ? (
+              <>
+                <p className="till-sum">{dt(locale, "pay.total")} <b>{formatAmdAmount(total)} ֏</b></p>
+                <p className="till-sum">{dt(locale, "co.advance")} <b>−{formatAmdAmount(prepaid)} ֏</b></p>
+              </>
+            ) : null}
+            <div className="till-total"><span>{dt(locale, prepaid > 0 ? "co.due" : "pay.total")}</span><strong>{formatAmdAmount(due)} ֏</strong></div>
             <div className="methods" role="group">
               {PAY_METHODS.map((m) => (
                 <button key={m.id} className={payment === m.id ? "active" : ""} aria-pressed={payment === m.id} onClick={() => pickPayment(m.id)}>
@@ -1000,7 +1060,7 @@ export function App() {
                         className="tender-input"
                         inputMode={onPhone() ? "none" : "numeric"}
                         autoComplete="off"
-                        placeholder={payment === "cash" && total > 0 ? formatAmdAmount(total) : "0"}
+                        placeholder={payment === "cash" && due > 0 ? formatAmdAmount(due) : "0"}
                         value={tenderInput}
                         onChange={(e) => setTenderInput(e.target.value.replace(/\D/g, "").slice(0, 9))}
                       />
@@ -1033,7 +1093,7 @@ export function App() {
             )}
             <div className="till-go">
               <button className="primary pay-now" disabled={cart.length === 0 || printing !== null} onClick={() => void checkout()}>
-                {dt(locale, "pay.now")} {total > 0 ? `${formatAmdAmount(total)} ֏` : ""}
+                {prepaid > 0 && due === 0 ? dt(locale, "co.give") : `${dt(locale, "pay.now")} ${due > 0 ? `${formatAmdAmount(due)} ֏` : ""}`}
               </button>
               <button
                 className="hold"
@@ -1073,8 +1133,8 @@ export function App() {
           <div className="printing">
             <i className="spinner" />
             <h2>{printing === "cash" ? dt(locale, "pay.printing") : dt(locale, "pay.printingCard")}</h2>
-            <strong>{formatAmdAmount(printing === "mixed" ? cardDue : total)} ֏</strong>
-            {printing === "mixed" && <p className="muted">{dt(locale, "pay.byCash")}: {formatAmdAmount(cashDue)} ֏ · {dt(locale, "pay.total")}: {formatAmdAmount(total)} ֏</p>}
+            <strong>{formatAmdAmount(printing === "mixed" ? cardDue : due)} ֏</strong>
+            {printing === "mixed" && <p className="muted">{dt(locale, "pay.byCash")}: {formatAmdAmount(cashDue)} ֏ · {dt(locale, "pay.total")}: {formatAmdAmount(due)} ֏</p>}
             {printing !== "cash" && <p className="hint">{dt(locale, "pay.cancelOnDevice")}</p>}
           </div>
         </div>
@@ -1082,6 +1142,25 @@ export function App() {
 
       {pickingCard && !printing && (
         <CustomerPicker locale={locale} customers={discounts.customers} newCardPct={discounts.newCardPct} onPick={pickCustomer} onClose={() => setPickingCard(false)} />
+      )}
+      {ordersOpen && !printing && !asking && (
+        <Orders
+          locale={locale}
+          orders={orders.list}
+          cart={cart}
+          total={total}
+          customer={customer}
+          canGive={cart.length === 0 || freeSlot !== undefined}
+          canReturn={canReturn}
+          onGive={(o) => void giveOrder(o)}
+          onPlaced={async () => {
+            setCustomer(null);
+            await persistCart([], null);
+          }}
+          onChanged={async () => setOrders(await api.orders())}
+          onUnsure={() => void loadUnsure(true)}
+          onClose={() => setOrdersOpen(false)}
+        />
       )}
       {codesOpen && !printing && (
         <CodeList
@@ -1182,6 +1261,8 @@ function formatDate(iso: string): string {
   return new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
+const RECEIPT_NAMES = { sale: "receipts.sale", return: "receipts.return", advance: "receipts.advance", advance_return: "receipts.advanceReturn" } as const;
+
 /** Действие с ՀԴՄ: пока оно идёт, повторное нажатие ничего не отправляет, а отказ виден на экране. */
 function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Locale; receipts: ReceiptRecord[]; canReturn: boolean; onReload: () => void }) {
   const [selected, setSelected] = useState<ReceiptRecord | null>(null);
@@ -1270,13 +1351,13 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
             {receipts.map((r) => (
               <tr key={r.id}>
                 <td className="nowrap">
-                  <span className={r.type === "sale" ? "tag" : "tag warn"}>{r.type === "sale" ? dt(locale, "receipts.sale") : dt(locale, "receipts.return")}</span> {formatDate(r.createdAt)}
+                  <span className={r.type === "sale" || r.type === "advance" ? "tag" : "tag warn"}>{dt(locale, RECEIPT_NAMES[r.type])}</span> {formatDate(r.createdAt)}
                 </td>
                 <td>{r.items.map((i) => `${i.productName} × ${i.qty}`).join(", ")}</td>
                 <td className="muted nowrap" data-label={dt(locale, "status.hdm")}>{r.hdmCrn} / {r.hdmRseq}</td>
                 <td className="num" data-label={dt(locale, "pos.cash")}>{formatAmdAmount(r.cashAmd)}</td>
                 <td className="num" data-label={dt(locale, "pos.card")}>{formatAmdAmount(r.cardAmd)}</td>
-                <td className="num" data-label={dt(locale, "pay.total")}><b>{formatAmdAmount(r.totalAmd)} ֏</b></td>
+                <td className="num" data-label={dt(locale, "pay.total")}><b>{formatAmdAmount(r.totalAmd)} ֏</b>{r.prepaidAmd > 0 ? <div className="muted">{dt(locale, "co.advance")} {formatAmdAmount(r.prepaidAmd)} ֏</div> : null}</td>
                 <td className="num">
                   {canReturn && r.type === "sale" && (
                     <button onClick={() => { scanned.current = false; open(r); }}>{dt(locale, "pos.return")}</button>
@@ -1294,12 +1375,12 @@ function ReceiptsView({ locale, receipts, canReturn, onReload }: { locale: Local
               <h2>{dt(locale, "receipts.return")} · {selected.hdmCrn} / {selected.hdmRseq}</h2>
               <button className="icon-btn" aria-label={dt(locale, "products.cancel")} disabled={busy} onClick={() => setSelected(null)}>×</button>
             </div>
-            <p className="hint">{dt(locale, "receipts.qtyReturn")}</p>
+            <p className="hint">{dt(locale, selected.prepaidAmd > 0 ? "co.whole" : "receipts.qtyReturn")}</p>
             {selected.items.map((item) => (
               <div className="return-item" key={item.id}>
               <div className="return-row">
                 <span><b>{item.productName}</b> <span className="muted">{formatAmdAmount(item.unitPriceAmd)} ֏ / {unitLabel(locale, item.unit)}</span></span>
-                <input type="number" min={0} max={item.qty} step={item.unit === "կգ" ? 0.001 : 1} value={qty[item.rpid] ?? 0} onChange={(e) => setItemQty(item.rpid, Math.min(item.qty, Math.max(0, Number(e.target.value) || 0)))} />
+                <input type="number" min={0} max={item.qty} step={item.unit === "կգ" ? 0.001 : 1} disabled={selected.prepaidAmd > 0} value={qty[item.rpid] ?? 0} onChange={(e) => setItemQty(item.rpid, Math.min(item.qty, Math.max(0, Number(e.target.value) || 0)))} />
                 <span className="muted">/ {item.qty}</span>
               </div>
               {item.marks?.length ? (

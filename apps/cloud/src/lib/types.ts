@@ -1,6 +1,6 @@
 import type { ActionChange, ActionKind } from "./action-kinds";
 import type { ExpenseKind } from "./money-kinds";
-import type { CustomerCard, DiscountRule, Role } from "@marketpro/shared";
+import type { CustomerCard, DiscountRule, Role, ShopOrder } from "@marketpro/shared";
 import type { Locale } from "./i18n";
 import type { PlanId } from "./legal-config";
 
@@ -44,6 +44,8 @@ export interface Store {
   cashierDiscountMax: number;
   /** Скидка карты, выданной на кассе; 0: там карты не выдают. */
   newCardPct: number;
+  /** Принимает ли заказы с авансом; `null`: решаем по сфере магазина. */
+  takesOrders: boolean | null;
   createdAt: string;
 }
 
@@ -200,8 +202,38 @@ export interface Receipt {
   hdmFiscal: string | null;
   /** Покупатель с картой. */
   customerId?: string | null;
+  /** Закрыто авансом: наличные + карта + аванс = сумма чека. */
+  prepaidAmd?: number;
+  orderId?: string | null;
   createdAt: string;
   items: ReceiptItem[];
+}
+
+/** Заказ без своих авансов: они лежат в таблице `advances`. */
+export interface StoredOrder extends Omit<ShopOrder, "advances"> {
+  storeId: string;
+  branchId: string;
+}
+
+/** Чек «Կանխավճար» или его возврат. В выручку не входит: она появится, когда заказ выдадут. */
+export interface Advance {
+  /** Он же номер чека на кассе. */
+  id: string;
+  idempotencyKey: string;
+  storeId: string;
+  branchId: string;
+  terminalId: string;
+  shiftId: string;
+  orderId: string | null;
+  customerId: string | null;
+  /** Чек аванса, который вернули. */
+  returnOf: string | null;
+  cashAmd: number;
+  cardAmd: number;
+  hdmCrn: string | null;
+  hdmRseq: number | null;
+  hdmFiscal: string | null;
+  createdAt: string;
 }
 
 export interface CashOp {
@@ -613,6 +645,8 @@ export interface DatabaseShape {
   customers: Customer[];
   productBatches: ProductBatch[];
   recipes: Recipe[];
+  orders: StoredOrder[];
+  advances: Advance[];
   syncEvents: SyncEvent[];
   subscriptions: Subscription[];
   invoices: Invoice[];
@@ -648,6 +682,8 @@ export function emptyDatabase(): DatabaseShape {
     customers: [],
     productBatches: [],
     recipes: [],
+    orders: [],
+    advances: [],
     syncEvents: [],
     subscriptions: [],
     invoices: [],

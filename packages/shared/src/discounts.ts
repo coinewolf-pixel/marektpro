@@ -103,6 +103,8 @@ export interface DiscountLine {
   discountBy?: string;
   /** Строка идёт по этой оптовой цене. Ставит только applyDiscounts. */
   wholesaleAmd?: number;
+  /** Строка из заказа: о цене и скидке уже договорились, правила её не трогают. */
+  orderId?: string;
 }
 
 export interface DiscountContext {
@@ -140,6 +142,7 @@ function wholesaleOf(line: Pick<DiscountLine, "productId" | "qty">, context: Dis
  */
 export function applyDiscounts<T extends DiscountLine>(lines: T[], context: DiscountContext): T[] {
   return lines.map((line) => {
+    if (line.orderId) return line;
     const goods = context.goods(line.productId);
     const manual = isManualDiscount(line) && !(goods && discountBanned(goods.adgCode));
     const best = manual ? null : bestDiscount(line, context);

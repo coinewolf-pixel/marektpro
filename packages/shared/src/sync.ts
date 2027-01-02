@@ -1,6 +1,12 @@
 export type OutboxEventType =
   | "SALE_COMPLETED"
   | "RETURN_COMPLETED"
+  /** Заказ завели, изменили или отменили: { order } без авансов, они приходят чеками */
+  | "ORDER_SAVED"
+  /** Чек «Կանխավճար»: { receiptId, shiftId, orderId, customerId, cashAmd, cardAmd, fiscal } */
+  | "ADVANCE_COMPLETED"
+  /** Аванс вернули: { receiptId, originalReceiptId, shiftId, orderId, cashAmd, cardAmd, fiscal } */
+  | "ADVANCE_RETURNED"
   | "CASH_OP_RECORDED"
   | "SHIFT_OPENED"
   | "SHIFT_CLOSED"

@@ -99,6 +99,8 @@ model Store {
   cashierDiscountMax Int         @default(100)
   /// Скидка карты, которую выдали на кассе. 0: на кассе карты не выдают.
   newCardPct     Decimal         @default(0) @db.Decimal(5, 2)
+  /// Принимает ли заказы с авансом; пусто: решаем по сфере магазина.
+  takesOrders    Boolean?
   createdAt      DateTime        @default(now())
   branches       Branch[]
   terminals      Terminal[]
@@ -124,6 +126,8 @@ model Store {
   taxAccount TaxAccount?
   taxInvoices TaxInvoice[]
   accountants AccountantAccess[]
+  customerOrders CustomerOrder[]
+  advances       Advance[]
 
   @@index([organizationId])
 }
@@ -313,6 +317,7 @@ model Shift {
   zReportFiscal   String?
   receipts        Receipt[]
   cashOps         CashOp[]
+  advances       Advance[]
 
   @@index([storeId, terminalId, closedAt])
   @@index([storeId, openedAt])
@@ -339,6 +344,9 @@ model Receipt {
   hdmFiscal         String?
   /// Покупатель с картой.
   customerId        String?
+  /// Закрыто авансом, за который чек уже пробили раньше.
+  prepaidAmd        Decimal       @default(0) @db.Decimal(14, 2)
+  orderId           String?
   createdAt         DateTime
   items             ReceiptItem[]
 
@@ -347,6 +355,61 @@ model Receipt {
   @@index([storeId, createdAt])
   @@index([storeId, hdmRseq])
   @@index([storeId, customerId])
+  @@index([shiftId])
+}
+
+/// Заказ покупателя к дате.
+model CustomerOrder {
+  id         String   @id @default(uuid())
+  storeId    String
+  store      Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  branchId   String
+  customerId String?
+  name       String
+  phone      String   @default("")
+  /// ГГГГ-ММ-ДД.
+  dueOn      String
+  dueTime    String   @default("")
+  note       String   @default("")
+  /// OrderLine[] из @marketpro/shared.
+  lines      Json
+  totalAmd   Decimal  @db.Decimal(14, 2)
+  /// open | done | canceled
+  status     String   @default("open")
+  receiptId  String?
+  author     String   @default("")
+  createdAt  DateTime
+  updatedAt  DateTime
+
+  @@index([storeId, status])
+  @@index([storeId, updatedAt])
+}
+
+/// Чек «Կանխավճար» или его возврат: деньги в кассе есть, продажи ещё нет.
+model Advance {
+  id             String   @id
+  idempotencyKey String
+  storeId        String
+  store          Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  branchId       String
+  terminalId     String
+  shiftId        String
+  shift          Shift    @relation(fields: [shiftId], references: [id])
+  orderId        String?
+  customerId     String?
+  /// Чек аванса, который вернули; пусто: аванс приняли.
+  returnOf       String?
+  cashAmd        Decimal  @default(0) @db.Decimal(14, 2)
+  cardAmd        Decimal  @default(0) @db.Decimal(14, 2)
+  hdmCrn         String?
+  hdmRseq        Int?
+  hdmFiscal      String?
+  createdAt      DateTime
+
+  @@index([storeId, orderId])
+  @@index([storeId, customerId])
+  @@index([storeId, createdAt])
+  @@index([storeId, hdmRseq])
   @@index([shiftId])
 }
 

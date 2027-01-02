@@ -14,6 +14,7 @@ interface Receipt {
   totalAmd: number;
   cashAmd: number;
   cardAmd: number;
+  prepaidAmd?: number;
   idramAmd: number;
   hdmRseq: number | null;
   hdmFiscal: string | null;
@@ -122,6 +123,7 @@ export default function ReceiptsPage() {
                   </td>
                   <td data-label={t("pos.total")} className="num strong">
                     {money(r.totalAmd)}
+                    {r.prepaidAmd ? <div className="muted small">{t("co.paid")}: {money(r.prepaidAmd)}</div> : null}
                   </td>
                 </tr>
               ))}

@@ -38,6 +38,7 @@ export const ICON_PATHS = {
   telegram: "M21 4L3 11.2l5.5 2L19 6.5l-8 8.2v5l3-3.4 4 3L21 4z",
   camera: "M4 8h3.5L9 5.5h6L16.5 8H20v11H4V8zM12 10a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z",
   pause: "M8 5v14M16 5v14",
+  calendar: "M4 6h16v14H4V6zM4 10h16M8 3.5v4M16 3.5v4M8 14h.01M12 14h.01M16 14h.01",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

@@ -1,4 +1,4 @@
-import type { Locale, Role, TillAccess } from "@marketpro/shared";
+import type { Locale, Role, ShopOrder, TillAccess } from "@marketpro/shared";
 
 export type PaymentMethod = "cash" | "card" | "idram" | "mixed";
 
@@ -24,6 +24,8 @@ export interface CartLine {
   wholesaleAmd?: number;
   /** Карта покупателя: хранится в строках отложенного чека. */
   cardId?: string;
+  /** Строка пришла из этого заказа. */
+  orderId?: string;
 }
 
 export interface ProductRecord {
@@ -122,6 +124,10 @@ export interface ShiftTotals {
   cardReturnsAmd: number;
   cashInAmd: number;
   cashOutAmd: number;
+  /** Авансы за вычетом возвращённых: в продажи они попадут, когда заказ выдадут. */
+  advancesCount: number;
+  advancesCashAmd: number;
+  advancesCardAmd: number;
   expectedCashAmd: number;
 }
 
@@ -146,11 +152,15 @@ export interface ReceiptRecord {
   id: string;
   idempotencyKey: string;
   shiftId: string;
-  type: "sale" | "return";
+  /** advance: чек «Կանխավճար», товаров в нём нет. */
+  type: "sale" | "return" | "advance" | "advance_return";
   originalReceiptId: string | null;
   totalAmd: number;
   cashAmd: number;
   cardAmd: number;
+  /** Закрыто авансом: cash + card + prepaid = total. */
+  prepaidAmd: number;
+  orderId: string | null;
   useExtPos: boolean;
   hdmCrn: string | null;
   hdmRseq: number | null;
@@ -271,6 +281,8 @@ export interface CheckoutInput {
   tenderedAmd: number;
   partnerTin?: string | null;
   customerId?: string | null;
+  /** Выдаём этот заказ: его аванс засчитывается в чек. */
+  orderId?: string | null;
 }
 
 export interface CheckoutResult {
@@ -316,6 +328,43 @@ export interface PendingSale {
   cashierId: string;
   idempotencyKey?: string;
   customerId?: string | null;
+  orderId?: string | null;
+  prepaidAmd?: number;
+}
+
+export interface PendingAdvance {
+  orderId: string;
+  cashAmd: number;
+  cardAmd: number;
+  useExtPOS: boolean;
+  cashierId: string;
+}
+
+export interface PendingAdvanceReturn {
+  orderId: string;
+  /** Чек аванса. */
+  receiptId: string;
+  cashAmd: number;
+  cardAmd: number;
+  useExtPOS: boolean;
+}
+
+export type FiscalJob =
+  | { kind: "sale"; payload: PendingSale }
+  | { kind: "return"; payload: PendingReturn }
+  | { kind: "advance"; payload: PendingAdvance }
+  | { kind: "advance_return"; payload: PendingAdvanceReturn };
+
+export interface AdvanceInput {
+  orderId: string;
+  method: "cash" | "card";
+  amountAmd: number;
+}
+
+export interface OrderAnswer {
+  order: ShopOrder;
+  /** Чек аванса или его возврата. */
+  receipt?: ReceiptRecord;
 }
 
 export type PendingReturn = ReturnInput & { useExtPOS: boolean };
@@ -328,7 +377,7 @@ export type PendingFiscal = {
   crn: string;
   afterRseq: number;
   createdAt: string;
-} & ({ kind: "sale"; payload: PendingSale } | { kind: "return"; payload: PendingReturn });
+} & FiscalJob;
 
 export interface ReturnInput {
   originalReceiptId: string;
